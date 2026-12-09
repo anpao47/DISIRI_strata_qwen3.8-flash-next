@@ -1,0 +1,68 @@
+From 826295624a59ae3f2e3ac58e64642b9c4624e9ee Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 12:20:58 -0500
+Subject: [PATCH 11/11] llama-context: eagerly initialize async prefill
+ prefetch ring on first prompt (n_tokens >= 4)
+
+Allocates the 3-slot zero-copy staging ring before short-prompt decode HIP graph capture consumes ~500 MiB VRAM, while skipping common_init_'s 1-2 token warmup prior to draft/MTP loading and skipping direct-IO MoE cache tensors.
+---
+ src/llama-context.cpp | 19 ++++++++++++++++++-
+ src/llama-context.h   |  3 ++-
+ 2 files changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index cb62307..7eef606 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -836,7 +836,8 @@ struct llama_context::prefill_prefetch_state {
+         size_t max_bytes = 0;
+         size_t min_bytes = SIZE_MAX;
+         auto maybe_add = [&](const ggml_tensor * t) {
+-            if (t != nullptr && t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer) && t->ne[2] > 1) {
++            if (t != nullptr && t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer) && t->ne[2] > 1 &&
++                (cache == nullptr || !cache->uses_direct_io(t))) {
+                 if (!seen.insert(t).second) {
+                     shared_tensors.insert(t);
+                 }
+@@ -2460,6 +2461,22 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
+     }
+ 
++    // Eagerly initialize async prefill prefetch ring on the first real prompt (n_tokens >= 4,
++    // skipping common_init_'s 1-2 token dummy warmup before draft/MTP models finish loading)
++    // so 3-slot staging allocates BEFORE short-prompt decode HIP graph capture consumes ~500 MiB VRAM.
++    if (!prefill_prefetch && !prefill_prefetch_tried && ubatch.n_tokens >= 4) {
++        prefill_prefetch_tried = true;
++        for (ggml_backend_t be : backend_ptrs) {
++            if (be != nullptr && be != backend_cpu && ggml_backend_dev_type(ggml_backend_get_device(be)) != GGML_BACKEND_DEVICE_TYPE_CPU) {
++                auto pf = std::make_unique<prefill_prefetch_state>();
++                if (pf->init(model, moe_cache.get(), be)) {
++                    prefill_prefetch = std::move(pf);
++                }
++                break;
++            }
++        }
++    }
++
+     const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
+diff --git a/src/llama-context.h b/src/llama-context.h
+index a4fef86..c5f31e6 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -436,9 +436,10 @@ private:
+ 
+     copy_experts_info copy_experts;
+ 
+-    // double-buffered async expert prefill prefetcher (Phase 2C / Track B2)
++    // double-buffered async expert prefill prefetcher (Phase 2C / Track B2 / Track E eager init)
+     struct prefill_prefetch_state;
+     std::unique_ptr<prefill_prefetch_state> prefill_prefetch;
++    bool prefill_prefetch_tried = false;
+ 
+     // selective host pinning for dual-band contiguous *_exps_cold tensors (Track B2)
+     struct cold_expert_pins_state;
+-- 
+2.53.0
+

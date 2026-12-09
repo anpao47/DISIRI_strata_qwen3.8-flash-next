@@ -1,7 +1,7 @@
 From 8681044c1b67ea656c82a0cbb22560610941fc57 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 18:20:54 -0500
-Subject: [PATCH 06/10] moe: wire dual-band cold tensors into async prefill
+Subject: [PATCH 06/11] moe: wire dual-band cold tensors into async prefill
  prefetch and add LLAMA_PIN_COLD_EXPERTS
 
 ---

@@ -10,7 +10,7 @@ Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" e
    - Installed from AMD TheRock `gfx120X-all` prerelease wheels (`rocm[libraries,devel]==7.13.0rc2`) with zero `sudo` or host OS ROCm packages.
    - Built `llama.cpp` (`build-hip/`) with `-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1201 -DGGML_NATIVE=ON -DGGML_HIP_GRAPHS=ON`.
 
-2. **Custom `strata-disiri` Engine Extensions (`llama.cpp` branch `strata-disiri`, HEAD `e3531f3`, tag `strata-disiri-track-c`)**
+2. **Custom `strata-disiri` Engine Extensions (`llama.cpp` branch `strata-disiri`, HEAD `8262956`, 11 commits over upstream `218c576`)**
    - **EPF1 Pre-Warm & Disjoint VRAM/RAM (`6c1bcfc`):** `LLAMA_MOE_CACHE_PROFILE=<path.epf1>` pre-warms hot experts at startup (~19 GiB/s) and seeds ClassLRU; `LLAMA_MOE_CACHE_DISJOINT=1` reclaims VRAM-resident pages from host page cache via strict interior-aligned `madvise(MADV_DONTNEED)`.
    - **Cross-Model Shared MTP Borrowing (`16f1561`):** `llama_model_borrow_shared_tensors(dft, tgt)` lets lightweight shared MTP drafts (`mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`) borrow `token_embd.weight` & `output.weight` from the target model (eliminating ~838 MiB duplicate weights, upgrading MTP to Q8_0, and guarding dense-MTP `kpool` allocation).
    - **Zero-Sync Decode Pipeline (`46ec8c2`):** Dual-half pinned `ROCm_Host` staging ring in `ggml_backend_sched` eliminates all per-layer `host_read_pending` sync stalls during decode (15,885 syncs → 22 total, 0 during decode), paired with pinned `ids` DtoH and `ggml_backend_event_t` sync in `llama_moe_cache::copy()`.
@@ -21,6 +21,7 @@ Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" e
      - **Fused `ffn_gate_up_exps` Hot + Cold (`873e2ba`):** `pack_dual_band.py --fuse-gate-up` interleaves matching `gate`/`up` experts into `ffn_gate_up_exps[_cold].weight`, cutting MoE `mul_mat_id` ops and prefill DMA launches by 33%.
      - **Dual-Band Concurrent Hot/Cold Overlap (`11c3f2f`):** CPU `mul_mat_id` negative-IDs early exit + GPU `hot_out` split isolation in `ggml_backend_sched` lets `ggml_backend_sched_prefetch_inputs()` run CPU `cold_out` concurrently with GPU `hot_out` (`+25.2%` 125B decode, `78.04 t/s` @ 7.7K).
      - **Hybrid Dual-Band + Mini Warm Cache (`e3531f3`):** Opt-in `--moe-cache-mib 1536..2048` wraps only `*_exps_cold` during decode (`ubatch <= 32`) with automatic hottest-first cold-band pre-warm while bypassing the cache for single-DMA contiguous pinned prefill.
+     - **Track E Eager 3-Slot Prefill Ring Init (`8262956`):** Allocates the 3-slot zero-copy staging ring on the first real prompt (`ubatch.n_tokens >= 4`, skipping pre-MTP empty warmups) *before* short-prompt decode HIP graph capture consumes `~519 MiB` VRAM — removing the need for an external startup warmup script.
 
 3. **Tooling (`tools/` & `scripts/`)**
    - `tools/profile_experts.py`: Parses `MCT1` traces, computes Zipfian VRAM hit-rate curves, and exports `EPF1` profiles.
@@ -28,9 +29,9 @@ Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" e
    - `tools/mixed_quant_packer.py`: Header-only GGUF analyzer + entropy-guided `llama-quantize --tensor-type` recipe generator.
    - `tools/bench_server.py`: Standardized prompt/decode/RSS/VRAM/greedy-SHA256 benchmark harness.
    - `tools/verify_strata_disiri.sh`: One-command regression & rebase verification gate (`--quick` or full 3-gate SHA-256 + throughput + RSS + zero-copy check).
-   - `scripts/launch_strata_disiri.sh`: Production server launcher for DISIRI (Track D defaults: `DUAL_BAND=1`, `CTX=40960`, `PARALLEL=1`, `KV_TYPE=q8_0`, `HYBRID_CACHE_MIB=0`, `REASONING_FORMAT=deepseek`, `REASONING_BUDGET=512`).
-   - `scripts/strata-disiri-llama.service`, `scripts/warmup_strata_disiri.sh` & `scripts/switch_disiri_model.sh`: Production `systemd --user` service (`Conflicts=disiri-llama-server.service`), 3-slot zero-copy startup warmup, and safe `125b | 35b | status` CLI switcher.
-   - `scripts/setup_llama_cpp.sh` & `scripts/sync_patches.sh`: Reproducible `llama.cpp` bootstrap/sync scripts applying the 10 tracked commits under `patches/llama.cpp/` on top of upstream base `218c576`.
+   - `scripts/launch_strata_disiri.sh`: Production server launcher for DISIRI (Track E defaults: `DUAL_BAND=1`, `DB33-Blend50`, `CTX=65536`, `PARALLEL=1`, `KV_TYPE=q8_0`, `HYBRID_CACHE_MIB=0`, `REASONING_FORMAT=deepseek`, `REASONING_BUDGET=512`).
+   - `scripts/strata-disiri-llama.service` & `scripts/switch_disiri_model.sh`: Production `systemd --user` service (`Conflicts=disiri-llama-server.service`, native eager 3-slot zero-copy at `64K`) and safe `125b | 35b | status` CLI switcher.
+   - `scripts/setup_llama_cpp.sh` & `scripts/sync_patches.sh`: Reproducible `llama.cpp` bootstrap/sync scripts applying the 11 tracked commits under `patches/llama.cpp/` on top of upstream base `218c576`.
 
 ## Measured Benchmarks on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X + 64 GiB DDR5)
 
@@ -58,6 +59,8 @@ Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" e
 | **Track C5A Mixed-Precision Dual-Band (`35% UD-IQ4_XS + 65% IQ3_S`, `ROCm_Host`, `n_max=3`, `-74.9%` KLD)** | **1,269.7 t/s** | **1,508.7 t/s** | **74.67 t/s** | **71.03 t/s** | **32.6 GiB** | **31,761 MiB** |
 | **Track D Production Default (`40K` ctx, `p=1`, `q8_0` KV, 3-slot ZC, `HYBRID=0`, `n_max=3`)** | **1,266.1 t/s** | **1,508.5 t/s** *(1,335 @ 31K)* | **74.96 t/s** | **71.58 t/s** *(63.7 @ 31K)* | **32.75 GiB** | **32,231 MiB** |
 | **Track D 2-Slot Concurrent (`32K` ctx / `16K×2`, `p=2`, `q8_0` KV, 3-slot ZC, `n_max=3`)** | **1,273.3 t/s** | **1,511.1 t/s** | **76.03 t/s** | **69.54 t/s** | **32.73 GiB** | **32,189 MiB** |
+| **Track E Production `DB33-Blend50` (`64K` ctx, `p=1`, `q8_0` KV, 3-slot ZC, `-72.3%` KLD, `+6.2%` real-task decode)** | **1,260.1 t/s** | **1,508.5 t/s** *(1,258 @ 47K)* | **70.39 t/s** *(65.7 real)* | **67.93 t/s** *(60.6 @ 47K)* | **33.63 GiB** | **31,861 MiB** |
+| **Track E 2-Slot Concurrent `DB33-Blend50` (`64K` / `32K×2`, `p=2`, `q8_0` KV, 3-slot ZC)** | **1,266.1 t/s** | **1,515.6 t/s** *(1,346 @ 31K)* | **70.69 t/s** | **68.47 t/s** *(63.6 @ 31K)* | **33.74 GiB** | **31,952 MiB** |
 
 ### 2. Track B2 / Track C Dual-Band Per-Expert Mixed-Precision (`Qwen4-35B-A3B`, Unseen 2K Text)
 | Variant | Size | Hot VRAM | PPL | Mean KLD vs Q4_K_XL | Median KLD | 962 / 7.7K Prefill | Decode @ 962 / 7.7K |
@@ -68,22 +71,25 @@ Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" e
 | **Track C Fused Dual-Band (`40% Q4_K_XL + 60% IQ3_S`, C1+C2+C3)** | **18.39 GiB** | **7.94 GiB** | **5.9338** | **0.0293 (-65.4%)** | **0.0155** | **2,887.3 / 3,215.5 t/s** | **60.18 / 56.91 t/s** |
 | **Track C5B Fused Dual-Band (`40% Q4_K_XL + 60% Q4_0`, `--load-mode none` `ROCm_Host`)** | **21.18 GiB** | **7.94 GiB** | **5.9219** | **0.0267 (-68.4%)** | **0.0124** | **2,954.2 / 3,304.6 t/s** | **60.26 / 58.43 t/s** |
 
-For complete reports, see [`handoff/results/FINAL_REPORT.md`](handoff/results/FINAL_REPORT.md), [`handoff_b1_b2/results/FINAL_REPORT_B1_B2.md`](handoff_b1_b2/results/FINAL_REPORT_B1_B2.md), [`handoff_c/results/FINAL_REPORT_C.md`](handoff_c/results/FINAL_REPORT_C.md), and [`handoff_d/results/FINAL_REPORT_D.md`](handoff_d/results/FINAL_REPORT_D.md).
+For complete reports, see [`handoff/results/FINAL_REPORT.md`](handoff/results/FINAL_REPORT.md), [`handoff_b1_b2/results/FINAL_REPORT_B1_B2.md`](handoff_b1_b2/results/FINAL_REPORT_B1_B2.md), [`handoff_c/results/FINAL_REPORT_C.md`](handoff_c/results/FINAL_REPORT_C.md), [`handoff_d/results/FINAL_REPORT_D.md`](handoff_d/results/FINAL_REPORT_D.md), and [`handoff_e/results/FINAL_REPORT_E.md`](handoff_e/results/FINAL_REPORT_E.md).
 
 ## Quick Start
 
 ```bash
-# Start/stop the authenticated Track D 125B production systemd service (port 8080, 40K ctx, 3-slot ZC)
+# Start/stop the authenticated Track E 125B production systemd service (port 8080, DB33-Blend50, 64K q8_0, eager 3-slot ZC)
 systemctl --user start strata-disiri-llama.service
 # Or switch safely between 125B ROCm0 and legacy 35B Vulkan services:
 /home/asens/Projects/STRATA/scripts/switch_disiri_model.sh 125b
 /home/asens/Projects/STRATA/scripts/switch_disiri_model.sh status
 
-# Run manually (defaults to Option 5A 125B Mixed-Precision Dual-Band, 40K ctx, q8_0 KV, 3-slot ZC)
+# Run manually (defaults to DB33-Blend50 125B Mixed-Precision Dual-Band, 64K ctx, q8_0 KV, eager 3-slot ZC)
 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 
-# Alternate 2-slot concurrent mode (16K/slot x 2, 3-slot ZC)
-CTX=32768 PARALLEL=2 NO_KV_UNIFIED=1 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
+# Alternate 2-slot concurrent mode (32K/slot x 2, full 3-slot ZC, 31,952 MiB peak VRAM)
+CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
+
+# Extended 96K single-slot mode (2-slot ZC, q8_0 KV, 31,994 MiB peak VRAM)
+CTX=98304 PARALLEL=1 KV_TYPE=q8_0 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 
 # Legacy Dynamic Cache mode (IQ3_S, decode-optimized 22272 MiB or prefill-optimized 21504 MiB)
 DUAL_BAND=0 CACHE_MIB=22272 CTX=16384 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh

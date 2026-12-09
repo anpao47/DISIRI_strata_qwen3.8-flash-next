@@ -1,7 +1,7 @@
 From 873e2baeaaf073bc37ec93afed95f9c2b7a54f11 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 07:50:41 -0500
-Subject: [PATCH 08/10] moe: add fused ffn_gate_up_exps_cold support and
+Subject: [PATCH 08/11] moe: add fused ffn_gate_up_exps_cold support and
  main-thread prefetch event_wait
 
 ---

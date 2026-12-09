@@ -1,0 +1,40 @@
+{
+  "avg_decode_tps": 62.73,
+  "delta_vs_db35_tps": 1.38,
+  "mtp_accept_pct": 50.59,
+  "runs": [
+    {
+      "name": "eval_hip_uaf_debug",
+      "prompt_n": 141,
+      "prompt_tps": 194.54,
+      "predicted_n": 640,
+      "decode_tps": 55.18,
+      "draft_n": 885,
+      "draft_accepted": 343,
+      "rss_mib": 34361.8,
+      "vram_mib": 31578.1
+    },
+    {
+      "name": "eval_agentic_ci_tools",
+      "prompt_n": 141,
+      "prompt_tps": 191.76,
+      "predicted_n": 640,
+      "decode_tps": 67.14,
+      "draft_n": 676,
+      "draft_accepted": 413,
+      "rss_mib": 34403.6,
+      "vram_mib": 31585.1
+    },
+    {
+      "name": "eval_lruk_bash_bench",
+      "prompt_n": 126,
+      "prompt_tps": 176.53,
+      "predicted_n": 640,
+      "decode_tps": 65.87,
+      "draft_n": 720,
+      "draft_accepted": 398,
+      "rss_mib": 34448.1,
+      "vram_mib": 31587.6
+    }
+  ]
+}

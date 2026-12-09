@@ -1,5 +1,5 @@
 [Unit]
-Description=STRATA-DISIRI 125B Mixed-Precision Dual-Band llama-server (Option 5A: 35% UD-IQ4_XS + 65% IQ3_S, ROCm0)
+Description=STRATA-DISIRI 125B Mixed-Precision Dual-Band llama-server (DB33-Blend50: 33.4% UD-IQ4_XS + 66.6% IQ3_S, 64K q8_0, ROCm0)
 After=network.target
 Conflicts=disiri-llama-server.service
 
@@ -8,7 +8,7 @@ Type=simple
 Environment=DUAL_BAND=1
 Environment=HYBRID_CACHE_MIB=0
 Environment=LOAD_MODE=none
-Environment=CTX=40960
+Environment=CTX=65536
 Environment=PARALLEL=1
 Environment=KV_TYPE=q8_0
 Environment=DRAFT_MAX=3
@@ -24,11 +24,12 @@ Environment=CACHE_RAM=0
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
+# Note: For 2 concurrent 32K slots (still full 3-slot zero-copy, 31,952 MiB peak VRAM),
+# set PARALLEL=2 and NO_KV_UNIFIED=1. Eager 3-slot prefetch initializes natively in llama-context.cpp.
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
-ExecStartPost=/home/asens/Projects/STRATA/scripts/warmup_strata_disiri.sh
 Restart=on-failure
 RestartSec=5
-TimeoutStartSec=240
+TimeoutStartSec=180
 TimeoutStopSec=30
 UMask=0077
 

@@ -12,7 +12,7 @@ ROOT="/home/asens/Projects/STRATA"
 PY="$ROOT/.venv/bin/python"
 BENCH_SH="$ROOT/handoff_c/bench_c.sh"
 OUT_DIR="$ROOT/handoff_c/results"
-DB_MODEL="${DB_MODEL:-/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB35-Fused-00001-of-00002.gguf}"
+DB_MODEL="${DB_MODEL:-/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf}"
 
 QUICK=0
 for arg in "$@"; do
@@ -99,14 +99,14 @@ if [[ "$QUICK" == "0" ]]; then
 fi
 
 if [[ -f "$DB_MODEL" ]]; then
-  echo "--- Gate 3/3: Option 5A Mixed-Precision Dual-Band (ROCm_Host, n_max=3) ---"
+  echo "--- Gate 3/3: Track E Mixed-Precision Dual-Band DB33-Blend50 (ROCm_Host, n_max=3) ---"
   LLAMA_PIN_COLD_EXPERTS=0 "$BENCH_SH" \
-    --label reg_db35_5a_rocm_host_n3 \
+    --label reg_db33_blend50_rocm_host_n3 \
     --mode dualband \
     --model "$DB_MODEL" \
     --draft-max 3 --draft-p-min 0.0 \
     -- --load-mode none
-  check_gate reg_db35_5a_rocm_host_n3 c6b1c79e3a24c62b dbfb7e28c1f4b578 1440.0 70.0 0 570
+  check_gate reg_db33_blend50_rocm_host_n3 96602c52ea0bdc2e ed16f9891ef8a678 1440.0 68.0 0 570
 else
   echo "SKIP Gate 3/3: DB_MODEL not found at $DB_MODEL" >&2
   exit 1

@@ -1,7 +1,7 @@
 From 11c3f2fe2925ebcd853e1ce9fb9c153517ae63fa Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 07:53:24 -0500
-Subject: [PATCH 09/10] moe: add Dual-Band decode fast path (empty-ids CPU
+Subject: [PATCH 09/11] moe: add Dual-Band decode fast path (empty-ids CPU
  early exit + concurrent hot/cold split overlap)
 
 ---
