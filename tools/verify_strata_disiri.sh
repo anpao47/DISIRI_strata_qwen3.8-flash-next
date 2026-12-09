@@ -89,11 +89,13 @@ echo "=== STRATA-DISIRI Regression Gate (HEAD=$(git -C "$ROOT/llama.cpp" rev-par
 if [[ "$QUICK" == "0" ]]; then
   echo "--- Gate 1/3: Control D (Dynamic Cache 22272 MiB, n_max=3) ---"
   "$BENCH_SH" --label reg_control_d_n3 --mode cache --cache-mib 22272 --draft-max 3 --draft-p-min 0.0
-  check_gate reg_control_d_n3 e93e061b8b56d038 e9ca984c07b3c09d 980.0 70.0 1 0
+  # Golden n_max=3 SHAs verified in Track C (c0_mtp_d_n3_p00 & c4_final_verify_d_n3)
+  check_gate reg_control_d_n3 8d317a45e9a3dc94 ee74d132da05bfc0 980.0 70.0 1 0
 
   echo "--- Gate 2/3: Control P (Dynamic Cache 21504 MiB, n_max=3) ---"
   "$BENCH_SH" --label reg_control_p_n3 --mode cache --cache-mib 21504 --draft-max 3 --draft-p-min 0.0
-  check_gate reg_control_p_n3 600bbd9ab9c32aec eba847c33e3c9101 1220.0 67.0 1 0
+  # Golden n_max=3 SHAs verified in Track C (c0_mtp_p_n3_p00)
+  check_gate reg_control_p_n3 4c7b066d18d2bcac f89727d27fbd9e72 1220.0 67.0 1 0
 fi
 
 if [[ -f "$DB_MODEL" ]]; then

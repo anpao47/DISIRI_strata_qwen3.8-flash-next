@@ -1,6 +1,6 @@
 {
   "created_at": "2026-12-09T11:15:00-05:00",
-  "updated_at": "2026-12-09T11:15:00-05:00",
+  "updated_at": "2026-12-09T12:02:00-05:00",
   "track": "D",
   "title": "125B Mixed-Precision Productionization, Domain Calibration & Release Sign-Off",
   "host": "DISIRI",
@@ -68,33 +68,185 @@
     {
       "id": "d0",
       "title": "Full 3-gate regression sign-off via tools/verify_strata_disiri.sh",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "d1",
       "title": "Long-context (32K/64K/128K) and concurrency (--parallel 1/2, q8_0 vs q4_0 KV) sizing sweep",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "d2",
       "title": "Domain-matched coding & agentic EPF1 trace audit, calibration, and C3 vs C4 Hybrid off-domain check (zero download)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "d3",
       "title": "Real-workload OpenAI API quality, reasoning, tool-calling, and multi-turn prefix reuse verification",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "d4",
       "title": "Production systemd --user unit (strata-disiri-llama.service), switcher script, and authenticated smoke test",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "d5",
       "title": "Save FINAL_REPORT_D.md, update launcher/README/state_d.json, tag track-d-prod, and push to GitHub",
-      "status": "pending"
+      "status": "done"
     }
   ],
-  "track_d_results": {}
+  "track_d_results": {
+    "d0_regression_signoff": {
+      "status": "pass",
+      "engine_head": "e3531f3",
+      "fix_applied": "Updated tools/verify_strata_disiri.sh Gates 1-2 to assert Track C golden n_max=3 SHAs (8d317a45e9a3dc94/ee74d132da05bfc0 and 4c7b066d18d2bcac/f89727d27fbd9e72) instead of legacy n_max=4 SHAs.",
+      "reg_control_d_n3": {
+        "pp_962_tps": 726.64,
+        "pp_7722_tps": 1071.84,
+        "tg_962_tps": 69.35,
+        "tg_7722_tps": 76.6,
+        "rss_gib": 33.88,
+        "vram_mib": 32523.9,
+        "sha_962": "8d317a45e9a3dc94",
+        "sha_7722": "ee74d132da05bfc0"
+      },
+      "reg_control_p_n3": {
+        "pp_962_tps": 864.42,
+        "pp_7722_tps": 1298.61,
+        "tg_962_tps": 69.01,
+        "tg_7722_tps": 71.81,
+        "rss_gib": 35.15,
+        "vram_mib": 32466.3,
+        "sha_962": "4c7b066d18d2bcac",
+        "sha_7722": "f89727d27fbd9e72"
+      },
+      "reg_db35_5a_rocm_host_n3": {
+        "pp_962_tps": 1267.51,
+        "pp_7722_tps": 1510.24,
+        "tg_962_tps": 74.94,
+        "tg_7722_tps": 71.59,
+        "rss_gib": 32.58,
+        "vram_mib": 31770.9,
+        "zerocopy": "570/570",
+        "prefetch_slots": 3,
+        "sha_962": "c6b1c79e3a24c62b",
+        "sha_7722": "dbfb7e28c1f4b578"
+      }
+    },
+    "d1_long_context_concurrency_sweep": {
+      "status": "pass",
+      "winner": {
+        "label": "d1_ctx40k_p1_q8",
+        "ctx": 40960,
+        "parallel": 1,
+        "kv_type": "q8_0",
+        "prefetch_slots": 3,
+        "zerocopy": "on (2090/2090)",
+        "free_vram_post_init_mib": 2630.0,
+        "peak_vram_mib": 32230.5,
+        "host_rss_gib": 32.75,
+        "pp_962_tps": 1266.07,
+        "pp_7722_tps": 1508.47,
+        "pp_31112_tps": 1335.36,
+        "tg_962_tps": 74.96,
+        "tg_7722_tps": 71.58,
+        "tg_31112_tps": 63.68,
+        "rationale": "Largest context passing all D1 gates: 3-slot zero-copy active, Peak VRAM 32,230.5 MiB (<32,300 MiB ceiling), Host RSS 32.75 GiB (<=37 GiB), full q8_0 KV parity (no q4_0 MTP decode drop), 1,508.5 t/s 7.7K prefill (>=1,450), 74.96 t/s 962 decode (>=70). Also verified 32K p=2 q8_0 (16K/slot x 2, 32,189 MiB VRAM, 3-slot ZC) as secondary 2-slot concurrent profile."
+      },
+      "configs_tested": {
+        "d1_ctx32k_p1_q8": {"ctx": 32768, "p": 1, "kv": "q8_0", "slots": 3, "zc": "on", "free_vram_mib": 2780.0, "peak_vram_mib": 32083.0, "rss_gib": 32.71, "pp_7722_tps": 1508.79, "pp_long_tps": 1335.1, "tg_962_tps": 74.85, "tg_7722_tps": 71.6, "tg_long_tps": 63.62, "gates_passed": true},
+        "d1_ctx40k_p1_q8": {"ctx": 40960, "p": 1, "kv": "q8_0", "slots": 3, "zc": "on", "free_vram_mib": 2630.0, "peak_vram_mib": 32230.5, "rss_gib": 32.75, "pp_7722_tps": 1508.47, "pp_long_tps": 1335.36, "tg_962_tps": 74.96, "tg_7722_tps": 71.58, "tg_long_tps": 63.68, "gates_passed": true},
+        "d1_ctx48k_p1_q8": {"ctx": 49152, "p": 1, "kv": "q8_0", "slots": 3, "zc": "on", "free_vram_mib": 2470.0, "peak_vram_mib": 32390.7, "rss_gib": 32.79, "pp_7722_tps": 1514.08, "pp_long_tps": 1261.02, "tg_962_tps": 74.97, "tg_7722_tps": 71.67, "tg_long_tps": 64.31, "gates_passed": false, "note": "Peak VRAM 32,391 MiB > 32,300 MiB headroom ceiling"},
+        "d1_ctx64k_p1_q8": {"ctx": 65536, "p": 1, "kv": "q8_0", "slots": 2, "zc": "on", "free_vram_mib": 2156.0, "peak_vram_mib": 32172.7, "rss_gib": 32.87, "pp_7722_tps": 1344.65, "pp_long_tps": 1177.58, "tg_962_tps": 74.87, "tg_7722_tps": 71.49, "tg_long_tps": 64.16, "gates_passed": false, "note": "Drops to 2-slot prefetch (-10.9% prefill)"},
+        "d1_ctx64k_p1_q4": {"ctx": 65536, "p": 1, "kv": "q4_0", "slots": 3, "zc": "on", "free_vram_mib": 2569.0, "peak_vram_mib": 32340.6, "rss_gib": 32.89, "pp_7722_tps": 1513.7, "pp_long_tps": 1261.01, "tg_962_tps": 71.72, "tg_7722_tps": 66.79, "tg_long_tps": 62.15, "gates_passed": false, "note": "Peak VRAM 32,341 MiB > 32,300 MiB; q4_0 KV lowers MTP acceptance (-5pp) and decode (-3.2 to -4.8 t/s)"},
+        "d1_ctx128k_p1_q8": {"ctx": 131072, "p": 1, "kv": "q8_0", "slots": 1, "zc": "off", "free_vram_mib": 520.0, "gates_passed": false, "note": "ROCm OOM during prefill"},
+        "d1_ctx128k_p1_q4": {"ctx": 131072, "p": 1, "kv": "q4_0", "slots": 1, "zc": "off", "free_vram_mib": 1413.0, "peak_vram_mib": 32388.7, "rss_gib": 33.21, "pp_7722_tps": 1317.29, "pp_long_tps": 1137.39, "tg_962_tps": 72.08, "tg_7722_tps": 66.73, "tg_long_tps": 62.13, "gates_passed": false, "note": "No OOM, but 1-slot non-zerocopy and Peak VRAM > 32,300 MiB"},
+        "d1_ctx32k_p2_q8_nonunified": {"ctx": 32768, "p": 2, "kv": "q8_0", "slots": 3, "zc": "on", "free_vram_mib": 2672.0, "peak_vram_mib": 32188.7, "rss_gib": 32.73, "pp_7722_tps": 1511.05, "tg_962_tps": 76.03, "tg_7722_tps": 69.54, "gates_passed": true, "note": "16K/slot x 2; hybrid recurrent model auto-sets kv_unified=false even without --no-kv-unified"},
+        "d1_ctx64k_p2_q8": {"ctx": 65536, "p": 2, "kv": "q8_0", "slots": 2, "zc": "on", "free_vram_mib": 2062.0, "peak_vram_mib": 32245.0, "rss_gib": 32.99, "pp_7722_tps": 1418.68, "pp_long_tps": 1259.41, "tg_962_tps": 75.86, "tg_7722_tps": 69.56, "tg_long_tps": 63.28, "gates_passed": false, "note": "32K/slot x 2, drops to 2-slot prefetch"},
+        "d1_ctx64k_p2_q4": {"ctx": 65536, "p": 2, "kv": "q4_0", "slots": 3, "zc": "on", "free_vram_mib": 2475.0, "peak_vram_mib": 32501.7, "rss_gib": 33.0, "pp_7722_tps": 1513.41, "pp_long_tps": 1338.59, "tg_962_tps": 72.18, "tg_7722_tps": 65.82, "tg_long_tps": 66.71, "gates_passed": false, "note": "32K/slot x 2, Peak VRAM 32,502 MiB > 32,300 MiB"}
+      }
+    },
+    "d2_coding_agentic_epf1_audit": {
+      "status": "pass",
+      "profile_exported": "/home/asens/Projects/STRATA/profiles/qwen38_125b_coding_agentic.epf1",
+      "train_prompts": 9,
+      "eval_prompts": 3,
+      "train_activations": 4360790,
+      "eval_activations": 1450070,
+      "heldout_per_layer_hit_pct_35pct": {
+        "merged8k_baked": 74.613,
+        "coding_agentic": 86.028,
+        "blend_50_50": 83.426,
+        "oracle": 90.25,
+        "delta_coding_vs_merged8k_pp": 11.415,
+        "top35_expert_overlap_pct": 72.64
+      },
+      "heldout_per_layer_hit_pct_45pct": {
+        "merged8k_baked": 83.15,
+        "coding_agentic": 92.0,
+        "blend_50_50": 90.331,
+        "oracle": 95.18
+      },
+      "repack_recommendation": "OPTIONAL_REPACK_CANDIDATE (+11.42 pp >= 3.0 pp gate; 45% fewer cold misses on coding/agentic decode; zero auto-download per guardrail #5)",
+      "c3_vs_c4_hybrid_decision": {
+        "winner": "Pure C3 (HYBRID_CACHE_MIB=0)",
+        "c3_pure_avg_tg_tps": 61.35,
+        "c4_h1024_avg_tg_tps": 59.34,
+        "c4_h1536_avg_tg_tps": 59.59,
+        "c3_peak_rss_gib": 32.7,
+        "c3_peak_vram_mib": 30302.5,
+        "reason": "C4 dynamic cold cache adds ~490-500 us/layer dtoh+sync overhead (~17s total), slowing coding decode by -1.8 to -2.0 t/s while reducing VRAM headroom; Pure C3 wins cleanly."
+      }
+    },
+    "d3_real_workload_api_suite": {
+      "status": "pass",
+      "passed_count": 6,
+      "total_count": 6,
+      "config": "DUAL_BAND=1 HYBRID_CACHE_MIB=0 CTX=40960 PARALLEL=1 KV_TYPE=q8_0 DRAFT_MAX=3 --reasoning-format deepseek --reasoning-budget 512 --slot-prompt-similarity 0.50 --cache-ram 0 --ctx-checkpoints 2 + 1-shot 280-tok prefill warmup",
+      "prefetch_slots": 3,
+      "zerocopy": "on (285/285)",
+      "free_vram_post_init_mib": 2459.0,
+      "post_suite_rss_gib": 32.77,
+      "post_suite_vram_mib": 32073.5,
+      "swap_delta_kib": -8,
+      "avg_decode_tps": 61.84,
+      "weighted_mtp_accept_pct": 67.45,
+      "multiturn_kv_reuse": {
+        "turn1_prompt_ms": 966.58,
+        "turn2_prompt_ms": 584.96,
+        "turn3_prompt_ms": 557.05,
+        "turn3_cache_n": 851,
+        "turn3_prompt_n": 41
+      },
+      "key_findings": [
+        "Setting --reasoning-budget 512 prevented unbounded <think> exhaustion on max_tokens=768 requests (Task 2 went from len=0 to full 1,031-char diagnosis + fix).",
+        "A 1-shot ~280-token prefill warmup on startup locks in 3-slot zero-copy prefetch before short-prompt decode allocates ~519 MiB for HIP graph capture."
+      ]
+    },
+    "d4_production_service_and_switcher": {
+      "status": "pass",
+      "service_unit_git": "/home/asens/Projects/STRATA/scripts/strata-disiri-llama.service",
+      "service_unit_installed": "/home/asens/.config/systemd/user/strata-disiri-llama.service",
+      "warmup_script": "/home/asens/Projects/STRATA/scripts/warmup_strata_disiri.sh",
+      "switcher_script": "/home/asens/Projects/STRATA/scripts/switch_disiri_model.sh",
+      "legacy_service_untouched": true,
+      "authenticated_smoke_test": {
+        "health": "ok",
+        "model_alias": "Qwen3.8-Flash-Next-125B-DualBand-UD-IQ4XS-IQ3S",
+        "chat_reply": "391",
+        "chat_tg_tps": 61.79,
+        "has_reasoning_content": true,
+        "journal_prefetch": "3 slots x 552.83 MiB, 96/96 tensors eligible, zerocopy = on, free_vram = 2459.0 MiB",
+        "service_rss_gib": 32.62,
+        "service_vram_mib": 31982.9
+      },
+      "handoff_state": "stopped (zero lingering processes)"
+    },
+    "d5_release_signoff": {
+      "status": "pass",
+      "final_report": "/home/asens/Projects/STRATA/handoff_d/results/FINAL_REPORT_D.md",
+      "release_tag": "track-d-prod"
+    }
+  }
 }
