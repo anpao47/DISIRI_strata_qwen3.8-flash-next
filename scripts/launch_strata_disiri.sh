@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track G Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, eager 3-slot ZC + shared-expert overlap + ubd=256):
-#   DUAL_BAND=1  CTX=65536  PARALLEL=1  KV_TYPE=q8_0  HYBRID_CACHE_MIB=0  DRAFT_MAX=3  DRAFT_UBATCH=256
-#   -> 33.4% UD-IQ4_XS (50/50 blended merged8k+coding EPF1) + 66.6% IQ3_S ROCm_Host, -72.3% KLD vs IQ3_S,
-#      3-slot zero-copy prefill (~1,238 / 1,479 / 1,242 t/s @ 962/7.7K/46.8K), ~72.8 t/s synth / 68.0 t/s real-task / 73.7 t/s coding decode,
-#      33.3 GiB Host RSS, 30,984 MiB peak VRAM (1,640 MiB headroom).
+# Track H Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, Zen 5 AVX-512 + multi-col cold-band, eager ZC + ubd=256):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, 73.83/71.38/62.67 t/s synth, 69.0-69.3 t/s prod (6/6), 74.41 t/s coding, 30,995 MiB VRAM, 33.5 GiB RSS
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, 1,027 t/s pp / 47.89 t/s tg @ 94K, 31,780 MiB VRAM, 33.4 GiB RSS
+#   PROFILE=ctx-128k             -> 1x128K, 2-slot ZC, 884 t/s pp / 44.39 t/s tg @ 125K, 32,076 MiB VRAM, 33.5 GiB RSS
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 2-slot ZC, 95.90 t/s combined 2-slot decode, zero-eviction 42-59K parked sessions, 32,052 MiB VRAM, 33.7 GiB RSS
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
-#   Extended 96K (3-slot ZC with ubd=256, q8_0):   CTX=98304 PARALLEL=1 KV_TYPE=q8_0
 #   In-Graph Hybrid (DB33, 2048 MiB, 70.4 coding): HYBRID_CACHE_MIB=2048 HYBRID_CPU_SHARE=0 CTX=32768
 #   In-Graph Pure Dynamic Cache (IQ3_S, 78.8 t/s): DUAL_BAND=0 CACHE_MIB=22272 CPU_SHARE=0 CTX=16384
 #   Dynamic Cache Decode (IQ3_S, mmap, 1-slot):    DUAL_BAND=0 CACHE_MIB=22272 CTX=16384
@@ -26,7 +25,23 @@ export LD_LIBRARY_PATH="$ROCM_LIBS/lib:$ROCM_CORE/lib:$ROCM_DEVEL/lib:${LD_LIBRA
 DEFAULT_CACHE_MODEL="/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
 DEFAULT_DB_MODEL="/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf"
 MTP="${MTP:-/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf}"
-PROFILE="${LLAMA_MOE_CACHE_PROFILE:-$ROOT/profiles/qwen38_iq3s.epf1}"
+EPF_PROFILE="${LLAMA_MOE_CACHE_PROFILE:-$ROOT/profiles/qwen38_iq3s.epf1}"
+
+# Named runtime profiles (explicit CTX / PARALLEL / NO_KV_UNIFIED env vars override profile defaults)
+PROFILE="${PROFILE:-speed-64k}"
+case "$PROFILE" in
+  speed-64k)
+    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0 ;;
+  ctx-96k)
+    PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0 ;;
+  ctx-128k)
+    PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0 ;;
+  dual-2x64k)
+    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1 ;;
+  *)
+    echo "ERROR: unknown PROFILE='$PROFILE' (expected speed-64k, ctx-96k, ctx-128k, or dual-2x64k)" >&2
+    exit 1 ;;
+esac
 
 DUAL_BAND="${DUAL_BAND:-1}"
 if [[ -n "${MODEL:-}" ]]; then
@@ -42,8 +57,8 @@ HYBRID_CACHE_MIB="${HYBRID_CACHE_MIB:-0}"
 HYBRID_CPU_SHARE="${HYBRID_CPU_SHARE:-0}"
 CACHE_MIB="${CACHE_MIB:-22272}"
 CPU_SHARE="${CPU_SHARE:-0.95}"
-CTX="${CTX:-65536}"
-PARALLEL="${PARALLEL:-1}"
+CTX="${CTX:-$PROF_CTX}"
+PARALLEL="${PARALLEL:-$PROF_PARALLEL}"
 KV_TYPE="${KV_TYPE:-q8_0}"
 THREADS="${THREADS:-16}"
 HOST="${HOST:-127.0.0.1}"
@@ -60,7 +75,7 @@ REASONING_BUDGET="${REASONING_BUDGET:-512}"
 SLOT_SIMILARITY="${SLOT_SIMILARITY:-0.50}"
 CACHE_RAM="${CACHE_RAM:-0}"
 CTX_CHECKPOINTS="${CTX_CHECKPOINTS:-2}"
-NO_KV_UNIFIED="${NO_KV_UNIFIED:-0}"
+NO_KV_UNIFIED="${NO_KV_UNIFIED:-$PROF_NO_KV_UNIFIED}"
 NO_CONTEXT_SHIFT="${NO_CONTEXT_SHIFT:-0}"
 CACHE_REUSE="${CACHE_REUSE:-}"
 LOG_VERBOSITY="${LOG_VERBOSITY:-4}"
@@ -85,8 +100,8 @@ if [[ "$DUAL_BAND" == "1" ]]; then
     MOE_ARGS+=(--moe-cache-mib "$HYBRID_CACHE_MIB" --moe-cache-cpu-share "$HYBRID_CPU_SHARE")
   fi
 else
-  if [[ -f "$PROFILE" ]]; then
-    export LLAMA_MOE_CACHE_PROFILE="$PROFILE"
+  if [[ -f "$EPF_PROFILE" ]]; then
+    export LLAMA_MOE_CACHE_PROFILE="$EPF_PROFILE"
   fi
   if [[ "$CPU_SHARE" == "0" || "$CPU_SHARE" == "0.0" ]]; then
     # HIP In-Graph MoE cache mode (ROCm_Host pinned experts, ~50 GiB RSS, exploratory/fast IQ3_S decode)

@@ -1,0 +1,282 @@
+From 0bdc3de71d53391b8489d1c465acc90c91a4794f Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 16:42:52 -0500
+Subject: [PATCH 15/15] llama: add opt-in zero-repack dual-band static warm
+ VRAM slice
+
+Add LLAMA_DUAL_BAND_STATIC_WARM_MIB (default 0 = disabled) to slice the hottest
+k_warm experts from EPF1-ordered dual-band *_exps_cold tensors onto GPU VRAM at
+load time, scheduled inside the decode GPU split (n_tokens <= 32) while leaving
+prefill 3-slot zero-copy prefetch untouched.
+---
+ src/llama-graph.cpp |  27 ++++++-
+ src/llama-model.cpp | 167 ++++++++++++++++++++++++++++++++++++++++++++
+ src/llama-model.h   |   7 ++
+ 3 files changed, 198 insertions(+), 3 deletions(-)
+
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 4c7d1d7..56c8d05 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2605,6 +2605,8 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+ 
+     ggml_tensor * hot_ids  = nullptr;
+     ggml_tensor * cold_ids = nullptr;
++    ggml_tensor * warm_ids = nullptr;
++    bool use_static_warm   = false;
+     if (is_dual_band) {
+         const auto & layer = model.layers[il];
+         ggml_tensor * ids_flat = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
+@@ -2613,8 +2615,21 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         hot_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot, ids_flat), n_expert_used, n_tokens);
+         ggml_build_forward_expand(gf, hot_ids);
+ 
+-        cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
+-        ggml_build_forward_expand(gf, cold_ids);
++        use_static_warm = (n_tokens <= 32 &&
++                           moe_cache == nullptr &&
++                           layer.ffn_down_exps_warm    != nullptr &&
++                           layer.ffn_exp_map_warm      != nullptr &&
++                           layer.ffn_exp_map_cold_tail != nullptr);
++        if (use_static_warm) {
++            warm_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_warm, ids_flat), n_expert_used, n_tokens);
++            ggml_build_forward_expand(gf, warm_ids);
++
++            cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold_tail, ids_flat), n_expert_used, n_tokens);
++            ggml_build_forward_expand(gf, cold_ids);
++        } else {
++            cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
++            ggml_build_forward_expand(gf, cold_ids);
++        }
+     }
+ 
+     // the experts of host-resident layers may be read from the MoE cache (see llama_moe_cache::build_lookup)
+@@ -2815,8 +2830,14 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+             ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+             ggml_build_forward_expand(gf, hot_out);
+ 
++            if (use_static_warm) {
++                ggml_tensor * warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
++                hot_out = ggml_add(ctx0, hot_out, warm_out);
++                ggml_build_forward_expand(gf, hot_out);
++            }
++
+             // During decode (small ubatch where cold_out runs on CPU), schedule independent GPU work
+-            // (e.g. dense shared expert) in the same GPU split as hot_out so it overlaps with CPU cold_out.
++            // (e.g. dense shared expert) in the same GPU split as hot_out (+ warm_out) so it overlaps with CPU cold_out.
+             if (on_after_hot && n_tokens <= 32) {
+                 on_after_hot();
+             }
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 3e1500d..a60c705 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2187,10 +2187,177 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     }
+ 
+     load_tensors_hadamard();
++    init_dual_band_static_warm();
+ 
+     return true;
+ }
+ 
++// Zero-repack runtime static warm-in-VRAM slice over dual-band cold experts (already sorted hottest-first in EPF1 order).
++// Controlled by LLAMA_DUAL_BAND_STATIC_WARM_MIB (default 0 = disabled) or LLAMA_DUAL_BAND_STATIC_WARM_EXPERTS.
++void llama_model_base::init_dual_band_static_warm() {
++    long long budget_mib = 0;
++    if (const char * env_mib = getenv("LLAMA_DUAL_BAND_STATIC_WARM_MIB"); env_mib != nullptr && *env_mib != '\0') {
++        budget_mib = std::strtoll(env_mib, nullptr, 10);
++    }
++    long long explicit_k = 0;
++    if (const char * env_k = getenv("LLAMA_DUAL_BAND_STATIC_WARM_EXPERTS"); env_k != nullptr && *env_k != '\0') {
++        explicit_k = std::strtoll(env_k, nullptr, 10);
++    }
++    if (budget_mib <= 0 && explicit_k <= 0) {
++        return;
++    }
++
++    std::vector<size_t> db_layers;
++    ggml_backend_buffer_type_t gpu_buft = nullptr;
++    int64_t min_n_cold = INT64_MAX;
++    size_t bytes_per_expert_all = 0;
++    size_t map_bytes_all = 0;
++
++    for (size_t il = 0; il < layers.size(); ++il) {
++        const auto & l = layers[il];
++        if (l.ffn_down_exps_cold == nullptr || l.ffn_exp_map_hot == nullptr || l.ffn_exp_map_cold == nullptr) {
++            continue;
++        }
++        if (l.ffn_down_exps == nullptr || l.ffn_down_exps->buffer == nullptr || ggml_backend_buffer_is_host(l.ffn_down_exps->buffer)) {
++            continue;
++        }
++        if (l.ffn_down_exps_cold->buffer == nullptr || !ggml_backend_buffer_is_host(l.ffn_down_exps_cold->buffer)) {
++            continue;
++        }
++        if (gpu_buft == nullptr) {
++            gpu_buft = ggml_backend_buffer_get_type(l.ffn_down_exps->buffer);
++        }
++        db_layers.push_back(il);
++        min_n_cold = std::min(min_n_cold, l.ffn_down_exps_cold->ne[2]);
++        bytes_per_expert_all += l.ffn_down_exps_cold->nb[2];
++        if (l.ffn_gate_up_exps_cold != nullptr) {
++            bytes_per_expert_all += l.ffn_gate_up_exps_cold->nb[2];
++        } else {
++            if (l.ffn_gate_exps_cold != nullptr) bytes_per_expert_all += l.ffn_gate_exps_cold->nb[2];
++            if (l.ffn_up_exps_cold   != nullptr) bytes_per_expert_all += l.ffn_up_exps_cold->nb[2];
++        }
++        map_bytes_all += 2 * ggml_nbytes(l.ffn_exp_map_cold);
++    }
++
++    if (db_layers.empty() || gpu_buft == nullptr || bytes_per_expert_all == 0 || min_n_cold <= 1) {
++        return;
++    }
++
++    int64_t k_warm = 0;
++    if (explicit_k > 0) {
++        k_warm = std::min<int64_t>(explicit_k, min_n_cold - 1);
++    } else {
++        const size_t budget_bytes = (size_t) budget_mib * 1024ull * 1024ull;
++        const size_t overhead_pad = map_bytes_all + db_layers.size() * 4096ull;
++        if (budget_bytes <= overhead_pad) {
++            return;
++        }
++        k_warm = std::min<int64_t>((int64_t) ((budget_bytes - overhead_pad) / bytes_per_expert_all), min_n_cold - 1);
++    }
++    if (k_warm <= 0) {
++        LLAMA_LOG_INFO("%s: dual-band static warm budget %lld MiB < 1 expert/layer (%.2f MiB), skipping\n",
++            __func__, budget_mib, bytes_per_expert_all / 1024.0 / 1024.0);
++        return;
++    }
++
++    const int64_t t0 = ggml_time_us();
++    ggml_init_params cparams = {
++        /*.mem_size   =*/ db_layers.size() * 8 * ggml_tensor_overhead(),
++        /*.mem_buffer =*/ nullptr,
++        /*.no_alloc   =*/ true,
++    };
++    ggml_context_ptr warm_ctx(ggml_init(cparams));
++    if (!warm_ctx) {
++        LLAMA_LOG_WARN("%s: failed to create ggml context for dual-band static warm slice\n", __func__);
++        return;
++    }
++
++    auto make_warm_tensor = [&](const ggml_tensor * src_cold, const char * suffix, size_t il) -> ggml_tensor * {
++        if (src_cold == nullptr) {
++            return nullptr;
++        }
++        ggml_tensor * t = ggml_new_tensor_3d(warm_ctx.get(), src_cold->type, src_cold->ne[0], src_cold->ne[1], k_warm);
++        ggml_format_name(t, "blk.%zu.%s", il, suffix);
++        return t;
++    };
++
++    for (size_t il : db_layers) {
++        auto & l = layers[il];
++        l.ffn_down_exps_warm    = make_warm_tensor(l.ffn_down_exps_cold,    "ffn_down_exps_warm.weight",    il);
++        l.ffn_gate_up_exps_warm = make_warm_tensor(l.ffn_gate_up_exps_cold, "ffn_gate_up_exps_warm.weight", il);
++        l.ffn_gate_exps_warm    = make_warm_tensor(l.ffn_gate_exps_cold,    "ffn_gate_exps_warm.weight",    il);
++        l.ffn_up_exps_warm      = make_warm_tensor(l.ffn_up_exps_cold,      "ffn_up_exps_warm.weight",      il);
++
++        l.ffn_exp_map_warm      = ggml_new_tensor_2d(warm_ctx.get(), GGML_TYPE_I32, l.ffn_exp_map_cold->ne[0], l.ffn_exp_map_cold->ne[1]);
++        l.ffn_exp_map_cold_tail = ggml_new_tensor_2d(warm_ctx.get(), GGML_TYPE_I32, l.ffn_exp_map_cold->ne[0], l.ffn_exp_map_cold->ne[1]);
++        ggml_format_name(l.ffn_exp_map_warm,      "blk.%zu.ffn_exp_map_warm",      il);
++        ggml_format_name(l.ffn_exp_map_cold_tail, "blk.%zu.ffn_exp_map_cold_tail", il);
++    }
++
++    ggml_backend_buffer_ptr warm_buf(ggml_backend_alloc_ctx_tensors_from_buft(warm_ctx.get(), gpu_buft));
++    if (!warm_buf) {
++        LLAMA_LOG_WARN("%s: failed to allocate dual-band static warm buffer on %s (k_warm=%lld), falling back to CPU cold band\n",
++            __func__, ggml_backend_buft_name(gpu_buft), (long long) k_warm);
++        for (size_t il : db_layers) {
++            auto & l = layers[il];
++            l.ffn_down_exps_warm    = nullptr;
++            l.ffn_gate_up_exps_warm = nullptr;
++            l.ffn_gate_exps_warm    = nullptr;
++            l.ffn_up_exps_warm      = nullptr;
++            l.ffn_exp_map_warm      = nullptr;
++            l.ffn_exp_map_cold_tail = nullptr;
++        }
++        return;
++    }
++
++    auto copy_warm_slice = [&](ggml_tensor * dst_warm, const ggml_tensor * src_cold) {
++        if (dst_warm == nullptr || src_cold == nullptr) {
++            return;
++        }
++        GGML_ASSERT(dst_warm->nb[2] == src_cold->nb[2]);
++        const size_t nbytes = ggml_nbytes(dst_warm);
++        GGML_ASSERT(nbytes == (size_t) k_warm * src_cold->nb[2]);
++        ggml_backend_tensor_set(dst_warm, src_cold->data, 0, nbytes);
++    };
++
++    std::vector<int32_t> map_cold;
++    std::vector<int32_t> map_warm;
++    std::vector<int32_t> map_tail;
++
++    for (size_t il : db_layers) {
++        auto & l = layers[il];
++        copy_warm_slice(l.ffn_down_exps_warm,    l.ffn_down_exps_cold);
++        copy_warm_slice(l.ffn_gate_up_exps_warm, l.ffn_gate_up_exps_cold);
++        copy_warm_slice(l.ffn_gate_exps_warm,    l.ffn_gate_exps_cold);
++        copy_warm_slice(l.ffn_up_exps_warm,      l.ffn_up_exps_cold);
++
++        const size_t n_exp = (size_t) ggml_nelements(l.ffn_exp_map_cold);
++        map_cold.resize(n_exp);
++        map_warm.assign(n_exp, -1);
++        map_tail.assign(n_exp, -1);
++        ggml_backend_tensor_get(l.ffn_exp_map_cold, map_cold.data(), 0, n_exp * sizeof(int32_t));
++        for (size_t e = 0; e < n_exp; ++e) {
++            const int32_t c = map_cold[e];
++            if (c >= 0 && c < k_warm) {
++                map_warm[e] = c;
++            } else if (c >= k_warm) {
++                map_tail[e] = c;
++            }
++        }
++        ggml_backend_tensor_set(l.ffn_exp_map_warm,      map_warm.data(), 0, n_exp * sizeof(int32_t));
++        ggml_backend_tensor_set(l.ffn_exp_map_cold_tail, map_tail.data(), 0, n_exp * sizeof(int32_t));
++    }
++
++    const double alloc_mib = ggml_backend_buffer_get_size(warm_buf.get()) / 1024.0 / 1024.0;
++    const char * buf_name  = ggml_backend_buffer_name(warm_buf.get());
++    std::vector<ggml_backend_buffer_ptr> bufs;
++    bufs.push_back(std::move(warm_buf));
++    pimpl->ctxs_bufs.emplace_back(std::move(warm_ctx), std::move(bufs));
++
++    LLAMA_LOG_INFO("%s: dual-band static warm slice initialized: %lld experts/layer across %zu layers = %.2f MiB on %s (budget %lld MiB, %.1f ms)\n",
++        __func__, (long long) k_warm, db_layers.size(), alloc_mib, buf_name, budget_mib, (ggml_time_us() - t0) / 1000.0);
++}
++
+ // read and check the prism.hadamard metadata, and record the folded weights (load_tensors_hadamard makes the tensors)
+ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
+     uint32_t hadamard_version = 0;
+diff --git a/src/llama-model.h b/src/llama-model.h
+index b9dbce0..5564103 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -372,9 +372,15 @@ struct llama_layer {
+     struct ggml_tensor * ffn_down_exps_cold    = nullptr;
+     struct ggml_tensor * ffn_up_exps_cold      = nullptr;
+     struct ggml_tensor * ffn_gate_up_exps_cold = nullptr;
++    struct ggml_tensor * ffn_gate_exps_warm    = nullptr;
++    struct ggml_tensor * ffn_down_exps_warm    = nullptr;
++    struct ggml_tensor * ffn_up_exps_warm      = nullptr;
++    struct ggml_tensor * ffn_gate_up_exps_warm = nullptr;
+     struct ggml_tensor * ffn_exp_perm       = nullptr;
+     struct ggml_tensor * ffn_exp_map_hot    = nullptr;
+     struct ggml_tensor * ffn_exp_map_cold   = nullptr;
++    struct ggml_tensor * ffn_exp_map_warm      = nullptr;
++    struct ggml_tensor * ffn_exp_map_cold_tail = nullptr;
+     struct ggml_tensor * ffn_gate_inp_b    = nullptr;
+     struct ggml_tensor * ffn_gate_exps_b   = nullptr;
+     struct ggml_tensor * ffn_down_exps_b   = nullptr;
+@@ -1155,6 +1161,7 @@ struct llama_model_base : public llama_model {
+ 
+     // helper: make the prism.hadamard rotation and sign tensors for the folded weights
+     void load_tensors_hadamard();
++    void init_dual_band_static_warm();
+ 
+     // helper: read the SWA pattern as one flag per layer, or as a period expanded by set_swa_pattern
+     void load_swa_pattern(llama_model_loader & ml, uint32_t n_pattern, bool dense_first = false);
+-- 
+2.53.0
+

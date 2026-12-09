@@ -61,9 +61,15 @@ def make_long_prompt(target_tokens: int, tag: str) -> str:
         "struct RingSlot { uint64_t offset; uint32_t expert_id; uint32_t epoch; };\n"
         "static inline uint32_t next_slot(uint32_t cur, uint32_t cap) { return (cur + 1u) % cap; }\n"
     )
-    # ~42 tokens per chunk
-    reps = max(1, target_tokens // 42)
-    return (chunk * reps) + f"\nSummarize the invariants of Module {tag} in concise bullet points:\n"
+    # ~74 Qwen tokens per chunk
+    reps = max(1, target_tokens // 74)
+    body = (
+        (chunk * reps)
+        + f"\nProvide a thorough, detailed systems engineering analysis of Module {tag}: "
+        "cover memory layout, cache-line alignment, lock-free ring invariants, HIP event ordering, "
+        "failure modes, and provide a complete C++20 implementation with inline comments."
+    )
+    return f"<|im_start|>user\n{body}<|im_end|>\n<|im_start|>assistant\n"
 
 
 def read_gpu_vram_mib() -> float:
@@ -111,7 +117,8 @@ def main():
     print("  ->", r1b)
 
     print("[Phase 1c] Follow-up on Slot 0 prefix (verifying KV+DeltaNet cache retention)...")
-    r1c = post_completion(args.url, p_slot0 + "\nNow list 3 edge cases:\n", n_predict=128, slot_id=0)
+    followup = p_slot0 + "Now list 3 edge cases with concrete fixes.<|im_end|>\n<|im_start|>assistant\n"
+    r1c = post_completion(args.url, followup, n_predict=128, slot_id=0)
     print("  ->", r1c)
 
     p_conc0 = make_long_prompt(args.concurrent_tokens, "GAMMA_CONC_0")

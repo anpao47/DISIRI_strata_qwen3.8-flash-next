@@ -1,0 +1,42 @@
+{
+  "label": "h3_db33_2x64k_q8_f16d",
+  "load_s": 27.96,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1055.36,
+      "predicted_n": 512,
+      "decode_tps": 73.58,
+      "draft_n": 528,
+      "draft_accepted": 334,
+      "rss_mib": 34117.5,
+      "vram_mib": 31988.0,
+      "output_sha256": "96602c52ea0bdc2e",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1340.11,
+      "predicted_n": 512,
+      "decode_tps": 71.25,
+      "draft_n": 520,
+      "draft_accepted": 336,
+      "rss_mib": 34279.9,
+      "vram_mib": 32072.4,
+      "output_sha256": "ed16f9891ef8a678",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1188.88,
+      "predicted_n": 512,
+      "decode_tps": 61.68,
+      "draft_n": 508,
+      "draft_accepted": 340,
+      "rss_mib": 34463.4,
+      "vram_mib": 32069.7,
+      "output_sha256": "f7def9c76448f9ac",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is singular: analyze the tradeoffs betwe"
+    }
+  ]
+}

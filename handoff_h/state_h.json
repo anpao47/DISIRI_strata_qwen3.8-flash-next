@@ -1,7 +1,8 @@
 {
   "created_at": "2026-12-09T15:36:00-05:00",
-  "updated_at": "2026-12-09T15:36:00-05:00",
+  "updated_at": "2026-12-09T16:50:00-05:00",
   "track": "H",
+  "status": "completed",
   "title": "CPU Cold-Band Zen 5 Optimization, Zero-Repack Static Warm VRAM & Long-Context / 2x64K Dual-Slot",
   "host": "DISIRI",
   "hardware": {
@@ -17,142 +18,141 @@
     "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
     "project_base_commit": "4e2a52b",
     "project_base_tag": "track-g-perf",
+    "project_final_tag": "track-h-cpu-ctx",
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "20a6a31",
     "llama_cpp_base_tag": "strata-disiri-track-g",
+    "llama_cpp_final_commit": "0bdc3de",
+    "llama_cpp_final_tag": "strata-disiri-track-h",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "patch_count": 13
+    "patch_count": 15
   },
-  "models": {
-    "flagship_125b_db33_blend50": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
-    "local_125b_iq3s_shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
-    "mtp_shared_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
-    "epf1_blend50": "/home/asens/Projects/STRATA/profiles/qwen38_125b_blend50_coding_merged8k.epf1",
-    "epf1_coding_agentic": "/home/asens/Projects/STRATA/profiles/qwen38_125b_coding_agentic.epf1"
-  },
-  "service_reference": {
-    "untouched_legacy_service": "disiri-llama-server.service (qwen4-opt18-rc1 Vulkan — DO NOT MODIFY/START/STOP)",
-    "production_125b_service": "/home/asens/.config/systemd/user/strata-disiri-llama.service",
-    "api_key_file": "/home/asens/.config/disiri-llama/api.key",
-    "target_port": 8080
-  },
-  "starting_baselines": {
-    "db33_blend50_64k_track_g_default": {
-      "ctx": 65536,
-      "parallel": 1,
-      "kv_type": "q8_0",
-      "draft_kv_type": "f16",
-      "draft_max": 3,
-      "draft_ubatch": 256,
-      "threads": 16,
-      "prefetch_slots": 3,
-      "zerocopy": "2755/2755",
-      "free_vram_post_init_mib": 3842.0,
-      "pp_962_tps": 1237.5,
-      "pp_7722_tps": 1478.5,
-      "pp_46757_tps": 1242.4,
-      "tg_962_tps": 72.83,
-      "tg_7722_tps": 70.43,
-      "tg_46757_tps": 62.33,
-      "eval_prod_6task_avg_tg_tps": 68.02,
-      "eval_prod_6task_peak_tg_tps": 75.69,
-      "coding_3prompt_avg_tg_tps": 73.71,
-      "host_rss_gib": 33.32,
-      "peak_vram_mib": 30984.2,
-      "vram_headroom_mib": 1639.8,
-      "sha_962": "96602c52ea0bdc2e",
-      "sha_7722": "ed16f9891ef8a678",
-      "sha_46757": "d383e6a4f092f2d0"
+  "results": {
+    "h0_thread_sweep": {
+      "winner": "threads=16, OMP_PROC_BIND=close",
+      "t8_close_tg_tps": [70.06, 67.32],
+      "t12_close_tg_tps": [71.04, 68.21],
+      "t16_close_tg_tps": [72.38, 70.15],
+      "t16_spread_tg_tps": [72.47, 70.16],
+      "t24_close_tg_tps": [53.50, 52.84],
+      "t32_close_tg_tps": [50.62, 48.94]
     },
-    "vram_breakdown_1x64k_mib": {
-      "target_model_rocm0": 23180.56,
-      "target_kv_q8_0": 1020.0,
-      "target_rs_deltanet_1slot": 122.9,
-      "target_rotation": 6.19,
-      "target_compute": 1170.0,
-      "draft_model_rocm0": 2647.04,
-      "draft_kv_f16": 160.0,
-      "draft_compute_ubd256": 100.76,
-      "draft_h_nextn": 80.04,
-      "prefill_prefetch_3slot_zc": 1698.33,
-      "zc_3slot_free_vram_threshold": 2466.33,
-      "zc_2slot_free_vram_threshold": 1900.22
+    "h1_zen5_avx512_multi": {
+      "commit": "b60ffd9",
+      "test_backend_ops_cpu": "437/437 PASS",
+      "bit_exact_avx2_parity": true,
+      "kernel_n4_speedups": {
+        "iq2_s": "3.26x (708 GFLOPS -> 2.30 TFLOPS)",
+        "iq3_s": "3.01x (450 GFLOPS -> 1.36 TFLOPS)",
+        "iq3_xxs": "2.77x (539 GFLOPS -> 1.49 TFLOPS)",
+        "iq4_nl_n1": "1.26x (1.10 -> 1.38 TFLOPS)",
+        "q2_0": "1.37x (1.53 -> 2.10 TFLOPS)"
+      },
+      "speed_64k_synth_pp_tps": [1245.79, 1491.20, 1246.29],
+      "speed_64k_synth_tg_tps": [73.83, 71.38, 62.67],
+      "speed_64k_ms_per_step": [38.96, 40.75, 48.34],
+      "speed_64k_peak_vram_mib": 31000.2,
+      "speed_64k_rss_gib": 33.32,
+      "sha_exact_match": true
     },
-    "vram_projections_mib": {
-      "1x96k_q8_f16d": {
-        "delta_vs_1x64k_mib": 610.0,
-        "projected_free_vram_post_init_mib": 3230.0,
-        "projected_zc_slots": 3,
-        "projected_peak_vram_mib": 31595.0
+    "h2_static_warm_vram": {
+      "commit": "0bdc3de",
+      "default_mib": 0,
+      "status": "opt-in only (negative default finding proven by GGML_SCHED_PROFILE=1)",
+      "reason": "H1 reduced CPU cold_out to 196 us/layer (inside ~210 us/layer GPU overlap window); separate GPU warm_out adds +31 us/layer to GPU critical path vs -12 us/layer CPU savings (+0.54 to +1.85 ms/step net slower)"
+    },
+    "h3_context_and_dual_slot": {
+      "ctx_96k": {
+        "zc_slots": 3,
+        "free_vram_post_init_mib": 3070.0,
+        "peak_vram_mib": 31780.2,
+        "rss_gib": 33.44,
+        "pp_tps": [1241.64, 1480.66, 1243.38, 1026.59],
+        "tg_tps": [73.63, 71.32, 62.67, 47.89],
+        "max_prompt_tokens": 93692
       },
-      "1x128k_q8_f16d": {
-        "delta_vs_1x64k_mib": 1220.0,
-        "projected_free_vram_post_init_mib": 2620.0,
-        "projected_zc_slots": 3,
-        "projected_peak_vram_mib": 32205.0
+      "ctx_128k": {
+        "zc_slots": 2,
+        "free_vram_post_init_mib": 2278.0,
+        "peak_vram_mib": 32076.2,
+        "rss_gib": 33.52,
+        "pp_tps": [1055.62, 1397.88, 1191.79, 884.16],
+        "tg_tps": [73.26, 71.28, 62.51, 44.39],
+        "max_prompt_tokens": 125174
       },
-      "2x64k_q8_f16d": {
-        "delta_vs_1x64k_mib": 1350.0,
-        "projected_free_vram_post_init_mib": 2492.0,
-        "projected_zc_slots": "3 (borderline vs 2466.3) or 2 (safe)",
-        "projected_peak_vram_3slot_mib": 32320.0,
-        "projected_peak_vram_2slot_mib": 31770.0
-      },
-      "2x64k_q8_q8d": {
-        "delta_vs_1x64k_mib": 1190.0,
-        "projected_free_vram_post_init_mib": 2652.0,
-        "projected_zc_slots": 3,
-        "projected_peak_vram_3slot_mib": 32175.0
+      "dual_2x64k_q8_f16d": {
+        "zc_slots": 2,
+        "free_vram_post_init_mib": 2222.0,
+        "peak_vram_mib": 32072.4,
+        "rss_gib": 33.66,
+        "single_slot_pp_tps": [1055.36, 1340.11, 1188.88],
+        "single_slot_tg_tps": [73.58, 71.25, 61.68],
+        "parked_slot0_tokens": 42085,
+        "parked_slot0_cache_retained": 42081,
+        "fresh_slot1_tg_tps": 72.10,
+        "concurrent_slot0_tg_tps": 43.91,
+        "concurrent_slot1_tg_tps": 51.99,
+        "concurrent_sum_decode_tps": 95.90,
+        "stress_peak_vram_mib": 32052.2,
+        "stress_rss_gib": 33.67,
+        "swap_delta_kib": -20
       }
+    },
+    "h4_real_workload": {
+      "speed_64k": {
+        "eval_prod_passed": "6/6",
+        "eval_prod_avg_tg_tps": 69.02,
+        "eval_prod_peak_tg_tps": 76.54,
+        "coding_3prompt_exact_avg_tg_tps": 74.41,
+        "peak_vram_mib": 30994.7,
+        "peak_rss_gib": 33.48
+      },
+      "dual_2x64k": {
+        "eval_prod_passed": "6/6",
+        "eval_prod_avg_tg_tps": 69.32,
+        "eval_prod_peak_tg_tps": 76.19,
+        "peak_vram_mib": 32040.4,
+        "peak_rss_gib": 33.79
+      }
+    },
+    "h5_verification": {
+      "systemd_smoke": "PASS (TRACK_H_OK, 73.04 t/s, 25/27 draft)",
+      "test_moe_cache_ops": "14/14 PASS",
+      "verify_strata_disiri_3gate": "3/3 PASS (exact golden SHA-256 on all 3 gates)"
     }
-  },
-  "pre_audit_targets": [
-    "ggml/src/ggml-cpu/arch/x86/quants.c:3513-3715: ggml_vec_dot_iq3_s_q8_K is AVX2-only and hardcodes assert(nrc == 1); add Zen 5 AVX-512-VNNI/BW + multi-row (nrc=2/4) weight reuse",
-    "ggml/src/ggml-cpu/ggml-cpu.c:365-370,1566-1915: GGML_TYPE_IQ3_S has .nrows = 1; audit mul_mat_id batch reuse for n_tokens=4 MTP verification",
-    "tools/pack_dual_band.py:318-332: DB33-Blend50 *_exps_cold (341 experts/layer) is ALREADY sorted hottest-first; enables zero-repack runtime static warm slice (LLAMA_DUAL_BAND_STATIC_WARM_MIB)",
-    "src/llama-graph.cpp:2814-2827: schedule static warm_out inside GPU hot_out + on_after_hot() split during decode (n_tokens <= 32), leaving prefill 3-slot ZC untouched",
-    "src/llama-context.cpp:2184: h_nextn_dev is [n_embd_out, n_batch + n_seq_max], adding only +0.04 MiB for -np 2"
-  ],
-  "guardrails": {
-    "device": "ROCm0",
-    "max_prod_host_rss_gib": 37.0,
-    "max_prod_peak_vram_mib": 32300.0,
-    "min_disk_free_gib": 25.0,
-    "zero_downloads": true,
-    "leave_legacy_service_untouched": true
   },
   "ordered_tasks": [
     {
       "id": "h0",
       "title": "Verify Track G baseline, audit AVX-512 compiler flags, and sweep CPU threading/affinity on dual-CCD 9950X",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "h1",
       "title": "Optimize CPU cold-band IQ3_S kernel (Zen 5 AVX-512-VNNI + multi-row nrc=2/4 reuse) and verify test-backend-ops + parity",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "h2",
       "title": "Implement zero-repack runtime static warm-in-VRAM slice (LLAMA_DUAL_BAND_STATIC_WARM_MIB) and sweep 0/768/1024/1280 MiB at 1x64K",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "h3",
       "title": "Benchmark extended context (1x96K, 1x128K) and dual-slot 2x64K (parked-session + true 2-slot concurrent decode)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "h4",
       "title": "Validate winners on 6/6 eval_prod_suite.py, 3 held-out coding prompts, and 2-slot stress",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "h5",
       "title": "Promote/expose profiles in launch_strata_disiri.sh & systemd, sync patches, run 3-gate verify, save FINAL_REPORT_H.md, tag track-h-cpu-ctx, and push",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }

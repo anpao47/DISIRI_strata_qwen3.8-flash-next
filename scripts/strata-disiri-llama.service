@@ -5,11 +5,10 @@ Conflicts=disiri-llama-server.service
 
 [Service]
 Type=simple
+Environment=PROFILE=speed-64k
 Environment=DUAL_BAND=1
 Environment=HYBRID_CACHE_MIB=0
 Environment=LOAD_MODE=none
-Environment=CTX=65536
-Environment=PARALLEL=1
 Environment=KV_TYPE=q8_0
 Environment=DRAFT_MAX=3
 Environment=DRAFT_P_MIN=0.0
@@ -25,8 +24,11 @@ Environment=CACHE_RAM=0
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Note: For 2 concurrent 32K slots (still full 3-slot zero-copy, 31,952 MiB peak VRAM),
-# set PARALLEL=2 and NO_KV_UNIFIED=1. Eager 3-slot prefetch initializes natively in llama-context.cpp.
+# Selectable Track H profiles on the same DB33-Blend50 GGUF (override PROFILE=):
+#   speed-64k  (default): 1x64K, 3-slot ZC, 30,995 MiB VRAM, 73.8/71.4/62.7 t/s synth, 69.0-69.3 t/s prod
+#   ctx-96k             : 1x96K, 3-slot ZC, 31,780 MiB VRAM, 1,027 t/s pp / 47.9 t/s tg @ 94K
+#   ctx-128k            : 1x128K, 2-slot ZC, 32,076 MiB VRAM, 884 t/s pp / 44.4 t/s tg @ 125K
+#   dual-2x64k          : 2x64K dedicated slots, 2-slot ZC, 32,052 MiB VRAM, 95.9 t/s combined 2-slot decode
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5
