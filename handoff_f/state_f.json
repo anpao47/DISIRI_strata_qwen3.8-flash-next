@@ -1,0 +1,137 @@
+{
+  "created_at": "2026-12-09T13:50:00-05:00",
+  "updated_at": "2026-12-09T13:50:00-05:00",
+  "track": "F",
+  "title": "Upstream In-Graph MoE Cache (ade3100) Integration & Hybrid Dual-Band Decode Breakthrough",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 93.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "75d76d5",
+    "project_base_tag": "rebase-b13119",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_commit": "1d4e44b",
+    "llama_cpp_tag": "strata-disiri-b13119",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "upstream_feature_commit": "ade3100 (moe-cache: look up and fill the cache within the graph #33963)"
+  },
+  "models": {
+    "flagship_125b_db33_blend50": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
+    "local_125b_iq3s_shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "local_125b_ple_shard2": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+    "mtp_shared_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "epf1_blend50": "/home/asens/Projects/STRATA/profiles/qwen38_125b_blend50_coding_merged8k.epf1",
+    "epf1_coding_agentic": "/home/asens/Projects/STRATA/profiles/qwen38_125b_coding_agentic.epf1",
+    "epf1_iq3s_cache": "/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1"
+  },
+  "service_reference": {
+    "untouched_legacy_service": "disiri-llama-server.service (qwen4-opt18-rc1 Vulkan — DO NOT MODIFY/START/STOP)",
+    "production_125b_service": "/home/asens/.config/systemd/user/strata-disiri-llama.service",
+    "api_key_file": "/home/asens/.config/disiri-llama/api.key",
+    "target_port": 8080
+  },
+  "starting_baselines": {
+    "db33_blend50_16k_pure_c3": {
+      "ctx": 16384,
+      "parallel": 1,
+      "kv_type": "q8_0",
+      "draft_max": 3,
+      "prefetch_slots": 3,
+      "zerocopy": "570/570",
+      "free_vram_post_init_mib": 4066.0,
+      "pp_962_tps": 1260.71,
+      "pp_7722_tps": 1508.69,
+      "tg_962_tps": 70.67,
+      "tg_7722_tps": 68.5,
+      "host_rss_gib": 33.18,
+      "peak_vram_mib": 30932.6,
+      "sha_962": "96602c52ea0bdc2e",
+      "sha_7722": "ed16f9891ef8a678"
+    },
+    "db33_blend50_64k_pure_c3": {
+      "ctx": 65536,
+      "parallel": 1,
+      "kv_type": "q8_0",
+      "draft_max": 3,
+      "prefetch_slots": 3,
+      "zerocopy": "2755/2755",
+      "free_vram_post_init_mib": 3136.0,
+      "pp_962_tps": 1260.1,
+      "pp_7722_tps": 1508.47,
+      "pp_46757_tps": 1257.51,
+      "tg_962_tps": 70.39,
+      "tg_7722_tps": 67.93,
+      "tg_46757_tps": 60.58,
+      "eval_prod_6task_avg_tg_tps": 65.66,
+      "coding_3prompt_avg_tg_tps": 62.73,
+      "mean_kld_vs_udiq4xs": 0.024962,
+      "kld_reduction_vs_iq3s_pct": -72.3,
+      "host_rss_gib": 33.63,
+      "peak_vram_mib": 31861.0
+    },
+    "control_d_iq3s_22272": {
+      "pp_962_tps": 701.55,
+      "pp_7722_tps": 1063.98,
+      "tg_962_tps": 67.84,
+      "tg_7722_tps": 74.41,
+      "host_rss_gib": 33.74,
+      "peak_vram_mib": 32523.4
+    }
+  },
+  "pre_audit_cpp_integration_points": [
+    "ggml/src/ggml-cuda/internal-ops.cu: guard e < 0 (hot VRAM experts in Dual-Band cold_ids) in cache_assign lines 248-336",
+    "src/llama-graph.cpp: compute cold_ids before moe_cache->build_lookup() for is_dual_band and delegate cold execution to moe_cache->build_experts() so cache.slots_miss two-pass in-graph fill works",
+    "src/llama-moe-cache.cpp: verify host-side copy() handles negative cold_ids without double-mapping and prewarm_cold_hottest_first sets g.dev.host_newer = true so upload(g) syncs pre-warmed slots to device"
+  ],
+  "guardrails": {
+    "device": "ROCm0",
+    "max_prod_host_rss_gib": 37.0,
+    "max_prod_peak_vram_mib": 32300.0,
+    "min_disk_free_gib": 25.0,
+    "zero_downloads": true,
+    "leave_legacy_service_untouched": true
+  },
+  "ordered_tasks": [
+    {
+      "id": "f0",
+      "title": "Verify clean baseline (--quick) and audit llama-moe-cache.cpp / internal-ops.cu on gfx1201",
+      "status": "pending"
+    },
+    {
+      "id": "f1",
+      "title": "Zero-edit benchmark of upstream ade3100 in-graph MoE cache on IQ3_S (--load-mode none --moe-cache-cpu-share 0)",
+      "status": "pending"
+    },
+    {
+      "id": "f2",
+      "title": "Wire ade3100 in-graph MoE cache into Hybrid Dual-Band (negative-ID guard, cold_ids, build_experts, pre-warm sync) & pass test-moe-cache-ops",
+      "status": "pending"
+    },
+    {
+      "id": "f3",
+      "title": "Sweep DB33-Blend50 in-graph Hybrid (512/768/1024/1536 MiB, n_max=3/4, 32K/40K/64K) vs Pure C3",
+      "status": "pending"
+    },
+    {
+      "id": "f4",
+      "title": "Validate F3 winner on 6/6 eval_prod_suite.py, 3 held-out coding prompts, and KLD parity",
+      "status": "pending"
+    },
+    {
+      "id": "f5",
+      "title": "Promote if winner clears all gates, sync patches, save FINAL_REPORT_F.md, tag track-f-ingraph, and push to GitHub",
+      "status": "pending"
+    }
+  ],
+  "track_f_results": {}
+}
