@@ -1,0 +1,474 @@
+From 8bc6a1b235259f66d87416ea15d7ce8f3dd41b5e Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 14:47:58 -0500
+Subject: [PATCH 12/12] moe-cache: port in-graph cache ops (ade3100) to ROCm
+ HIP and wire Hybrid Dual-Band
+
+---
+ ggml/src/ggml-cuda/internal-ops.cu |  76 +++++++++++++++-------
+ ggml/src/ggml-cuda/vendors/hip.h   |   3 +
+ src/llama-graph.cpp                |  55 +++++++++-------
+ src/llama-moe-cache.cpp            | 100 ++++++++++++++++++++++++++---
+ src/llama-moe-cache.h              |   1 +
+ 5 files changed, 179 insertions(+), 56 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/internal-ops.cu b/ggml/src/ggml-cuda/internal-ops.cu
+index f045223..d148c33 100644
+--- a/ggml/src/ggml-cuda/internal-ops.cu
++++ b/ggml/src/ggml-cuda/internal-ops.cu
+@@ -47,13 +47,18 @@ static void ggml_cuda_internal_saxpy(ggml_backend_cuda_context & ctx, ggml_tenso
+ //   last_use I64 [n_expert, n_layer]: clock of the layer at the last use of each expert, -1 if not used
+ //   clock    I64 [n_layer + 2]: tokens seen by each layer, then the hits and the misses of all layers
+ //   decay    F32 [n_decay + n_class]: decay of the CRF after d tokens, then the least CRF of each class
+-// the kernels read host memory at its host address and use warps of 32 lanes
++// the kernels read host memory at its host address
+ // tests/test-moe-cache-ops.cpp has a reference of the ops on the host
+-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++#if !defined(GGML_USE_MUSA)
+ #define GGML_CUDA_INTERNAL_CACHE_OPS
+ 
+ #define CUDA_CACHE_BLOCK_SIZE 256
++#if defined(GGML_USE_HIP)
++// RDNA4 (gfx1201, 64 CUs) needs >= 16 workgroups to saturate PCIe 5.0 x16 (55.1 GB/s vs 11.8 GB/s at 2 blocks)
++#define CUDA_CACHE_FILL_BLOCKS 16
++#else
+ #define CUDA_CACHE_FILL_BLOCKS 2
++#endif
+ #define CUDA_CACHE_FILL_STREAMS 3 // side streams of the copies, the one after them is for the book ops
+ #define CUDA_CACHE_MAX_SMEM (32*1024)
+ 
+@@ -191,22 +196,24 @@ static __device__ int32_t cache_victim(const cache_state & st, const int il, con
+             }
+         }
+     }
+-    const unsigned int m = __ballot_sync(0xffffffff, empty);
++    const ggml_cuda_thread_mask_t m = ggml_cuda_ballot(empty);
+     if (m != 0) {
+-        return __shfl_sync(0xffffffff, s, __ffs(m) - 1, WARP_SIZE);
++        const int first_lane = (sizeof(m) == 8 ? __ffsll((unsigned long long) m) : __ffs((unsigned int) m)) - 1;
++        return ggml_cuda_shfl(s, first_lane);
+     }
+     // the max score, the lower class on ties
+     int src = lane;
++    constexpr int warp_sz = ggml_cuda_get_physical_warp_size();
+ #pragma unroll
+-    for (int offset = WARP_SIZE/2; offset > 0; offset >>= 1) {
+-        const int64_t score_o = __shfl_xor_sync(0xffffffff, score, offset, WARP_SIZE);
+-        const int     src_o   = __shfl_xor_sync(0xffffffff, src,   offset, WARP_SIZE);
++    for (int offset = warp_sz/2; offset > 0; offset >>= 1) {
++        const int64_t score_o = ggml_cuda_shfl_xor(score, offset);
++        const int     src_o   = ggml_cuda_shfl_xor(src,   offset);
+         if (score_o > score || (score_o == score && src_o < src)) {
+             score = score_o;
+             src   = src_o;
+         }
+     }
+-    s = __shfl_sync(0xffffffff, s, src, WARP_SIZE);
++    s = ggml_cuda_shfl(s, src);
+     return score < 0 ? -1 : s;
+ }
+ 
+@@ -231,10 +238,12 @@ static __global__ void cache_assign(
+ 
+     int32_t * map = st.map + (int64_t) il*st.n_expert;
+ 
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+     // the kernels between two layers evict the lists from the caches, load them in parallel before the serial updates
+     for (int i = 32*threadIdx.x; i < 4*st.n_slots + 2*st.n_class; i += 32*blockDim.x) {
+         asm volatile("prefetch.global.L1 [%0];" :: "l"(st.key_of + i));
+     }
++#endif
+ 
+     for (int e = threadIdx.x; e < st.n_expert; e += blockDim.x) {
+         s_slot[e]  = -2;
+@@ -248,7 +257,9 @@ static __global__ void cache_assign(
+     for (int i = threadIdx.x; i < n_ids; i += blockDim.x) {
+         const int32_t e = ids[i];
+         s_ids[i]       = e;
+-        s_slot[e]      = map[e];
++        if (e >= 0) {
++            s_slot[e]  = map[e];
++        }
+         dst[n_ids + i] = -1;
+     }
+     __syncthreads();
+@@ -257,7 +268,7 @@ static __global__ void cache_assign(
+         int n = 0;
+         for (int i = 0; i < n_ids; ++i) {
+             const int32_t e = s_ids[i];
+-            if (s_first[e] == 0) {
++            if (e >= 0 && s_first[e] == 0) {
+                 s_uniq[n] = e;
+                 s_pos[n]  = i;
+                 s_first[e] = ++n;
+@@ -301,7 +312,7 @@ static __global__ void cache_assign(
+     }
+     __syncthreads();
+ 
+-    if (threadIdx.x < WARP_SIZE) {
++    if (threadIdx.x < ggml_cuda_get_physical_warp_size()) {
+         const int lane = threadIdx.x;
+         for (int i = 0; i < n_miss; ++i) {
+             const int32_t k = s_miss[i];
+@@ -321,13 +332,19 @@ static __global__ void cache_assign(
+                 st.log[3 + 2*(n_uniq - n_miss + i) + 0] = e;
+                 st.log[3 + 2*(n_uniq - n_miss + i) + 1] = v;
+             }
+-            __syncwarp();
++            ggml_cuda_syncwarp();
+         }
+     }
+     __syncthreads();
+ 
+     for (int i = threadIdx.x; i < n_ids; i += blockDim.x) {
+-        const int32_t e      = s_ids[i];
++        const int32_t e = s_ids[i];
++        if (e < 0) {
++            dst[i]           = -1;
++            dst[2*n_ids + i] = -1;
++            dst[3*n_ids + i] = -1;
++            continue;
++        }
+         const int32_t s      = s_slot[e];
+         const bool    copied = dst[n_ids + s_pos[s_first[e] - 1]] >= 0;
+         dst[i]           = s;
+@@ -518,13 +535,23 @@ static void cache_join_fills(ggml_backend_cuda_context & ctx) {
+ 
+ // the copies run on side streams next to the nodes after them, until a node takes the result of one of them:
+ // the cached rows are read while the missing ones are copied, and the copies of a layer run next to each other
++#if defined(GGML_USE_HIP)
++// On ROCm/RDNA4 (gfx1201), launching cache_fill/cache_book on separate non-blocking streams
++// triggers cross-queue AQL barriers and L2 cache invalidations that slow every kernel 3-5x
++// and inflate inter-kernel gaps from 3 us to 13 us. Running on the main stream avoids this completely.
++#define CUDA_CACHE_SINGLE_STREAM
++#endif
++
+ static void ggml_cuda_internal_cache_fill(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+-    ggml_cuda_internal_async & as = *ctx.internal_async;
+     const ggml_tensor * rows = dst->src[1];
+     const int32_t       dim  = dst->op_params[GGML_INTERNAL_OP_PARAMS + 2];
+     const char        * host = ggml_cuda_internal_cache_fill_host(dst);
+     GGML_ASSERT(host != nullptr);
+ 
++#ifdef CUDA_CACHE_SINGLE_STREAM
++    cudaStream_t stream = ctx.stream();
++#else
++    ggml_cuda_internal_async & as = *ctx.internal_async;
+     // a copy to the rows of an open copy runs after it
+     for (const ggml_tensor * open : as.fills) {
+         if (cache_overlap(open->src[1], rows)) {
+@@ -533,12 +560,13 @@ static void ggml_cuda_internal_cache_fill(ggml_backend_cuda_context & ctx, ggml_
+         }
+     }
+ 
+-    cudaStream_t side = cache_side_stream(as, as.fills.size() % CUDA_CACHE_FILL_STREAMS);
+-    cache_stream_wait(as, side, ctx.stream());
++    cudaStream_t stream = cache_side_stream(as, as.fills.size() % CUDA_CACHE_FILL_STREAMS);
++    cache_stream_wait(as, stream, ctx.stream());
+     as.fills.push_back(dst);
++#endif
+ 
+     // the result is the list, in place
+-    const ggml_cuda_kernel_launch_params launch_params(dim3(CUDA_CACHE_FILL_BLOCKS), dim3(CUDA_CACHE_BLOCK_SIZE), 0, side);
++    const ggml_cuda_kernel_launch_params launch_params(dim3(CUDA_CACHE_FILL_BLOCKS), dim3(CUDA_CACHE_BLOCK_SIZE), 0, stream);
+     ggml_cuda_kernel_launch(cache_fill, launch_params,
+         (const int32_t *) dst->data, host, (char *) rows->data, (int) dst->ne[0], (int64_t) rows->nb[dim]);
+ }
+@@ -554,16 +582,20 @@ static bool ggml_cuda_internal_cache_book_supported(const ggml_tensor * op) {
+ 
+ // on a side stream until a node takes a tensor of the state that it updates
+ static void ggml_cuda_internal_cache_book(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+-    ggml_cuda_internal_async & as = *ctx.internal_async;
+     const int32_t il = dst->op_params[GGML_INTERNAL_OP_PARAMS + 0];
+ 
+     const cache_state st = cache_state_init(dst, nullptr, dst, dst->src[2], dst->src[3], dst->src[4], dst->src[5]);
+ 
+-    cudaStream_t side = cache_side_stream(as, CUDA_CACHE_FILL_STREAMS);
+-    cache_stream_wait(as, side, ctx.stream());
++#ifdef CUDA_CACHE_SINGLE_STREAM
++    cudaStream_t stream = ctx.stream();
++#else
++    ggml_cuda_internal_async & as = *ctx.internal_async;
++    cudaStream_t stream = cache_side_stream(as, CUDA_CACHE_FILL_STREAMS);
++    cache_stream_wait(as, stream, ctx.stream());
+     as.books.push_back(dst);
++#endif
+ 
+-    const ggml_cuda_kernel_launch_params launch_params(dim3(1), dim3(CUDA_CACHE_BLOCK_SIZE), 0, side);
++    const ggml_cuda_kernel_launch_params launch_params(dim3(1), dim3(CUDA_CACHE_BLOCK_SIZE), 0, stream);
+     ggml_cuda_kernel_launch(cache_book, launch_params, st, il);
+ }
+ 
+@@ -587,7 +619,7 @@ static bool cache_reads_fill(const ggml_cuda_internal_async & as, const ggml_ten
+     }
+     return false;
+ }
+-#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++#endif // !defined(GGML_USE_MUSA)
+ 
+ ggml_cuda_internal_async::~ggml_cuda_internal_async() {
+     if (event != nullptr) {
+diff --git a/ggml/src/ggml-cuda/vendors/hip.h b/ggml/src/ggml-cuda/vendors/hip.h
+index da36b4b..862ca8d 100644
+--- a/ggml/src/ggml-cuda/vendors/hip.h
++++ b/ggml/src/ggml-cuda/vendors/hip.h
+@@ -101,6 +101,9 @@ typedef uint64_t ggml_cuda_thread_mask_t;
+ #define cudaMemset hipMemset
+ #define cudaMemsetAsync hipMemsetAsync
+ #define cudaMemGetInfo hipMemGetInfo
++#define cudaMemoryTypeHost hipMemoryTypeHost
++#define cudaPointerAttributes hipPointerAttribute_t
++#define cudaPointerGetAttributes hipPointerGetAttributes
+ #define cudaOccupancyMaxPotentialBlockSize hipOccupancyMaxPotentialBlockSize
+ #define cudaSetDevice hipSetDevice
+ #define cuDeviceGet hipDeviceGet
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index a18c580..360255e 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2600,13 +2600,27 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                               model.layers[il].ffn_exp_map_hot    != nullptr &&
+                               model.layers[il].ffn_exp_map_cold   != nullptr;
+ 
++    ggml_tensor * hot_ids  = nullptr;
++    ggml_tensor * cold_ids = nullptr;
++    if (is_dual_band) {
++        const auto & layer = model.layers[il];
++        ggml_tensor * ids_flat = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
++        ids_flat = ggml_reshape_1d(ctx0, ids_flat, ggml_nelements(ids_flat));
++
++        hot_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot, ids_flat), n_expert_used, n_tokens);
++        ggml_build_forward_expand(gf, hot_ids);
++
++        cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
++        ggml_build_forward_expand(gf, cold_ids);
++    }
++
+     // the experts of host-resident layers may be read from the MoE cache (see llama_moe_cache::build_lookup)
+     // In Hybrid Dual-Band mode (is_dual_band && moe_cache != nullptr), the mini warm cache wraps ONLY *_exps_cold
+-    // during small-batch decode (ubatch <= 32), while large-batch prefill bypasses it for contiguous DMA.
++    // during small-batch decode (ubatch <= 32, or in-graph for ubatch <= 8), while large-batch prefill bypasses it for contiguous DMA.
+     const bool has_bias = up_exps_b || gate_exps_b || gate_up_exps_b;
+     const llama_moe_cache_lookup cache = (moe_cache == nullptr) ? llama_moe_cache_lookup{} :
+         is_dual_band ?
+-            moe_cache->build_lookup(*this, { il, model.layers[il].ffn_up_exps_cold, model.layers[il].ffn_gate_exps_cold, model.layers[il].ffn_down_exps_cold, model.layers[il].ffn_gate_up_exps_cold, weight_before_ffn, has_bias }, selected_experts) :
++            moe_cache->build_lookup(*this, { il, model.layers[il].ffn_up_exps_cold, model.layers[il].ffn_gate_exps_cold, model.layers[il].ffn_down_exps_cold, model.layers[il].ffn_gate_up_exps_cold, weight_before_ffn, has_bias, cold_ids }, selected_experts) :
+             moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn, has_bias }, selected_experts);
+ 
+     cur = ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens);
+@@ -2777,31 +2791,24 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     ggml_tensor * experts = nullptr;
+     if (is_dual_band) {
+         const auto & layer = model.layers[il];
+-        ggml_tensor * ids_flat = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
+-        ids_flat = ggml_reshape_1d(ctx0, ids_flat, ggml_nelements(ids_flat));
+-
+-        ggml_tensor * hot_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot, ids_flat), n_expert_used, n_tokens);
+-        ggml_build_forward_expand(gf, hot_ids);
+ 
+         if (cache.slots != nullptr) {
+-            // Hybrid Dual-Band decode: permanent VRAM hot band + mini dynamic VRAM warm cache over cold band + CPU cold misses
+-            ggml_tensor * hot_out  = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+-            ggml_tensor * warm_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cache.slots, true);
+-            ggml_tensor * gpu_out  = ggml_add(ctx0, hot_out, warm_out);
+-            ggml_build_forward_expand(gf, gpu_out);
+-
+-            if (cache.cpu_ids != nullptr) {
+-                ggml_tensor * cold_cpu_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cache.cpu_ids, false);
+-                experts = ggml_add(ctx0, gpu_out, cold_cpu_out);
+-                cb(experts, "ffn_moe_dual_band_hybrid_merged", il);
+-            } else {
+-                experts = gpu_out;
+-                cb(experts, "ffn_moe_dual_band_hybrid_gpu", il);
+-            }
+-        } else {
+-            ggml_tensor * cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
+-            ggml_build_forward_expand(gf, cold_ids);
++            // Hybrid Dual-Band decode: permanent VRAM hot band + dynamic VRAM warm cache over cold band
++            // Evaluate hot_out first so in-graph PCIe cache_fill overlaps with BOTH hot_out and cached cold hits (cache.slots)
++            ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
++            ggml_build_forward_expand(gf, hot_out);
++
++            auto build_cold_experts = [&](ggml_tensor * cur_in, ggml_tensor * ids_in, ggml_tensor * mm_ids, bool cached) {
++                return build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur_in, ids_in, mm_ids, cached);
++            };
++            ggml_tensor * cold_out = moe_cache->build_experts(*this, cache, cur, selected_experts,
++                    [](ggml_tensor * cur_in, ggml_tensor * ids_in, ggml_tensor * mm_ids, bool cached, void * user_data) {
++                        return (*static_cast<decltype(build_cold_experts) *>(user_data))(cur_in, ids_in, mm_ids, cached);
++                    }, &build_cold_experts);
+ 
++            experts = ggml_add(ctx0, hot_out, cold_out);
++            cb(experts, cache.cpu_ids != nullptr ? "ffn_moe_dual_band_hybrid_merged" : "ffn_moe_dual_band_hybrid_gpu", il);
++        } else {
+             ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+             ggml_build_forward_expand(gf, hot_out);
+ 
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 40c7d1c..deab2a7 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -1223,14 +1223,74 @@ struct llama_moe_cache::impl {
+ 
+         std::vector<size_t> n_tensors(devices.size(), 0);
+         size_t n_tensors_host = 0;
+-        for (group & g : groups) {
+-            const device & d = devices[g.id];
+-            const int32_t n_expert  = g.ref[0]->ne[2];
+-            const size_t  budget    = (size_t) ((double) size*d.split/split_sum*g.host_bytes/d.host_bytes);
+-            const int32_t max_slots = g.layers.size()*n_expert;
+-            while (g.n_slots < max_slots && alloc_size(g, g.n_slots + 1) <= budget) {
+-                g.n_slots++;
++
++        // Compute per-device group slot allocations.
++        // When a device has multiple small layout groups (e.g. Hybrid Dual-Band mini cache),
++        // pure proportional splitting can starve 1..5-layer groups below n_tokens*n_expert_used
++        // (causing CPU fallback splits during MTP decode). Reserve the largest uniform floor
++        // (max_in_graph*n_expert_used, 4*n_expert_used, or n_expert_used) that fits in the
++        // device budget, then distribute the remaining budget proportionally by host_bytes.
++        for (size_t id = 0; id < devices.size(); ++id) {
++            const device & d = devices[id];
++            if (d.host_bytes == 0) {
++                continue;
++            }
++            std::vector<group *> dev_groups;
++            for (group & g : groups) {
++                if (g.id == (int32_t) id) {
++                    dev_groups.push_back(&g);
++                }
++            }
++            const size_t dev_budget = (size_t) ((double) size*d.split/split_sum);
++
++            int32_t floor_slots = 0;
++            for (int32_t cand : { (int32_t) (max_in_graph * n_expert_used), 4 * n_expert_used, n_expert_used }) {
++                size_t need = 0;
++                for (group * gp : dev_groups) {
++                    const int32_t max_slots = (int32_t) gp->layers.size() * gp->ref[0]->ne[2];
++                    need += alloc_size(*gp, std::min(cand, max_slots));
++                }
++                if (need <= dev_budget) {
++                    floor_slots = cand;
++                    break;
++                }
+             }
++
++            size_t used_budget = 0;
++            size_t unpinned_host_bytes = 0;
++            std::vector<bool> pinned_floor(dev_groups.size(), false);
++            for (size_t i = 0; i < dev_groups.size(); ++i) {
++                group * gp = dev_groups[i];
++                const int32_t max_slots = (int32_t) gp->layers.size() * gp->ref[0]->ne[2];
++                const size_t  prop_budget = (size_t) ((double) dev_budget * gp->host_bytes / d.host_bytes);
++                const int32_t req_floor = std::min(floor_slots, max_slots);
++                if (req_floor > 0 && alloc_size(*gp, req_floor) > prop_budget) {
++                    gp->n_slots = req_floor;
++                    pinned_floor[i] = true;
++                    used_budget += alloc_size(*gp, req_floor);
++                } else {
++                    gp->n_slots = 0;
++                    unpinned_host_bytes += gp->host_bytes;
++                }
++            }
++            const size_t rem_budget = dev_budget > used_budget ? dev_budget - used_budget : 0;
++            for (size_t i = 0; i < dev_groups.size(); ++i) {
++                if (pinned_floor[i]) {
++                    continue;
++                }
++                group * gp = dev_groups[i];
++                const int32_t max_slots = (int32_t) gp->layers.size() * gp->ref[0]->ne[2];
++                const size_t  g_budget  = unpinned_host_bytes > 0
++                    ? (size_t) ((double) rem_budget * gp->host_bytes / unpinned_host_bytes)
++                    : 0;
++                while (gp->n_slots < max_slots && alloc_size(*gp, gp->n_slots + 1) <= g_budget) {
++                    gp->n_slots++;
++                }
++            }
++        }
++
++        for (group & g : groups) {
++            const int32_t n_expert = g.ref[0]->ne[2];
+             if (g.n_slots < n_expert_used) {
+                 LLAMA_LOG_WARN("%s: MoE cache budget is too small for %zu layers, they are not cached\n", __func__, g.layers.size());
+                 g.n_slots = 0;
+@@ -1679,6 +1739,7 @@ struct llama_moe_cache::impl {
+                 const int32_t key = g.lru.make_key(it->il, it->e);
+                 g.lru.move(it->slot, g.lru.class_of(key));
+             }
++            g.dev.host_newer = true;
+             ggml_backend_t dev_backend = devices[g.id].backend;
+             dev_touched[g.id] = true;
+             for (const placed & p : list) {
+@@ -1793,6 +1854,7 @@ struct llama_moe_cache::impl {
+                 const int32_t key = g.lru.make_key(it->il, it->c);
+                 g.lru.move(it->slot, g.lru.class_of(key));
+             }
++            g.dev.host_newer = true;
+             ggml_backend_t dev_backend = devices[g.id].backend;
+             dev_touched[g.id] = true;
+             for (const placed & p : list) {
+@@ -2005,6 +2067,16 @@ struct llama_moe_cache::impl {
+                 const int32_t s = map[lru.make_key(il, e)];
+                 lru.slot_map[il][e] = s >= 0 ? s : lru.empty;
+             }
++            if (layers[il].is_dual_band && layers[il].slot_map != nullptr) {
++                int32_t * sm = (int32_t *) layers[il].slot_map->data;
++                for (int32_t c = 0; c < (int32_t) layers[il].inv_cold.size(); ++c) {
++                    const int32_t orig_e = layers[il].inv_cold[c];
++                    if (orig_e >= 0) {
++                        const int32_t s = layers[il].cold_slots[c];
++                        sm[orig_e] = (s < g.n_slots) ? s : -1;
++                    }
++                }
++            }
+         }
+         const int32_t * p = lists.data();
+         for (std::vector<int32_t> * v : { &lru.key_of, &lru.prev, &lru.next }) {
+@@ -2075,7 +2147,7 @@ struct llama_moe_cache::impl {
+         const layer & l = layers[il];
+ 
+         // large batches use most experts of a layer, so they gain little from the cache and would evict the experts used in generation
+-        if (n_tokens == 0 || n_tokens > max_batch || std::min(n_tokens*n_expert_used, l.slot_map->ne[1]) > groups[l.ig].n_slots) {
++        if (n_tokens == 0 || n_tokens > max_batch || std::min<int64_t>(n_tokens*n_expert_used, groups[l.ig].lru.n_expert) > groups[l.ig].n_slots) {
+             return nullptr;
+         }
+         GGML_ASSERT(!cpu_part || l.slot_map_cpu != nullptr);
+@@ -2419,7 +2491,11 @@ llama_moe_cache_lookup llama_moe_cache::build_lookup(const llm_graph_context & g
+ 
+     if (in_graph) {
+         // the device looks up the slots and copies the missing experts from host memory: no split, the host does not read the selected experts
+-        ggml_tensor * assign = pimpl->build_assign(ctx0, pimpl->groups[ig], il, ids);
++        ggml_tensor * assign_ids = layer.cold_ids != nullptr ? layer.cold_ids : ids;
++        if (!ggml_is_contiguous(assign_ids)) {
++            assign_ids = ggml_cont(ctx0, assign_ids);
++        }
++        ggml_tensor * assign = pimpl->build_assign(ctx0, pimpl->groups[ig], il, assign_ids);
+         if (!ggml_backend_supports_op(pimpl->backend(il), assign)) {
+             return {};
+         }
+@@ -2450,7 +2526,11 @@ llama_moe_cache_lookup llama_moe_cache::build_lookup(const llm_graph_context & g
+         // two passes: the cached experts are computed while the missing ones are copied, then the copied ones
+         // the rows of the experts that a pass skips must be zero: a bias would make them count for the input scale of the down projection,
+         // and a LoRA adds its delta for all the selected experts
+-        const bool two_pass = !layer.biases && g.loras->empty();
++        // On ROCm/HIP single-stream cache_fill, two-pass adds a redundant mul_mat_id pass with no overlap; allow env override.
++        const char * env_two_pass = getenv("LLAMA_MOE_CACHE_TWO_PASS");
++        const bool default_two_pass = (strncmp(ggml_backend_name(pimpl->backend(il)), "ROCm", 4) != 0);
++        const bool two_pass = !layer.biases && g.loras->empty() &&
++            (env_two_pass != nullptr ? atoi(env_two_pass) != 0 : default_two_pass);
+ 
+         llama_moe_cache_lookup res;
+         res.il    = il;
+diff --git a/src/llama-moe-cache.h b/src/llama-moe-cache.h
+index 7cbd34f..3de0613 100644
+--- a/src/llama-moe-cache.h
++++ b/src/llama-moe-cache.h
+@@ -18,6 +18,7 @@ struct llama_moe_cache_layer {
+     ggml_tensor * gate_up_exps;
+     bool          weight_before_ffn; // the router weights scale the expert input
+     bool          biases;            // the gate or up projection of the experts has a bias
++    ggml_tensor * cold_ids = nullptr; // optional: Dual-Band mapped cold expert IDs ([0..n_cold-1] or -1 for hot) for in-graph lookup
+ };
+ 
+ // the lookup of the selected experts of a layer in the MoE cache, see llama_moe_cache::build_lookup
+-- 
+2.53.0
+

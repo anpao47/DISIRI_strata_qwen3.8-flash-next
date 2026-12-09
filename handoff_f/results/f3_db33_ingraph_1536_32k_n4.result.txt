@@ -1,0 +1,44 @@
+{
+  "label": "f3_db33_ingraph_1536_32k_n4",
+  "load_s": 30.96,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1057.18,
+      "predicted_n": 512,
+      "decode_tps": 61.24,
+      "draft_n": 662,
+      "draft_accepted": 344,
+      "rss_mib": 34070.3,
+      "vram_mib": 32036.1,
+      "output_sha256": "4e9970f51a5abecf",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1411.11,
+      "predicted_n": 512,
+      "decode_tps": 62.99,
+      "draft_n": 627,
+      "draft_accepted": 354,
+      "rss_mib": 34238.0,
+      "vram_mib": 32203.7,
+      "output_sha256": "7fcdbc947ad61ec8",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    },
+    {
+      "prompt_n": 31112,
+      "prompt_tps": 1252.33,
+      "predicted_n": 512,
+      "decode_tps": 57.43,
+      "draft_n": 625,
+      "draft_accepted": 354,
+      "rss_mib": 34289.4,
+      "vram_mib": 32171.6,
+      "output_sha256": "ec18b6057d67a162",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 297 times, but the actual request is clear: they want a technical analysis"
+    }
+  ]
+}
+  [log] 0.30.179.562 I llama_moe_cache: hybrid dual-band pre-warmed 771 / 771 cold slots (1.48 GiB) in 38.0 ms
+  [log] 1.30.261.361 I llama_moe_cache: ubatch <= 8: hits = 69791, misses = 93471 (0 on the CPU), hit rate = 42.75%, uploaded = 180091.75 MiB

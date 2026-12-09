@@ -1,0 +1,116 @@
+{
+  "url": "http://127.0.0.1:8096",
+  "all_passed": true,
+  "passed_count": 6,
+  "total_count": 6,
+  "results": [
+    {
+      "task": "1_python_coding",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "got=[(1, 7), (10, 12)]",
+      "timings": {
+        "prompt_n": 121,
+        "prompt_ms": 1639.6,
+        "prompt_tps": 73.8,
+        "cache_n": 0,
+        "predicted_n": 232,
+        "predicted_tps": 57.45,
+        "wall_s": 5.663
+      },
+      "content_preview": "```python\ndef merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    if not intervals:\n        return []\n\n    intervals.sort()\n    merged = [intervals[0]]\n\n    for start, end in intervals[1:]:\n  "
+    },
+    {
+      "task": "2_hip_debugging",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "len=987",
+      "timings": {
+        "prompt_n": 91,
+        "prompt_ms": 472.4,
+        "prompt_tps": 192.62,
+        "cache_n": 42,
+        "predicted_n": 768,
+        "predicted_tps": 60.31,
+        "wall_s": 13.192
+      },
+      "content_preview": "- **`ggml_nbytes(t)` is not the correct allocation size for this 3D quantized tensor.**  \n  For a 3D tensor, `ggml_nbytes()` can compute the size from the total element count, but the MMQ kernel accesses the tensor using"
+    },
+    {
+      "task": "3_math_reasoning",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "contains_21480=True",
+      "timings": {
+        "prompt_n": 104,
+        "prompt_ms": 472.8,
+        "prompt_tps": 219.97,
+        "cache_n": 42,
+        "predicted_n": 322,
+        "predicted_tps": 57.61,
+        "wall_s": 6.046
+      },
+      "content_preview": "3 prefetch staging slots use \\(3 \\times 553 = 1659\\) MiB.\n\nTotal reserved memory:\n\n\\[\n4270 + 2647 + 1800 + 1659 + 768 = 11144\n\\]\n\nRemaining for hot MoE experts:\n\n\\[\n32624 - 11144 = 21480\n\\]\n\nFINAL: 21480"
+    },
+    {
+      "task": "4_strict_json",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "keys=['hot_pct', 'kld_reduction_pct', 'model', 'verified']",
+      "timings": {
+        "prompt_n": 75,
+        "prompt_ms": 467.7,
+        "prompt_tps": 160.37,
+        "cache_n": 42,
+        "predicted_n": 246,
+        "predicted_tps": 63.66,
+        "wall_s": 4.318
+      },
+      "content_preview": "{\"model\":\"mixed-precision\",\"hot_pct\":35,\"kld_reduction_pct\":74.9,\"verified\":true}"
+    },
+    {
+      "task": "5_tool_calling",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "fn=get_gpu_metrics args={'host': 'DISIRI', 'metrics': ['vram', 'temp']}",
+      "timings": {
+        "prompt_n": 364,
+        "prompt_ms": 938.5,
+        "prompt_tps": 387.86,
+        "cache_n": 0,
+        "predicted_n": 94,
+        "predicted_tps": 59.29,
+        "wall_s": 2.509
+      },
+      "content_preview": ""
+    },
+    {
+      "task": "6_multiturn_kv_reuse",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "recalled=True cache_n=851 prompt_n=41",
+      "timings": {
+        "prompt_n": 41,
+        "prompt_ms": 551.8,
+        "prompt_tps": 74.3,
+        "cache_n": 851,
+        "predicted_n": 109,
+        "predicted_tps": 57.88,
+        "wall_s": 2.419
+      },
+      "content_preview": "Deployment code: STRATA-9700-OMEGA\nBackup port: 8096"
+    }
+  ]
+}

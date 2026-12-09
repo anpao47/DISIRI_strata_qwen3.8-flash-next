@@ -1,0 +1,20 @@
+{
+  "label": "f2_db33_ingraph_smoke_512_16k",
+  "load_s": 28.66,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 975.03,
+      "predicted_n": 256,
+      "decode_tps": 52.04,
+      "draft_n": 234,
+      "draft_accepted": 176,
+      "rss_mib": 34352.1,
+      "vram_mib": 31241.5,
+      "output_sha256": "426b32f7ab4af60b",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    }
+  ]
+}
+  [log] 0.27.226.645 I llama_moe_cache: hybrid dual-band pre-warmed 244 / 244 cold slots (0.46 GiB) in 13.7 ms
+  [log] 0.37.591.188 I llama_moe_cache: ubatch <= 8: hits = 3969, misses = 18488 (0 on the CPU), hit rate = 17.67%, uploaded = 37555.03 MiB

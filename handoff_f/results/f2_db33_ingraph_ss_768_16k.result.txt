@@ -1,0 +1,32 @@
+{
+  "label": "f2_db33_ingraph_ss_768_16k",
+  "load_s": 32.32,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1238.78,
+      "predicted_n": 512,
+      "decode_tps": 59.87,
+      "draft_n": 533,
+      "draft_accepted": 332,
+      "rss_mib": 33970.5,
+      "vram_mib": 31527.2,
+      "output_sha256": "20d44e68b8568fd8",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1506.82,
+      "predicted_n": 512,
+      "decode_tps": 61.1,
+      "draft_n": 528,
+      "draft_accepted": 334,
+      "rss_mib": 34131.7,
+      "vram_mib": 31694.7,
+      "output_sha256": "e249dc9d1535cbdf",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    }
+  ]
+}
+  [log] 0.30.467.613 I llama_moe_cache: hybrid dual-band pre-warmed 385 / 385 cold slots (0.74 GiB) in 20.6 ms
+  [log] 0.57.991.099 I llama_moe_cache: ubatch <= 8: hits = 26459, misses = 76579 (0 on the CPU), hit rate = 25.68%, uploaded = 148239.87 MiB

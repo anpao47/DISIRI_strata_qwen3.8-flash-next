@@ -8,10 +8,12 @@
 #      33.6 GiB Host RSS, 31,861 MiB peak VRAM (763 MiB headroom).
 #
 # Alternate verified profiles (via environment overrides):
-#   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):  CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
-#   Extended 96K (2-slot ZC, q8_0 KV):            CTX=98304 PARALLEL=1 KV_TYPE=q8_0
-#   Dynamic Cache Decode (IQ3_S, 1-slot):         DUAL_BAND=0 CACHE_MIB=22272 CTX=16384
-#   Dynamic Cache Prefill (IQ3_S, 2-slot):        DUAL_BAND=0 CACHE_MIB=21504 CTX=16384
+#   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
+#   Extended 96K (2-slot ZC, q8_0 KV):             CTX=98304 PARALLEL=1 KV_TYPE=q8_0
+#   In-Graph Hybrid Long-Coding (DB33, 67.85 t/s): HYBRID_CACHE_MIB=1536 HYBRID_CPU_SHARE=0 CTX=32768
+#   In-Graph Pure Dynamic Cache (IQ3_S, 76.4 t/s): DUAL_BAND=0 CACHE_MIB=21504 CPU_SHARE=0 CTX=16384
+#   Dynamic Cache Decode (IQ3_S, mmap, 1-slot):    DUAL_BAND=0 CACHE_MIB=22272 CTX=16384
+#   Dynamic Cache Prefill (IQ3_S, mmap, 2-slot):   DUAL_BAND=0 CACHE_MIB=21504 CTX=16384
 set -euo pipefail
 
 ROOT="/home/asens/Projects/STRATA"
@@ -37,6 +39,7 @@ fi
 
 LOAD_MODE="${LOAD_MODE:-none}"
 HYBRID_CACHE_MIB="${HYBRID_CACHE_MIB:-0}"
+HYBRID_CPU_SHARE="${HYBRID_CPU_SHARE:-0}"
 CACHE_MIB="${CACHE_MIB:-22272}"
 CPU_SHARE="${CPU_SHARE:-0.95}"
 CTX="${CTX:-65536}"
@@ -75,15 +78,22 @@ if [[ "$DUAL_BAND" == "1" ]]; then
     MOE_ARGS+=(-ot "_exps_cold=CPU,per_layer_token_embd=CPU" --load-mode "$LOAD_MODE" -lzm on)
   fi
   if [[ "$HYBRID_CACHE_MIB" != "0" ]]; then
-    export LLAMA_MOE_CACHE_DISJOINT="${LLAMA_MOE_CACHE_DISJOINT:-1}"
-    MOE_ARGS+=(--moe-cache-mib "$HYBRID_CACHE_MIB" --moe-cache-cpu-share "$CPU_SHARE")
+    if [[ "$LOAD_MODE" != "none" ]]; then
+      export LLAMA_MOE_CACHE_DISJOINT="${LLAMA_MOE_CACHE_DISJOINT:-1}"
+    fi
+    MOE_ARGS+=(--moe-cache-mib "$HYBRID_CACHE_MIB" --moe-cache-cpu-share "$HYBRID_CPU_SHARE")
   fi
 else
-  export LLAMA_MOE_CACHE_DISJOINT="${LLAMA_MOE_CACHE_DISJOINT:-1}"
   if [[ -f "$PROFILE" ]]; then
     export LLAMA_MOE_CACHE_PROFILE="$PROFILE"
   fi
-  MOE_ARGS+=(-cmoe --moe-cache-mib "$CACHE_MIB" --moe-cache-cpu-share "$CPU_SHARE" -ot "per_layer_token_embd=CPU")
+  if [[ "$CPU_SHARE" == "0" || "$CPU_SHARE" == "0.0" ]]; then
+    # HIP In-Graph MoE cache mode (ROCm_Host pinned experts, ~50 GiB RSS, exploratory/fast IQ3_S decode)
+    MOE_ARGS+=(-cmoe --moe-cache-mib "$CACHE_MIB" --moe-cache-cpu-share 0 --load-mode none -lzm on -ot "per_layer_token_embd=CPU")
+  else
+    export LLAMA_MOE_CACHE_DISJOINT="${LLAMA_MOE_CACHE_DISJOINT:-1}"
+    MOE_ARGS+=(-cmoe --moe-cache-mib "$CACHE_MIB" --moe-cache-cpu-share "$CPU_SHARE" -ot "per_layer_token_embd=CPU")
+  fi
 fi
 
 EXTRA_ARGS=()

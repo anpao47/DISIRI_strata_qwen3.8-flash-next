@@ -1,0 +1,21 @@
+{
+  "label": "f1_diag_nographs",
+  "load_s": 29.21,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 859.58,
+      "predicted_n": 256,
+      "decode_tps": 47.28,
+      "draft_n": 256,
+      "draft_accepted": 169,
+      "rss_mib": 50167.6,
+      "vram_mib": 32162.7,
+      "output_sha256": "b0bf6cdc4d022206",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs for running 125B+ parameter MoE models with specific hardware constra"
+    }
+  ]
+}
+  [log] 0.28.555.105 I llama_moe_cache: pre-warmed 11007 / 11007 slots (20.98 GiB, 512 experts/layer) from '/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1' in 567.3 ms
+  [log] 0.39.123.496 I llama_moe_cache: ubatch <= 8: hits = 134856, misses = 8396 (0 on the CPU), hit rate = 94.14%, uploaded = 16168.60 MiB
+  [log] 0.39.123.499 I llama_moe_cache: large batches: 66042 experts copied from the cache, 42962.74 MiB

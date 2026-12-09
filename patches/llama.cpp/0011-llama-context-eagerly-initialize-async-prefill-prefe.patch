@@ -1,7 +1,7 @@
 From 1d4e44b2b7bfb9b18c2dcd3407ab4210cfd730fd Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 12:20:58 -0500
-Subject: [PATCH 11/11] llama-context: eagerly initialize async prefill
+Subject: [PATCH 11/12] llama-context: eagerly initialize async prefill
  prefetch ring on first prompt (n_tokens >= 4)
 
 Allocates the 3-slot zero-copy staging ring before short-prompt decode HIP graph capture consumes ~500 MiB VRAM, while skipping common_init_'s 1-2 token warmup prior to draft/MTP loading and skipping direct-IO MoE cache tensors.

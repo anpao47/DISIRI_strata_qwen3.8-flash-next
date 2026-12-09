@@ -1,6 +1,6 @@
 {
   "created_at": "2026-12-09T13:50:00-05:00",
-  "updated_at": "2026-12-09T13:50:00-05:00",
+  "updated_at": "2026-12-09T14:52:00-05:00",
   "track": "F",
   "title": "Upstream In-Graph MoE Cache (ade3100) Integration & Hybrid Dual-Band Decode Breakthrough",
   "host": "DISIRI",
@@ -19,8 +19,8 @@
     "project_base_tag": "rebase-b13119",
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
-    "llama_cpp_commit": "1d4e44b",
-    "llama_cpp_tag": "strata-disiri-b13119",
+    "llama_cpp_commit": "8bc6a1b",
+    "llama_cpp_tag": "strata-disiri-track-f",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
     "upstream_feature_commit": "ade3100 (moe-cache: look up and fill the cache within the graph #33963)"
@@ -105,33 +105,78 @@
     {
       "id": "f0",
       "title": "Verify clean baseline (--quick) and audit llama-moe-cache.cpp / internal-ops.cu on gfx1201",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "f1",
       "title": "Zero-edit benchmark of upstream ade3100 in-graph MoE cache on IQ3_S (--load-mode none --moe-cache-cpu-share 0)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "f2",
       "title": "Wire ade3100 in-graph MoE cache into Hybrid Dual-Band (negative-ID guard, cold_ids, build_experts, pre-warm sync) & pass test-moe-cache-ops",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "f3",
       "title": "Sweep DB33-Blend50 in-graph Hybrid (512/768/1024/1536 MiB, n_max=3/4, 32K/40K/64K) vs Pure C3",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "f4",
       "title": "Validate F3 winner on 6/6 eval_prod_suite.py, 3 held-out coding prompts, and KLD parity",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "f5",
       "title": "Promote if winner clears all gates, sync patches, save FINAL_REPORT_F.md, tag track-f-ingraph, and push to GitHub",
-      "status": "pending"
+      "status": "done"
     }
   ],
-  "track_f_results": {}
+  "track_f_results": {
+    "llama_cpp_track_f_commit": "8bc6a1b",
+    "llama_cpp_track_f_tag": "strata-disiri-track-f",
+    "test_moe_cache_ops_rocm0": "14/14 passed",
+    "hip_port_findings": {
+      "upstream_hip_guard": "GGML_CUDA_INTERNAL_CACHE_OPS was disabled under GGML_USE_HIP in upstream ade3100",
+      "cache_fill_pcie_bw_gbps": {
+        "hipMemcpyAsync_sdma": 54.75,
+        "2_blocks_upstream": 11.82,
+        "16_blocks_hip_fix": 55.08
+      },
+      "cross_queue_barrier_fix": "Moving cache_fill/cache_book onto ctx.stream() + single-pass on ROCm raised IQ3_S in-graph decode +55.3% (48.74/49.19 -> 75.24/76.38 t/s)"
+    },
+    "f1_iq3s_21504_rocm_host": {
+      "zero_edit_host_copy_n3": { "pp_962": 863.58, "pp_7722": 1314.85, "tg_962": 75.43, "tg_7722": 75.62, "hit_rate_pct": 94.53, "sha": ["dc664f493ec8df42", "7f0e676e9b2178ac"] },
+      "ingraph_ss_16blk_n3": { "pp_962": 965.46, "pp_7722": 1378.66, "tg_962": 75.24, "tg_7722": 76.38, "hit_rate_pct": 94.53, "rss_gib": 49.16, "vram_mib": 32468.0, "sha": ["dc664f493ec8df42", "7f0e676e9b2178ac"] },
+      "hostgraph_ab_n3": { "pp_962": 964.65, "pp_7722": 1375.44, "tg_962": 75.63, "tg_7722": 75.79, "sha": ["dc664f493ec8df42", "7f0e676e9b2178ac"] },
+      "ingraph_ss_16blk_n4": { "pp_962": 962.24, "pp_7722": 1376.56, "tg_962": 66.09, "tg_7722": 70.21 }
+    },
+    "f3_db33_sweep": {
+      "pure_c3_64k_n3": { "pp": [1256.74, 1504.74, 1257.33], "tg": [66.54, 68.29, 60.78], "zc_slots": 3, "rss_gib": 33.63, "vram_mib": 31864.2 },
+      "ingraph_512_64k_n3": { "pp": [1246.95, 1506.96, 1259.07], "tg": [68.41, 61.20, 56.95], "hit_rate_pct": 18.99, "zc_slots": 3, "vram_mib": 32364.9 },
+      "ingraph_768_64k_n3": { "pp": [1056.78, 1415.24, 1196.39], "tg": [62.21, 61.18, 54.01], "hit_rate_pct": 25.74, "zc_slots": 2, "vram_mib": 32056.0 },
+      "ingraph_1024_40k_n3": { "pp": [1236.49, 1500.40, 1339.70], "tg": [63.02, 62.12, 56.95], "hit_rate_pct": 33.40, "zc_slots": 3, "vram_mib": 32406.9 },
+      "ingraph_1536_32k_n3": { "pp": [1057.50, 1417.14, 1266.65], "tg": [64.20, 63.27, 58.10], "hit_rate_pct": 41.33, "zc_slots": 2, "rss_gib": 33.46, "vram_mib": 32199.4 },
+      "ingraph_1536_32k_n4": { "pp": [1057.18, 1411.11, 1252.33], "tg": [61.24, 62.99, 57.43], "hit_rate_pct": 42.75, "zc_slots": 2, "vram_mib": 32203.7 }
+    },
+    "f4_validation_1536_32k_n3": {
+      "eval_prod_suite_passed": "6/6",
+      "eval_prod_suite_avg_tg_tps": 59.37,
+      "eval_prod_suite_delta_vs_pure_c3": -6.29,
+      "coding_3prompt_avg_tg_tps": 67.85,
+      "coding_3prompt_delta_vs_pure_c3": 5.12,
+      "coding_3prompt_per_task_tps": {
+        "eval_hip_uaf_debug": 69.03,
+        "eval_agentic_ci_tools": 62.51,
+        "eval_lruk_bash_bench": 72.02
+      },
+      "peak_rss_gib": 33.48,
+      "peak_vram_mib": 32090.5,
+      "swap_delta_mib": -0.08,
+      "kld_ub4_vs_pure_c3_ppl_ratio": 1.000072,
+      "kld_ub4_vs_pure_c3_mean": 0.011584
+    },
+    "promotion_decision": "keep_pure_c3_default_expose_ingraph_opt_in"
+  }
 }
