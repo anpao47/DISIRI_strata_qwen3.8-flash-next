@@ -1,4 +1,4 @@
-From 6c1bcfcaee9c77959f1bb63e56ac687f9285779e Mon Sep 17 00:00:00 2001
+From 72c871e790b70227ac3791f95186075c36c0f3d9 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 12:23:54 -0500
 Subject: [PATCH 01/11] moe-cache: add EPF1 profile pre-warm, disjoint VRAM/RAM
@@ -9,7 +9,7 @@ Subject: [PATCH 01/11] moe-cache: add EPF1 profile pre-warm, disjoint VRAM/RAM
  1 file changed, 210 insertions(+), 16 deletions(-)
 
 diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
-index 69995e8..2bb81c6 100644
+index 93184e4..0a71e65 100644
 --- a/src/llama-moe-cache.cpp
 +++ b/src/llama-moe-cache.cpp
 @@ -11,6 +11,7 @@
@@ -28,7 +28,7 @@ index 69995e8..2bb81c6 100644
  #include <unistd.h>
  #elif defined(__APPLE__) && TARGET_OS_IOS
  #include <fcntl.h>
-@@ -859,6 +861,10 @@ struct moe_cache_pins {
+@@ -888,6 +890,10 @@ struct moe_cache_pins {
          ggml_backend_dev_memory(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU), &ram_free, &ram_total);
          const size_t margin = 4ull*1024*1024*1024;
          size_t budget       = ram_total/2 > margin ? ram_total/2 - margin : 0;
@@ -39,7 +39,7 @@ index 69995e8..2bb81c6 100644
  #ifdef _WIN32
          size_t n_dev = 0;
          for (const auto & d : model.devices) {
-@@ -1314,22 +1320,42 @@ struct llama_moe_cache::impl {
+@@ -1409,22 +1415,42 @@ struct llama_moe_cache::impl {
          if (!no_alloc) {
              const auto mappings = model.get_mappings();
  
@@ -95,7 +95,7 @@ index 69995e8..2bb81c6 100644
              }
  
              // when the unpinned mmap'd experts do not fit in the remaining page cache, read them with direct I/O
-@@ -1360,12 +1386,18 @@ struct llama_moe_cache::impl {
+@@ -1455,12 +1481,18 @@ struct llama_moe_cache::impl {
                      const size_t deferred = newly_pinned > dropped ? newly_pinned - dropped : 0;
                      mem_avail = mem_after > deferred ? mem_after - deferred : 0;
                  }
@@ -117,7 +117,7 @@ index 69995e8..2bb81c6 100644
                      env_direct_io != nullptr && *env_direct_io != '\0' ? " (LLAMA_MOE_CACHE_DIRECT_IO)" : "");
                  if (direct_io) {
                      std::vector<ggml_backend_t> cache_backends;
-@@ -1383,6 +1415,168 @@ struct llama_moe_cache::impl {
+@@ -1478,6 +1510,168 @@ struct llama_moe_cache::impl {
          }
      }
  

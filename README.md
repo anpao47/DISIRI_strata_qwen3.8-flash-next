@@ -10,7 +10,7 @@ Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" e
    - Installed from AMD TheRock `gfx120X-all` prerelease wheels (`rocm[libraries,devel]==7.13.0rc2`) with zero `sudo` or host OS ROCm packages.
    - Built `llama.cpp` (`build-hip/`) with `-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1201 -DGGML_NATIVE=ON -DGGML_HIP_GRAPHS=ON`.
 
-2. **Custom `strata-disiri` Engine Extensions (`llama.cpp` branch `strata-disiri`, HEAD `8262956`, 11 commits over upstream `218c576`)**
+2. **Custom `strata-disiri` Engine Extensions (`llama.cpp` branch `strata-disiri`, HEAD `1d4e44b`, 11 commits over upstream `5e01c72` / `b13119`)**
    - **EPF1 Pre-Warm & Disjoint VRAM/RAM (`6c1bcfc`):** `LLAMA_MOE_CACHE_PROFILE=<path.epf1>` pre-warms hot experts at startup (~19 GiB/s) and seeds ClassLRU; `LLAMA_MOE_CACHE_DISJOINT=1` reclaims VRAM-resident pages from host page cache via strict interior-aligned `madvise(MADV_DONTNEED)`.
    - **Cross-Model Shared MTP Borrowing (`16f1561`):** `llama_model_borrow_shared_tensors(dft, tgt)` lets lightweight shared MTP drafts (`mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`) borrow `token_embd.weight` & `output.weight` from the target model (eliminating ~838 MiB duplicate weights, upgrading MTP to Q8_0, and guarding dense-MTP `kpool` allocation).
    - **Zero-Sync Decode Pipeline (`46ec8c2`):** Dual-half pinned `ROCm_Host` staging ring in `ggml_backend_sched` eliminates all per-layer `host_read_pending` sync stalls during decode (15,885 syncs → 22 total, 0 during decode), paired with pinned `ids` DtoH and `ggml_backend_event_t` sync in `llama_moe_cache::copy()`.
@@ -31,7 +31,7 @@ Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" e
    - `tools/verify_strata_disiri.sh`: One-command regression & rebase verification gate (`--quick` or full 3-gate SHA-256 + throughput + RSS + zero-copy check).
    - `scripts/launch_strata_disiri.sh`: Production server launcher for DISIRI (Track E defaults: `DUAL_BAND=1`, `DB33-Blend50`, `CTX=65536`, `PARALLEL=1`, `KV_TYPE=q8_0`, `HYBRID_CACHE_MIB=0`, `REASONING_FORMAT=deepseek`, `REASONING_BUDGET=512`).
    - `scripts/strata-disiri-llama.service` & `scripts/switch_disiri_model.sh`: Production `systemd --user` service (`Conflicts=disiri-llama-server.service`, native eager 3-slot zero-copy at `64K`) and safe `125b | 35b | status` CLI switcher.
-   - `scripts/setup_llama_cpp.sh` & `scripts/sync_patches.sh`: Reproducible `llama.cpp` bootstrap/sync scripts applying the 11 tracked commits under `patches/llama.cpp/` on top of upstream base `218c576`.
+   - `scripts/setup_llama_cpp.sh` & `scripts/sync_patches.sh`: Reproducible `llama.cpp` bootstrap/sync scripts applying the 11 tracked commits under `patches/llama.cpp/` on top of upstream base `5e01c72` (`b13119`).
 
 ## Measured Benchmarks on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X + 64 GiB DDR5)
 

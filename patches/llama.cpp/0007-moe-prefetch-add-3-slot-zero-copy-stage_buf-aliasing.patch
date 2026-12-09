@@ -1,4 +1,4 @@
-From a9fc2e1dd52b63d13bee2e239cad2432ea802d05 Mon Sep 17 00:00:00 2001
+From 540b6541f33504698a2cd595cb32e6def7cc2de4 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 19:01:46 -0500
 Subject: [PATCH 07/11] moe-prefetch: add 3-slot zero-copy stage_buf aliasing
@@ -36,10 +36,10 @@ index 4f63999..dfb2ed8 100644
      GGML_API void                 ggml_backend_sched_set_realloc_callback(ggml_backend_sched_t sched, ggml_backend_sched_realloc_callback callback, void * user_data);
  
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index c722a68..f1d51a1 100644
+index 0db83a6..8e5708c 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -1246,6 +1246,9 @@ struct ggml_backend_sched {
+@@ -1253,6 +1253,9 @@ struct ggml_backend_sched {
      ggml_backend_sched_copy_callback callback_copy;
      void * callback_copy_user_data;
  
@@ -49,7 +49,7 @@ index c722a68..f1d51a1 100644
      ggml_backend_sched_realloc_callback callback_realloc;
      void * callback_realloc_user_data;
  
-@@ -2421,11 +2424,9 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2473,11 +2476,9 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          }
          const int64_t t4 = sched_prof ? ggml_time_us() : 0;
  
@@ -63,7 +63,7 @@ index c722a68..f1d51a1 100644
          } else {
              // similar to ggml_backend_compare_graph_backend
              for (int j0 = 0; j0 < split->graph.n_nodes; j0++) {
-@@ -2444,9 +2445,9 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2496,9 +2497,9 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
  
                  struct ggml_cgraph gv = ggml_graph_view(&split->graph, j0, j1 + 1);
  
@@ -75,7 +75,7 @@ index c722a68..f1d51a1 100644
                  }
  
                  // TODO: pass backend to the callback, then the user can decide if they want to synchronize
-@@ -2459,6 +2460,12 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2511,6 +2512,12 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                  j0 = j1;
              }
          }
@@ -88,7 +88,7 @@ index c722a68..f1d51a1 100644
          const int64_t t5 = sched_prof ? ggml_time_us() : 0;
  
          if (sched_prof) {
-@@ -2729,6 +2736,12 @@ void ggml_backend_sched_set_copy_callback(ggml_backend_sched_t sched, ggml_backe
+@@ -2781,6 +2788,12 @@ void ggml_backend_sched_set_copy_callback(ggml_backend_sched_t sched, ggml_backe
      sched->callback_copy_user_data = user_data;
  }
  
@@ -102,7 +102,7 @@ index c722a68..f1d51a1 100644
      GGML_ASSERT(sched);
      sched->callback_realloc = callback;
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 847e92c..6846c6e 100644
+index 69c3ff0..6555cac 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -25,6 +25,7 @@
@@ -413,7 +413,7 @@ index 847e92c..6846c6e 100644
              return;
          }
          if (moe_cache != nullptr && moe_cache->uses_direct_io(nxt)) {
-@@ -1205,6 +1329,7 @@ void llama_context::sched_new(const sched_params & params) {
+@@ -1208,6 +1332,7 @@ void llama_context::sched_new(const sched_params & params) {
              backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), params.max_nodes, params.parallel, params.op_offload));
  
      ggml_backend_sched_set_copy_callback(sched.get(), sched_copy_experts, this);
@@ -421,7 +421,7 @@ index 847e92c..6846c6e 100644
      ggml_backend_sched_set_realloc_callback(sched.get(), sched_graph_realloc, this);
  
      sched_params_cur = params;
-@@ -3578,6 +3703,13 @@ llm_graph_params llama_context::graph_params(
+@@ -3581,6 +3706,13 @@ llm_graph_params llama_context::graph_params(
      };
  }
  
@@ -435,7 +435,7 @@ index 847e92c..6846c6e 100644
  void llama_context::sched_graph_realloc(ggml_backend_sched_t sched, ggml_cgraph * gf, bool backend_ids_changed, bool graph_size_changed, void * user_data) {
      // reallocating after the backend assignments changed is expected, trace only the unexpected ones
      if (backend_ids_changed) {
-@@ -3683,7 +3815,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+@@ -3685,7 +3817,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
          }
          auto * pf = lctx->prefill_prefetch.get();
  

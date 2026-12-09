@@ -1,4 +1,4 @@
-From 4c074fa1710b3529dd774255c402ac2acf1c1b54 Mon Sep 17 00:00:00 2001
+From d2edafe1a71613a4af2bc01b3a3f2d3d97a06796 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 15:14:50 -0500
 Subject: [PATCH 04/11] moe-cache & ctx: add double-buffered async expert
@@ -12,7 +12,7 @@ Subject: [PATCH 04/11] moe-cache & ctx: add double-buffered async expert
  4 files changed, 382 insertions(+), 1 deletion(-)
 
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 4485e44..ebf119d 100644
+index 15d644e..1cec2f0 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -17,10 +17,13 @@
@@ -329,9 +329,9 @@ index 4485e44..ebf119d 100644
      synchronize();
 +    prefill_prefetch.reset();
  
-     // when training, ggml_opt allocates extra buffers through the scheduler, so the sizes no longer match the expectation
-     if (!model.no_alloc() && !opt_ctx) {
-@@ -934,6 +1229,9 @@ void llama_context::sched_reserve() {
+     // the MoE cache reads its counters from the devices
+     moe_cache.reset();
+@@ -937,6 +1232,9 @@ void llama_context::sched_reserve() {
  }
  
  void llama_context::synchronize() {
@@ -341,7 +341,7 @@ index 4485e44..ebf119d 100644
      if (!sched) {
          return;
      }
-@@ -3172,6 +3470,9 @@ ggml_status llama_context::graph_compute(
+@@ -3175,6 +3473,9 @@ ggml_status llama_context::graph_compute(
          set_n_threads_fn.second(set_n_threads_fn.first, n_threads);
      }
  
@@ -351,7 +351,7 @@ index 4485e44..ebf119d 100644
      copy_experts.reset();
  
      auto status = ggml_backend_sched_graph_compute_async(sched.get(), gf);
-@@ -3222,6 +3523,34 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+@@ -3224,6 +3525,34 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
      const int64_t n_expert    = src->ne[2];
      const size_t  expert_size = src->nb[2];
  
@@ -402,10 +402,10 @@ index e7ababe..a820b07 100644
      // graph size is the same as the previously scheduled one (unexpected) or different
      int32_t n_reallocs_same = 0;
 diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
-index edffe0e..49ce820 100644
+index cbb215e..f397b85 100644
 --- a/src/llama-moe-cache.cpp
 +++ b/src/llama-moe-cache.cpp
-@@ -1711,7 +1711,7 @@ struct llama_moe_cache::impl {
+@@ -2002,7 +2002,7 @@ struct llama_moe_cache::impl {
          }
          const binding & b = it->second;
          const group & g = groups[layers[b.il].ig];
@@ -413,8 +413,8 @@ index edffe0e..49ce820 100644
 +        if (ggml_backend_get_device(backend) != ggml_backend_get_device(devices[g.id].backend)) {
              return 0;
          }
- 
-@@ -2035,6 +2035,48 @@ void llama_moe_cache::flush_uploads(ggml_backend_t backend) {
+         // a graph that looks up this group on the device: the host does not know the cache
+@@ -2393,6 +2393,48 @@ void llama_moe_cache::flush_uploads(ggml_backend_t backend) {
      }
  }
  
@@ -464,10 +464,10 @@ index edffe0e..49ce820 100644
      std::map<ggml_backend_buffer_type_t, size_t> res;
      for (const auto & d : pimpl->devices) {
 diff --git a/src/llama-moe-cache.h b/src/llama-moe-cache.h
-index e600a81..dc03370 100644
+index 781d413..7cbd34f 100644
 --- a/src/llama-moe-cache.h
 +++ b/src/llama-moe-cache.h
-@@ -77,6 +77,12 @@ public:
+@@ -83,6 +83,12 @@ public:
      // issue the queued uploads, so that the reads of all of them are pipelined with their uploads
      void flush_uploads(ggml_backend_t backend);
  

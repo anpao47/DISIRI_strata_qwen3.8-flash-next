@@ -1,4 +1,4 @@
-From cd861cf022932e881368ded3b43362ef33af9cb6 Mon Sep 17 00:00:00 2001
+From 39402db3655bfe4b0781d3359b532eaa10ceac16 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 15:26:18 -0500
 Subject: [PATCH 05/11] moe: add dual-band per-expert mixed-precision GGUF
@@ -61,7 +61,7 @@ index 9e7eb99..50e0026 100644
      LLM_TENSOR_FFN_GATE_SHEXP,
      LLM_TENSOR_FFN_UP_SHEXP,
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index a18beb3..88ea3fd 100644
+index 8b2429f..c6f92ef 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -2594,8 +2594,14 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
@@ -77,7 +77,7 @@ index a18beb3..88ea3fd 100644
      // the experts of host-resident layers may be read from the MoE cache (see llama_moe_cache::build_lookup)
 -    const llama_moe_cache_lookup cache = moe_cache == nullptr ? llama_moe_cache_lookup{} :
 +    const llama_moe_cache_lookup cache = (moe_cache == nullptr || is_dual_band) ? llama_moe_cache_lookup{} :
-         moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn }, selected_experts);
+         moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn, up_exps_b || gate_exps_b || gate_up_exps_b }, selected_experts);
  
      cur = ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens);
 @@ -2609,12 +2615,13 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
@@ -204,10 +204,10 @@ index 56f432f..202ac74 100644
      struct ggml_tensor * ffn_gate_exps_b   = nullptr;
      struct ggml_tensor * ffn_down_exps_b   = nullptr;
 diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
-index 49ce820..f5f9d23 100644
+index f397b85..48537bc 100644
 --- a/src/llama-moe-cache.cpp
 +++ b/src/llama-moe-cache.cpp
-@@ -321,6 +321,9 @@ using llama_moe_cache_scales = std::array<ggml_tensor *, LLAMA_MOE_CACHE_SCALE_C
+@@ -350,6 +350,9 @@ using llama_moe_cache_scales = std::array<ggml_tensor *, LLAMA_MOE_CACHE_SCALE_C
  
  // gate, up, down or gate_up, down
  static std::vector<ggml_tensor *> llama_moe_cache_layer_experts(const llama_layer & layer, const llama_weight_scales * ws = nullptr, std::vector<llama_moe_cache_scales> * scales = nullptr) {

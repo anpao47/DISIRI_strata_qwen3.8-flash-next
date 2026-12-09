@@ -1,4 +1,4 @@
-From 11c3f2fe2925ebcd853e1ce9fb9c153517ae63fa Mon Sep 17 00:00:00 2001
+From 7d0deace509934fb33076155a070249189e57e3a Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 07:53:24 -0500
 Subject: [PATCH 09/11] moe: add Dual-Band decode fast path (empty-ids CPU
@@ -11,10 +11,10 @@ Subject: [PATCH 09/11] moe: add Dual-Band decode fast path (empty-ids CPU
  3 files changed, 63 insertions(+)
 
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index f1d51a1..a17f9db 100644
+index 8e5708c..f81344a 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -1760,6 +1760,26 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+@@ -1791,6 +1791,26 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
      {
          int i_split = 0;
          struct ggml_backend_sched_split * split = &sched->splits[0];
@@ -41,7 +41,7 @@ index f1d51a1..a17f9db 100644
          // find the backend of the first split, skipping view ops
          int i = 0;
          for (; i < graph->n_nodes; i++) {
-@@ -1803,6 +1823,20 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+@@ -1835,6 +1855,20 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
                          }
                      }
                  }
@@ -101,7 +101,7 @@ index 2dcb345..cee9a05 100644
  
      if (src1->type != vec_dot_type) {
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 22d8c47..5d47954 100644
+index 3ef857e..8dff902 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -2777,6 +2777,8 @@ ggml_tensor * llm_graph_context::build_moe_ffn(

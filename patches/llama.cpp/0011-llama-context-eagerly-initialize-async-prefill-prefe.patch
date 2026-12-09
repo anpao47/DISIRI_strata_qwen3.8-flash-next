@@ -1,4 +1,4 @@
-From 826295624a59ae3f2e3ac58e64642b9c4624e9ee Mon Sep 17 00:00:00 2001
+From 1d4e44b2b7bfb9b18c2dcd3407ab4210cfd730fd Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 12:20:58 -0500
 Subject: [PATCH 11/11] llama-context: eagerly initialize async prefill
@@ -11,7 +11,7 @@ Allocates the 3-slot zero-copy staging ring before short-prompt decode HIP graph
  2 files changed, 20 insertions(+), 2 deletions(-)
 
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index cb62307..7eef606 100644
+index e79e36b..25744af 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -836,7 +836,8 @@ struct llama_context::prefill_prefetch_state {
@@ -24,7 +24,7 @@ index cb62307..7eef606 100644
                  if (!seen.insert(t).second) {
                      shared_tensors.insert(t);
                  }
-@@ -2460,6 +2461,22 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+@@ -2463,6 +2464,22 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
          //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
      }
  

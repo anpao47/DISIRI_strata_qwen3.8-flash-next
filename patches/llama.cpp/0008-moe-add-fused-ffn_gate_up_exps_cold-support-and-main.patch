@@ -1,4 +1,4 @@
-From 873e2baeaaf073bc37ec93afed95f9c2b7a54f11 Mon Sep 17 00:00:00 2001
+From 681b03b2aa2ae415d4ec4c6ed21059350cd5e8a8 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 07:50:41 -0500
 Subject: [PATCH 08/11] moe: add fused ffn_gate_up_exps_cold support and
@@ -46,7 +46,7 @@ index 50e0026..0dbdfe7 100644
      LLM_TENSOR_FFN_EXP_MAP_HOT,
      LLM_TENSOR_FFN_EXP_MAP_COLD,
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 6846c6e..7cdbd8d 100644
+index 6555cac..128e1b8 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -164,7 +164,7 @@ struct llama_context::cold_expert_pins_state {
@@ -120,7 +120,7 @@ index 6846c6e..7cdbd8d 100644
          }
          cv_work.notify_one();
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 88ea3fd..22d8c47 100644
+index c6f92ef..3ef857e 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -2781,7 +2781,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(

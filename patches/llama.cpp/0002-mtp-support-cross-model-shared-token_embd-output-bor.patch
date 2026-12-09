@@ -1,4 +1,4 @@
-From 16f15612f94de3098ad8eb96acd1eb0bc7453085 Mon Sep 17 00:00:00 2001
+From d4bcf1e83d7b0ad1c5f5808d673bd87be9e53cc0 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 14:44:41 -0500
 Subject: [PATCH 02/11] mtp: support cross-model shared token_embd/output
@@ -12,10 +12,10 @@ Subject: [PATCH 02/11] mtp: support cross-model shared token_embd/output
  4 files changed, 55 insertions(+), 6 deletions(-)
 
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index db54aef..4834a99 100644
+index 93513c9..0f6c6be 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
-@@ -3268,6 +3268,10 @@ common_speculative_init_result::common_speculative_init_result(
+@@ -3298,6 +3298,10 @@ common_speculative_init_result::common_speculative_init_result(
  
          pimpl->model.reset(model_dft);
  
@@ -27,10 +27,10 @@ index db54aef..4834a99 100644
          if (ctx_dft == nullptr) {
              LOG_ERR("%s: failed to create MTP context\n", __func__);
 diff --git a/include/llama.h b/include/llama.h
-index 893602b..d79d3b8 100644
+index b4a6ee6..83c0a5e 100644
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -709,6 +709,10 @@ extern "C" {
+@@ -710,6 +710,10 @@ extern "C" {
      // returns the number of extracted layers from target model
      LLAMA_API uint32_t        llama_model_target_layer_ids_n(const struct llama_model * model);
  
@@ -42,10 +42,10 @@ index 893602b..d79d3b8 100644
      // Adapters
      //
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index fc63dce..6f37261 100644
+index 992d060..3e1500d 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -4322,6 +4322,36 @@ uint32_t llama_model_target_layer_ids_n(const struct llama_model * model) {
+@@ -4329,6 +4329,36 @@ uint32_t llama_model_target_layer_ids_n(const struct llama_model * model) {
      return (uint32_t) model->target_layer_ids.size();
  }
  

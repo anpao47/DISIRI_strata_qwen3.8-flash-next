@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Reproducible bootstrap for the custom strata-disiri llama.cpp checkout (base 218c576 + 10 patches).
+# Reproducible bootstrap for the custom strata-disiri llama.cpp checkout (base 5e01c72 / b13119 + 11 patches).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LLAMA_DIR="${LLAMA_DIR:-$ROOT/llama.cpp}"
-BASE_COMMIT="218c576"
+BASE_COMMIT="5e01c72"
 PATCH_DIR="$ROOT/patches/llama.cpp"
 
 if [[ ! -d "$LLAMA_DIR/.git" ]]; then

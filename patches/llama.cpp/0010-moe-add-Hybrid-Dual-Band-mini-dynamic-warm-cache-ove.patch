@@ -1,4 +1,4 @@
-From e3531f3483bc13690f7333706846ee42ed03a6a7 Mon Sep 17 00:00:00 2001
+From 70353cb100ef3e0200a572e07d9da9377dc1df4d Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 08:02:34 -0500
 Subject: [PATCH 10/11] moe: add Hybrid Dual-Band mini dynamic warm cache over
@@ -6,12 +6,12 @@ Subject: [PATCH 10/11] moe: add Hybrid Dual-Band mini dynamic warm cache over
 
 ---
  src/llama-context.cpp   |  13 +++-
- src/llama-graph.cpp     |  42 +++++++---
+ src/llama-graph.cpp     |  43 ++++++++---
  src/llama-moe-cache.cpp | 167 ++++++++++++++++++++++++++++++++++++----
- 3 files changed, 196 insertions(+), 26 deletions(-)
+ 3 files changed, 197 insertions(+), 26 deletions(-)
 
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 7cdbd8d..cb62307 100644
+index 128e1b8..e79e36b 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -781,6 +781,7 @@ struct llama_context::prefill_prefetch_state {
@@ -57,7 +57,7 @@ index 7cdbd8d..cb62307 100644
                  ggml_backend_event_wait(dtod_be.get(), ev_stage_free[slot].get());
              }
              t_worker_wait_stage_us += ggml_time_us() - tw0;
-@@ -3824,7 +3831,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+@@ -3826,7 +3833,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
          const bool consumed = pf->consume_if_ready(backend, src, dst, graph);
          if (!consumed) {
              pf->n_direct++;
@@ -67,25 +67,26 @@ index 7cdbd8d..cb62307 100644
              } else {
                  ggml_backend_tensor_set_async(backend, dst, src->data, 0, ggml_nbytes(src));
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 5d47954..4c0fcce 100644
+index 8dff902..a18c580 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -2601,8 +2601,12 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2601,8 +2601,13 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
                                model.layers[il].ffn_exp_map_cold   != nullptr;
  
      // the experts of host-resident layers may be read from the MoE cache (see llama_moe_cache::build_lookup)
 -    const llama_moe_cache_lookup cache = (moe_cache == nullptr || is_dual_band) ? llama_moe_cache_lookup{} :
--        moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn }, selected_experts);
+-        moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn, up_exps_b || gate_exps_b || gate_up_exps_b }, selected_experts);
 +    // In Hybrid Dual-Band mode (is_dual_band && moe_cache != nullptr), the mini warm cache wraps ONLY *_exps_cold
 +    // during small-batch decode (ubatch <= 32), while large-batch prefill bypasses it for contiguous DMA.
++    const bool has_bias = up_exps_b || gate_exps_b || gate_up_exps_b;
 +    const llama_moe_cache_lookup cache = (moe_cache == nullptr) ? llama_moe_cache_lookup{} :
 +        is_dual_band ?
-+            moe_cache->build_lookup(*this, { il, model.layers[il].ffn_up_exps_cold, model.layers[il].ffn_gate_exps_cold, model.layers[il].ffn_down_exps_cold, model.layers[il].ffn_gate_up_exps_cold, weight_before_ffn }, selected_experts) :
-+            moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn }, selected_experts);
++            moe_cache->build_lookup(*this, { il, model.layers[il].ffn_up_exps_cold, model.layers[il].ffn_gate_exps_cold, model.layers[il].ffn_down_exps_cold, model.layers[il].ffn_gate_up_exps_cold, weight_before_ffn, has_bias }, selected_experts) :
++            moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn, has_bias }, selected_experts);
  
      cur = ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens);
  
-@@ -2775,17 +2779,35 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2775,17 +2780,35 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
          ggml_tensor * ids_flat = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
          ids_flat = ggml_reshape_1d(ctx0, ids_flat, ggml_nelements(ids_flat));
  
@@ -130,10 +131,10 @@ index 5d47954..4c0fcce 100644
          experts = build_experts(cur, selected_experts, nullptr, true);
      } else {
 diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
-index f5f9d23..3def6c9 100644
+index 48537bc..40c7d1c 100644
 --- a/src/llama-moe-cache.cpp
 +++ b/src/llama-moe-cache.cpp
-@@ -227,7 +227,10 @@ struct moe_cache_lru {
+@@ -256,7 +256,10 @@ struct moe_cache_lru {
          }
          uniq.clear();
          for (size_t i = 0; i < n_ids; ++i) {
@@ -145,7 +146,7 @@ index f5f9d23..3def6c9 100644
              if (seen[ids[i]] != seen_gen) {
                  seen[ids[i]] = seen_gen;
                  uniq.push_back(ids[i]);
-@@ -319,12 +322,23 @@ struct moe_cache_lru {
+@@ -348,12 +351,23 @@ struct moe_cache_lru {
  
  using llama_moe_cache_scales = std::array<ggml_tensor *, LLAMA_MOE_CACHE_SCALE_COUNT>;
  
@@ -173,7 +174,7 @@ index f5f9d23..3def6c9 100644
      for (ggml_tensor * t : { layer.ffn_gate_up_exps, layer.ffn_gate_exps, layer.ffn_up_exps, layer.ffn_down_exps }) {
          if (t != nullptr) {
              res.push_back(t);
-@@ -953,6 +967,10 @@ struct llama_moe_cache::impl {
+@@ -1000,6 +1014,10 @@ struct llama_moe_cache::impl {
          std::vector<int32_t> cpu_experts;   // experts set in cpu_map
          uint32_t cpu_acc = 0;               // fraction of a miss carried over to the next plan, in 1/65536
          int32_t n_used = 0;                 // experts selected per token by the graph, set by build_lookup
@@ -184,7 +185,7 @@ index f5f9d23..3def6c9 100644
          std::vector<ggml_tensor *> experts; // host expert tensors, in the order of the banks
          std::vector<std::array<std::vector<float>, LLAMA_MOE_CACHE_SCALE_COUNT>> scales;
      };
-@@ -997,6 +1015,7 @@ struct llama_moe_cache::impl {
+@@ -1047,6 +1065,7 @@ struct llama_moe_cache::impl {
      std::unordered_map<const ggml_tensor *, std::pair<int32_t, bool>> layer_of; // slot map -> layer, and if the graph that looks it up has a CPU part
  
      std::vector<int32_t> ids;
@@ -192,7 +193,7 @@ index f5f9d23..3def6c9 100644
      std::vector<moe_cache_lru::fill> fills;
      std::vector<moe_cache_lru::fill> cpu;
  
-@@ -1252,16 +1271,33 @@ struct llama_moe_cache::impl {
+@@ -1308,16 +1327,33 @@ struct llama_moe_cache::impl {
                      }
                      bindings[l.experts[ip]] = { il, (int32_t) ip, cached, bound };
                  }
@@ -229,7 +230,7 @@ index f5f9d23..3def6c9 100644
                      ggml_format_name(l.cpu_map, "moe_cache.cpu_map-%d", il);
                      buf_host_size += GGML_PAD(ggml_nbytes(l.cpu_map), alignment_host);
                  }
-@@ -1305,8 +1341,14 @@ struct llama_moe_cache::impl {
+@@ -1361,8 +1397,14 @@ struct llama_moe_cache::impl {
                  for (int32_t il : g.layers) {
                      if (layers[il].slot_map != nullptr) {
                          int32_t * slots = (int32_t *) layers[il].slot_map->data;
@@ -246,7 +247,7 @@ index f5f9d23..3def6c9 100644
                      }
                  }
              }
-@@ -1361,6 +1403,10 @@ struct llama_moe_cache::impl {
+@@ -1456,6 +1498,10 @@ struct llama_moe_cache::impl {
              size_t vram_prewarmed_bytes = 0;
              if (env_profile != nullptr && *env_profile != '\0') {
                  vram_prewarmed_bytes = prewarm_from_profile(env_profile, mappings, disjoint);
@@ -257,7 +258,7 @@ index f5f9d23..3def6c9 100644
              }
  
              // In disjoint mode, whole-tensor pinning would lock VRAM-resident expert pages in RAM as well,
-@@ -1609,6 +1655,76 @@ struct llama_moe_cache::impl {
+@@ -1704,6 +1750,76 @@ struct llama_moe_cache::impl {
          return total_bytes;
      }
  
@@ -334,7 +335,7 @@ index f5f9d23..3def6c9 100644
      // the device that caches layer il
      ggml_backend_t backend(int32_t il) const {
          return devices[groups[layers[il].ig].id].backend;
-@@ -1815,9 +1931,28 @@ struct llama_moe_cache::impl {
+@@ -2114,9 +2230,28 @@ struct llama_moe_cache::impl {
              return (size_t) (acc >> 16);
          };
          size_t n_hit = 0;
@@ -364,7 +365,7 @@ index f5f9d23..3def6c9 100644
          if (has_cpu) {
              int32_t * cpu_map = (int32_t *) l.cpu_map->data;
              for (int32_t e : l.cpu_experts) {
-@@ -1825,8 +1960,14 @@ struct llama_moe_cache::impl {
+@@ -2124,8 +2259,14 @@ struct llama_moe_cache::impl {
              }
              l.cpu_experts.clear();
              for (const auto & f : cpu) {

@@ -1,4 +1,4 @@
-From 8681044c1b67ea656c82a0cbb22560610941fc57 Mon Sep 17 00:00:00 2001
+From d05b559d2f0069f5f2854b74416e2968ec71ddf9 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 18:20:54 -0500
 Subject: [PATCH 06/11] moe: wire dual-band cold tensors into async prefill
@@ -11,7 +11,7 @@ Subject: [PATCH 06/11] moe: wire dual-band cold tensors into async prefill
  3 files changed, 171 insertions(+), 14 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index c94ed7c..4db3e6f 100644
+index eeb6d07..1f94c94 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -175,7 +175,8 @@ static bool ggml_cuda_register_host_enabled() {
@@ -25,7 +25,7 @@ index c94ed7c..4db3e6f 100644
      static const bool enabled = ggml_cuda_env_int("GGML_CUDA_REGISTER_HOST", def) != 0 && !ggml_cuda_pinned_memory_disabled();
      return enabled;
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index ebf119d..847e92c 100644
+index 1cec2f0..69c3ff0 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -139,6 +139,134 @@ static const llm_fused_op_probe llm_fused_op_flash_attn_kv_rows_probe = {
@@ -263,9 +263,9 @@ index ebf119d..847e92c 100644
      prefill_prefetch.reset();
 +    cold_expert_pins.reset();
  
-     // when training, ggml_opt allocates extra buffers through the scheduler, so the sizes no longer match the expectation
-     if (!model.no_alloc() && !opt_ctx) {
-@@ -3537,7 +3686,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+     // the MoE cache reads its counters from the devices
+     moe_cache.reset();
+@@ -3539,7 +3688,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
          const bool consumed = pf->consume_if_ready(backend, src, dst);
          if (!consumed) {
              pf->n_direct++;
@@ -274,7 +274,7 @@ index ebf119d..847e92c 100644
                  lctx->moe_cache->copy_all_experts_separated(backend, backend, src, dst);
              } else {
                  ggml_backend_tensor_set_async(backend, dst, src->data, 0, ggml_nbytes(src));
-@@ -3560,7 +3709,10 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+@@ -3562,7 +3711,10 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
          for (int64_t i1 = 0; i1 < ids->ne[1]; i1++) {
              for (int64_t i0 = 0; i0 < ids->ne[0]; i0++) {
                  const int32_t id = st.ids_data[i1*ids->nb[1]/sizeof(int32_t) + i0*ids->nb[0]/sizeof(int32_t)];
