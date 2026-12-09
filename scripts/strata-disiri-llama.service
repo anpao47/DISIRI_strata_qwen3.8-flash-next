@@ -24,11 +24,11 @@ Environment=CACHE_RAM=0
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Selectable Track H profiles on the same DB33-Blend50 GGUF (override PROFILE=):
-#   speed-64k  (default): 1x64K, 3-slot ZC, 30,995 MiB VRAM, 73.8/71.4/62.7 t/s synth, 69.0-69.3 t/s prod
-#   ctx-96k             : 1x96K, 3-slot ZC, 31,780 MiB VRAM, 1,027 t/s pp / 47.9 t/s tg @ 94K
-#   ctx-128k            : 1x128K, 2-slot ZC, 32,076 MiB VRAM, 884 t/s pp / 44.4 t/s tg @ 125K
-#   dual-2x64k          : 2x64K dedicated slots, 2-slot ZC, 32,052 MiB VRAM, 95.9 t/s combined 2-slot decode
+# Selectable Track I profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
+#   speed-64k  (default): 1x64K, 3-slot ZC, 29,798 MiB VRAM, 75.7/72.7/64.1 t/s synth, 70.1 t/s prod (6/6)
+#   ctx-96k             : 1x96K, 3-slot ZC, ~30,580 MiB VRAM
+#   ctx-128k            : 1x128K, 3-slot ZC, 31,427 MiB VRAM, 918 t/s pp / 45.2 t/s tg @ 125K
+#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, 31,408 MiB VRAM, 69.8 t/s prod, 95.5-108.3 t/s combined 2-slot decode
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5

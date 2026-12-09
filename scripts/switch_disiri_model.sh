@@ -3,9 +3,9 @@
 # and the Track D 125B Mixed-Precision ROCm service (strata-disiri-llama.service).
 #
 # Usage:
-#   ./scripts/switch_disiri_model.sh 125b    # Stop 35B if active, start 125B Option 5A, wait for /health == ok
-#   ./scripts/switch_disiri_model.sh 35b     # Stop 125B if active, start 35B Vulkan, wait for /health == ok
-#   ./scripts/switch_disiri_model.sh status  # Show service states, GPU VRAM, and Host RAM
+#   ./scripts/switch_disiri_model.sh 125b [profile]  # Stop 35B if active, start 125B (speed-64k|ctx-96k|ctx-128k|dual-2x64k), wait for /health == ok
+#   ./scripts/switch_disiri_model.sh 35b             # Stop 125B if active, start 35B Vulkan, wait for /health == ok
+#   ./scripts/switch_disiri_model.sh status          # Show service states, active profile, GPU VRAM, and Host RAM
 set -euo pipefail
 
 SVC_125B="strata-disiri-llama.service"
@@ -64,12 +64,33 @@ show_status() {
 
 case "${1:-status}" in
   125b)
+    PROFILE_ARG="${2:-}"
+    DROPIN_DIR="$HOME/.config/systemd/user/${SVC_125B}.d"
+    DROPIN_FILE="$DROPIN_DIR/profile.conf"
+    if [[ -n "$PROFILE_ARG" ]]; then
+      case "$PROFILE_ARG" in
+        speed-64k|ctx-96k|ctx-128k|dual-2x64k) ;;
+        *)
+          echo "ERROR: unknown profile '$PROFILE_ARG' (expected speed-64k, ctx-96k, ctx-128k, or dual-2x64k)" >&2
+          exit 2
+          ;;
+      esac
+      mkdir -p "$DROPIN_DIR"
+      printf "[Service]\nEnvironment=PROFILE=%s\n" "$PROFILE_ARG" > "$DROPIN_FILE"
+      systemctl --user daemon-reload
+      echo "Configured $SVC_125B PROFILE=$PROFILE_ARG"
+    fi
     if systemctl --user is-active --quiet "$SVC_35B"; then
       echo "Stopping $SVC_35B..."
       systemctl --user stop "$SVC_35B"
     fi
-    echo "Starting $SVC_125B..."
-    systemctl --user start "$SVC_125B"
+    if systemctl --user is-active --quiet "$SVC_125B"; then
+      echo "Restarting $SVC_125B..."
+      systemctl --user restart "$SVC_125B"
+    else
+      echo "Starting $SVC_125B..."
+      systemctl --user start "$SVC_125B"
+    fi
     wait_health "$SVC_125B" 180
     show_status
     ;;
@@ -90,7 +111,7 @@ case "${1:-status}" in
     sed -n '2,8p' "$0"
     ;;
   *)
-    echo "Usage: $0 {125b|35b|status}" >&2
+    echo "Usage: $0 {125b [speed-64k|ctx-96k|ctx-128k|dual-2x64k]|35b|status}" >&2
     exit 2
     ;;
 esac

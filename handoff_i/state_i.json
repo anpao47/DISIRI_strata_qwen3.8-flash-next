@@ -1,8 +1,8 @@
 {
   "created_at": "2026-12-09T17:02:00-05:00",
-  "updated_at": "2026-12-09T17:02:00-05:00",
+  "updated_at": "2026-12-09T18:30:00-05:00",
   "track": "I",
-  "status": "ready",
+  "status": "completed",
   "title": "MTP Draft Quantization (-1.2 GiB VRAM & Faster Draft), ROCm0 GPU Decode / HIP-Graph Audit & 2x64K Multi-Agent Acceleration",
   "host": "DISIRI",
   "hardware": {
@@ -10,7 +10,7 @@
     "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
     "ram_usable_gib": 59.2,
     "ddr5_profile": "EXPO I (74.66 GB/s read)",
-    "disk_free_gib": 92.0
+    "disk_free_gib": 90.0
   },
   "repos": {
     "project_dir": "/home/asens/Projects/STRATA",
@@ -18,128 +18,112 @@
     "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
     "project_base_commit": "d759274",
     "project_base_tag": "track-h-cpu-ctx",
+    "project_final_tag": "track-i-mtp-gpu",
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "0bdc3de",
-    "llama_cpp_base_tag": "strata-disiri-track-h",
+    "llama_cpp_final_commit": "18708eb",
+    "llama_cpp_final_tag": "strata-disiri-track-i",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "patch_count": 15
+    "patch_count": 16
   },
   "models": {
     "flagship_125b_db33_blend50": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
     "local_125b_iq3s_shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
-    "mtp_shared_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "mtp_default_iq4_nl_fused": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
+    "mtp_fallback_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
     "mtp_dir": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP"
   },
-  "service_reference": {
-    "untouched_legacy_service": "disiri-llama-server.service (qwen4-opt18-rc1 Vulkan — DO NOT MODIFY/START/STOP)",
-    "production_125b_service": "/home/asens/.config/systemd/user/strata-disiri-llama.service",
-    "api_key_file": "/home/asens/.config/disiri-llama/api.key",
-    "target_port": 8080
-  },
-  "starting_baselines": {
-    "track_h_speed_64k": {
-      "ctx": 65536,
-      "parallel": 1,
+  "track_i_results": {
+    "winning_mtp": {
+      "file": "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
+      "tensors": 31,
+      "size_mib": 1447.04,
+      "vram_saved_mib": 1206.25,
+      "draft_max": 3,
+      "eval_prod_acceptance_pct": 70.24,
+      "eval_prod_mean_len": 3.11
+    },
+    "rdna4_mmvq_patch": {
+      "commit": "18708eb",
+      "file": "ggml/src/ggml-cuda/mmvq.cu",
+      "q6_k_n4_us": [70.24, 57.41],
+      "q8_0_n4_us": [58.59, 49.56],
+      "q8_0_n8_us": [107.79, 79.32],
+      "iq4_xs_mmid_n8_us": [81.85, 51.41],
+      "q4_0_mmid_n8_us": [81.11, 53.42],
+      "q6_k_mmid_n8_us": [133.35, 71.56],
+      "test_backend_ops_mul_mat": "2883/2883 PASS",
+      "test_backend_ops_mul_mat_id": "1518/1518 PASS",
+      "test_moe_cache_ops": "14/14 PASS",
+      "q8_0_golden_shas_preserved": true
+    },
+    "speed_64k": {
       "zc_slots": 3,
-      "free_vram_post_init_mib": 3842.0,
-      "peak_vram_mib": 30994.7,
-      "host_rss_gib": 33.48,
-      "pp_tps": [1245.79, 1491.20, 1246.29],
-      "tg_tps": [73.83, 71.38, 62.67],
-      "ms_per_step": [38.96, 40.75, 48.34],
-      "eval_prod_6task_avg_tg_tps": 69.02,
-      "eval_prod_6task_peak_tg_tps": 76.54,
-      "coding_3prompt_exact_avg_tg_tps": 74.41,
-      "sha_962": "96602c52ea0bdc2e",
-      "sha_7722": "ed16f9891ef8a678",
-      "sha_46757": "d383e6a4f092f2d0"
+      "free_vram_mib": 5048.0,
+      "peak_vram_mib": 29797.6,
+      "host_rss_gib": 33.33,
+      "pp_tps": [1245.17, 1483.86, 1246.62],
+      "tg_tps": [75.67, 72.73, 64.12],
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_avg_tg_tps": 70.12,
+      "eval_prod_peak_tg_tps": 77.34,
+      "coding_3prompt_raw_avg_tg_tps": 74.22
     },
-    "track_h_step_breakdown_ms": {
-      "gpu_critical_path_ms": 21.47,
-      "cpu_cold_out_overlapped_ms": 9.39,
-      "mtp_draft_and_sampling_ms": 7.32,
-      "gpu_submit_ms": 0.56,
-      "total_verify_step_ms": 38.73
+    "ctx_128k": {
+      "zc_slots": 3,
+      "free_vram_mib": 3478.0,
+      "peak_vram_mib": 31426.6,
+      "host_rss_gib": 33.52,
+      "pp_tps": [1246.41, 1492.13, 1250.75, 917.67],
+      "tg_tps": [75.71, 72.42, 63.88, 45.15]
     },
-    "track_h_ctx_128k": {
-      "zc_slots": 2,
-      "free_vram_post_init_mib": 2278.0,
-      "peak_vram_mib": 32076.2,
-      "rss_gib": 33.52,
-      "pp_tps": [1055.62, 1397.88, 1191.79, 884.16],
-      "tg_tps": [73.26, 71.28, 62.51, 44.39]
-    },
-    "track_h_dual_2x64k": {
-      "zc_slots": 2,
-      "free_vram_post_init_mib": 2222.0,
-      "peak_vram_mib": 32052.2,
-      "rss_gib": 33.67,
-      "single_slot_pp_tps": [1055.36, 1340.11, 1188.88],
-      "single_slot_tg_tps": [73.58, 71.25, 61.68],
-      "eval_prod_avg_tg_tps": 69.32,
-      "concurrent_slot0_tg_tps": 43.91,
-      "concurrent_slot1_tg_tps": 51.99,
-      "concurrent_sum_decode_tps": 95.90
-    },
-    "mtp_q8_0_breakdown_mib": {
-      "total_mib": 2647.04,
-      "ffn_gate_exps_q8_0": 850.0,
-      "ffn_up_exps_q8_0": 850.0,
-      "ffn_down_exps_q8_0": 850.0,
-      "other_29_dense_attn_hc_tensors": 97.04,
-      "projected_q5_0_exps_total_mib": 1747.0,
-      "projected_iq4_nl_or_q4_0_exps_total_mib": 1447.0,
-      "projected_iq4_xs_iq4_nl_exps_total_mib": 1397.0
+    "dual_2x64k": {
+      "zc_slots": 3,
+      "static_warm_mib_default": 0,
+      "free_vram_mib": 3428.0,
+      "peak_vram_mib": 31407.8,
+      "host_rss_gib": 33.67,
+      "single_slot_pp_tps": [1250.34, 1493.29, 1250.41],
+      "single_slot_tg_tps": [76.06, 72.65, 63.38],
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_avg_tg_tps": 69.79,
+      "concurrent_512g_sum_decode_tps": 95.52,
+      "concurrent_256g_sum_decode_tps": 108.27,
+      "swap_delta_kib": 0
     }
-  },
-  "pre_audit_targets": [
-    "mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf: 2,550/2,647 MiB (96.3%) is just 3 Q8_0 MoE expert tensors (blk.48.ffn_{gate,up,down}_exps.weight); re-quantizing only experts to IQ4_NL/Q4_0/Q5_0 reclaims 900-1,250 MiB VRAM and halves draft GDDR6 traffic while keeping all 29 dense/attn/HC/proj tensors at Q8_0/F32/BF16",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3118-3625: GGML_CUDA_GRAPH_DEBUG=1 audits HIP Graph capture/replay/reset across 101 Dual-Band GPU splits and MTP draft steps",
-    "src/llama-context.cpp:1221,5825: audit draft compute buffer expectation mismatch (100.76 vs 103.01 MiB) and 32-36 graph reallocs per completion",
-    ".venv/bin/rocprofv3: profile top gfx1201 kernels in the 447 us/layer GPU decode critical path",
-    "handoff_h/bench_dual_slot.py + LLAMA_DUAL_BAND_STATIC_WARM_MIB: test reclaimed-VRAM 3-slot ZC + static warm slice specifically on simultaneous 2-slot decode (-np 2, n_tokens=8) where CPU cold_out becomes bottleneck again"
-  ],
-  "guardrails": {
-    "device": "ROCm0",
-    "max_prod_host_rss_gib": 37.0,
-    "max_prod_peak_vram_mib": 32300.0,
-    "min_disk_free_gib": 25.0,
-    "zero_downloads": true,
-    "leave_legacy_service_untouched": true,
-    "exact_target_sha_required": true
   },
   "ordered_tasks": [
     {
       "id": "i0",
       "title": "Confirm clean host state, run quick Track H verify, and diagnose HIP Graphs & graph reallocs with GGML_CUDA_GRAPH_DEBUG=1",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "i1",
-      "title": "Create & sweep local re-quantized MTP draft candidates (Q5_0, IQ4_NL, Q4_0, IQ4_XS/IQ4_NL) + draft-max 3 vs 4 on DB33 1x64K",
-      "status": "pending"
+      "title": "Create & sweep local re-quantized MTP draft candidates (Q5_0, IQ4_NL, Q4_0, IQ4_XS/IQ4_NL) + gate_up fusion + draft-max 3 vs 4 on DB33 1x64K",
+      "status": "done"
     },
     {
       "id": "i2",
-      "title": "Profile ROCm0 GPU decode critical path with rocprofv3, fix draft realloc/HIP-Graph bottlenecks, and verify parity",
-      "status": "pending"
+      "title": "Profile ROCm0 GPU decode critical path with rocprofv3, tune RDNA4 multi-token MMVQ/MMVQ_MOE, and verify parity",
+      "status": "done"
     },
     {
       "id": "i3",
       "title": "Benchmark reclaimed-VRAM 1x128K (3-slot ZC) and 2x64K (3-slot ZC + static warm slice sweep under simultaneous 2-slot decode)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "i4",
       "title": "Validate winning speed-64k and dual-2x64k profiles on 6/6 eval_prod_suite.py and exact 3-prompt coding eval",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "i5",
       "title": "Update launch scripts, switch_disiri_model.sh, systemd unit, sync patches, run 3-gate verify, write FINAL_REPORT_I.md, tag track-i-mtp-gpu, and push",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }

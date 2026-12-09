@@ -1,0 +1,101 @@
+From 18708ebfc6ed957864c75bc5b79d75a74abbf51f Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 18:27:48 -0500
+Subject: [PATCH 16/16] ggml-hip: tune RDNA4 (gfx1201) multi-token MMVQ rpb=2
+ and MMVQ_MOE max_batch=8
+
+On RDNA4 (gfx1201, Radeon AI PRO R9700):
+- Dense MMVQ for ncols_dst=2..8 previously fell back to rows_per_block=1 and
+  nwarps=1 (capped at 16 waves/CU = 50% occupancy and 1 row per q8_1 load).
+  Using rows_per_block=2 (keeping nwarps=1 for n=2..4 for bit-exact K-reduction
+  parity and nwarps=2 for n=5..8) speeds up Q6_K n=4 by +22.3% (70.24 -> 57.41 us),
+  Q8_0 n=4 by +18.2% (58.59 -> 49.56 us), and Q8_0 n=8 by +35.9% (107.79 -> 79.32 us).
+- Raise get_mmvq_mmid_max_batch_rdna4 to MMVQ_MAX_BATCH_SIZE (8) for quantized
+  MoE types (IQ4_XS, IQ4_NL, IQ3_XXS, IQ3_S, IQ2_*, Q4_0, Q5_0, Q8_0, Q*_K),
+  preventing 2-slot concurrent MTP decode (n=8) from falling into slower MMQ
+  (IQ4_XS n=8: 81.85 -> 51.41 us, +59.2%; Q6_K n=8: 133.35 -> 71.56 us, +86.3%).
+
+Verified: test-backend-ops MUL_MAT (2883/2883) and MUL_MAT_ID (1518/1518) on ROCm0,
+test-moe-cache-ops (14/14), and bit-exact Q8_0 MTP golden SHA-256 parity.
+---
+ ggml/src/ggml-cuda/mmvq.cu | 48 ++++++++++++++++++++++++--------------
+ 1 file changed, 31 insertions(+), 17 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index b1d560c..1a9be84 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -273,24 +273,24 @@ static constexpr __host__ __device__ int get_mmvq_mmid_max_batch_rdna4(ggml_type
+     switch (type) {
+         case GGML_TYPE_IQ1_S:   return 7;
+         case GGML_TYPE_IQ1_M:   return 7;
+-        case GGML_TYPE_IQ2_S:   return 4;
+-        case GGML_TYPE_IQ2_XS:  return 4;
+-        case GGML_TYPE_IQ2_XXS: return 4;
+-        case GGML_TYPE_IQ3_S:   return 4;
+-        case GGML_TYPE_IQ3_XXS: return 4;
+-        case GGML_TYPE_IQ4_NL:  return 7;
+-        case GGML_TYPE_IQ4_XS:  return 5;
++        case GGML_TYPE_IQ2_S:   return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_IQ2_XS:  return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_IQ2_XXS: return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_IQ3_S:   return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_IQ3_XXS: return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_IQ4_NL:  return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_IQ4_XS:  return MMVQ_MAX_BATCH_SIZE;
+         case GGML_TYPE_MXFP4:   return 5;
+         case GGML_TYPE_NVFP4:   return 5;
+-        case GGML_TYPE_Q3_K:    return 4;
+-        case GGML_TYPE_Q4_0:    return 7;
+-        case GGML_TYPE_Q4_1:    return 7;
+-        case GGML_TYPE_Q4_K:    return 4;
+-        case GGML_TYPE_Q5_0:    return 7;
+-        case GGML_TYPE_Q5_1:    return 7;
+-        case GGML_TYPE_Q5_K:    return 5;
+-        case GGML_TYPE_Q6_K:    return 5;
+-        case GGML_TYPE_Q8_0:    return 7;
++        case GGML_TYPE_Q3_K:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q4_0:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q4_1:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q4_K:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q5_0:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q5_1:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q5_K:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q6_K:    return MMVQ_MAX_BATCH_SIZE;
++        case GGML_TYPE_Q8_0:    return MMVQ_MAX_BATCH_SIZE;
+         default:                return MMVQ_MAX_BATCH_SIZE;
+     }
+ }
+@@ -550,7 +550,18 @@ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_d
+                     return 1;
+             }
+         }
+-        return 1;
++        // Multi-token decode on RDNA4:
++        // Keep nwarps=1 for n=2..4 (exact K-reduction parity; rows_per_block=2 doubles L1 y reuse)
++        // and use nwarps=2 for n=5..8 (dual-slot concurrent decode, +36% on Q8_0 n=8).
++        switch (ncols_dst) {
++            case 5:
++            case 6:
++            case 7:
++            case 8:
++                return 2;
++            default:
++                return 1;
++        }
+     }
+     if (table_id == MMVQ_PARAMETERS_RDNA3_0) {
+         // RDNA3 (W7900): stricter whitelist than RDNA4.
+@@ -716,6 +727,9 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
+                 return 1;
+         }
+     }
++    if (table_id == MMVQ_PARAMETERS_RDNA4) {
++        return ncols_dst >= 2 && ncols_dst <= 8 ? 2 : 1;
++    }
+     return 1;
+ }
+ 
+-- 
+2.53.0
+

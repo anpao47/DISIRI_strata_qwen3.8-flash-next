@@ -1,0 +1,18 @@
+{
+  "label": "i0_graph_diag",
+  "load_s": 29.22,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1244.49,
+      "predicted_n": 256,
+      "decode_tps": 76.88,
+      "draft_n": 249,
+      "draft_accepted": 171,
+      "rss_mib": 33890.4,
+      "vram_mib": 30935.6,
+      "output_sha256": "2b6ebcbd6b4f4286",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    }
+  ]
+}

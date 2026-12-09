@@ -16,9 +16,10 @@ __pycache__/
 tmp*/
 handoff*/tmp*/
 
-# Verbose per-run server/perplexity logs (benchmark summaries live in *.result.txt, *.json, and *.md)
+# Verbose per-run server/perplexity logs and raw profiler traces (summaries live in *.result.txt, *.json, and *.md)
 *.server.log
 *.log
+handoff*/results/rocprof*/
 
 # OS / editor noise
 .DS_Store

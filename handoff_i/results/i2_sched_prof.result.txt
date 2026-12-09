@@ -1,0 +1,18 @@
+{
+  "label": "i2_sched_prof",
+  "load_s": 29.12,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1248.06,
+      "predicted_n": 256,
+      "decode_tps": 79.61,
+      "draft_n": 243,
+      "draft_accepted": 174,
+      "rss_mib": 33890.3,
+      "vram_mib": 29733.0,
+      "output_sha256": "723004d0c2bd6976",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    }
+  ]
+}

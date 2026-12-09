@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track H Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, Zen 5 AVX-512 + multi-col cold-band, eager ZC + ubd=256):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, 73.83/71.38/62.67 t/s synth, 69.0-69.3 t/s prod (6/6), 74.41 t/s coding, 30,995 MiB VRAM, 33.5 GiB RSS
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, 1,027 t/s pp / 47.89 t/s tg @ 94K, 31,780 MiB VRAM, 33.4 GiB RSS
-#   PROFILE=ctx-128k             -> 1x128K, 2-slot ZC, 884 t/s pp / 44.39 t/s tg @ 125K, 32,076 MiB VRAM, 33.5 GiB RSS
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 2-slot ZC, 95.90 t/s combined 2-slot decode, zero-eviction 42-59K parked sessions, 32,052 MiB VRAM, 33.7 GiB RSS
+# Track I Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP (-1,206 MiB), RDNA4 MMVQ rpb=2 / MMVQ_MOE max_batch=8, Zen 5 AVX-512):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, 75.67/72.73/64.12 t/s synth, 70.12 t/s prod (6/6, peak 77.34), 74.22 t/s coding, 29,798 MiB VRAM, 33.3 GiB RSS
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, ~30,580 MiB VRAM, 33.4 GiB RSS
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC!! 1,246/1,492/1,251/918 t/s pp, 75.7/72.4/63.9/45.2 t/s tg @ up to 125K, 31,427 MiB VRAM, 33.5 GiB RSS
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC!! 69.79 t/s prod (6/6), 95.5-108.3 t/s combined 2-slot decode, zero-eviction 42K parked sessions, 31,408 MiB VRAM, 33.7 GiB RSS
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -24,7 +24,15 @@ export LD_LIBRARY_PATH="$ROCM_LIBS/lib:$ROCM_CORE/lib:$ROCM_DEVEL/lib:${LD_LIBRA
 
 DEFAULT_CACHE_MODEL="/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
 DEFAULT_DB_MODEL="/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf"
-MTP="${MTP:-/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf}"
+DEFAULT_MTP_IQ4NL="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf"
+DEFAULT_MTP_Q8="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
+if [[ -n "${MTP:-}" ]]; then
+  : # honor explicit MTP override
+elif [[ -f "$DEFAULT_MTP_IQ4NL" ]]; then
+  MTP="$DEFAULT_MTP_IQ4NL"
+else
+  MTP="$DEFAULT_MTP_Q8"
+fi
 EPF_PROFILE="${LLAMA_MOE_CACHE_PROFILE:-$ROOT/profiles/qwen38_iq3s.epf1}"
 
 # Named runtime profiles (explicit CTX / PARALLEL / NO_KV_UNIFIED env vars override profile defaults)
