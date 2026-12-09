@@ -13,6 +13,7 @@ Environment=PARALLEL=1
 Environment=KV_TYPE=q8_0
 Environment=DRAFT_MAX=3
 Environment=DRAFT_P_MIN=0.0
+Environment=DRAFT_UBATCH=256
 Environment=HOST=127.0.0.1
 Environment=PORT=8080
 Environment=ALIAS=Qwen3.8-Flash-Next-125B-DualBand-UD-IQ4XS-IQ3S

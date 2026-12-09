@@ -1,0 +1,116 @@
+{
+  "url": "http://127.0.0.1:8096",
+  "all_passed": true,
+  "passed_count": 6,
+  "total_count": 6,
+  "results": [
+    {
+      "task": "1_python_coding",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "got=[(1, 7), (10, 12)]",
+      "timings": {
+        "prompt_n": 121,
+        "prompt_ms": 1690.9,
+        "prompt_tps": 71.56,
+        "cache_n": 0,
+        "predicted_n": 232,
+        "predicted_tps": 65.03,
+        "wall_s": 5.247
+      },
+      "content_preview": "```python\ndef merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    if not intervals:\n        return []\n\n    intervals.sort()\n    merged = [intervals[0]]\n\n    for start, end in intervals[1:]:\n  "
+    },
+    {
+      "task": "2_hip_debugging",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "len=838",
+      "timings": {
+        "prompt_n": 91,
+        "prompt_ms": 471.4,
+        "prompt_tps": 193.04,
+        "cache_n": 42,
+        "predicted_n": 768,
+        "predicted_tps": 68.99,
+        "wall_s": 11.591
+      },
+      "content_preview": "- `ggml_nbytes(t)` only reserves the logical quantized payload size for `ne[0]=640`; it does **not** guarantee the padded/aligned row size expected by the ROCm/HIP MMQ kernel.\n- The MMQ kernel indexes quantized weight ro"
+    },
+    {
+      "task": "3_math_reasoning",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "contains_21480=True",
+      "timings": {
+        "prompt_n": 104,
+        "prompt_ms": 469.1,
+        "prompt_tps": 221.72,
+        "cache_n": 42,
+        "predicted_n": 392,
+        "predicted_tps": 63.56,
+        "wall_s": 6.622
+      },
+      "content_preview": "Total used:\n\n- Dense weights: 4270 MiB\n- MTP: 2647 MiB\n- KV+compute: 1800 MiB\n- Prefetch staging: 3 \u00d7 553 = 1659 MiB\n- Safety margin: 768 MiB\n\nTotal = 4270 + 2647 + 1800 + 1659 + 768 = 11144 MiB\n\nRemaining for hot MoE ex"
+    },
+    {
+      "task": "4_strict_json",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "keys=['hot_pct', 'kld_reduction_pct', 'model', 'verified']",
+      "timings": {
+        "prompt_n": 75,
+        "prompt_ms": 474.9,
+        "prompt_tps": 157.92,
+        "cache_n": 42,
+        "predicted_n": 217,
+        "predicted_tps": 70.25,
+        "wall_s": 3.551
+      },
+      "content_preview": "{\"model\":\"mixed-precision\",\"hot_pct\":35,\"kld_reduction_pct\":74.9,\"verified\":true}"
+    },
+    {
+      "task": "5_tool_calling",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "fn=get_gpu_metrics args={'host': 'DISIRI', 'metrics': ['vram', 'temp']}",
+      "timings": {
+        "prompt_n": 364,
+        "prompt_ms": 934.9,
+        "prompt_tps": 389.36,
+        "cache_n": 0,
+        "predicted_n": 92,
+        "predicted_tps": 75.69,
+        "wall_s": 2.14
+      },
+      "content_preview": ""
+    },
+    {
+      "task": "6_multiturn_kv_reuse",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "recalled=True cache_n=851 prompt_n=41",
+      "timings": {
+        "prompt_n": 41,
+        "prompt_ms": 541.6,
+        "prompt_tps": 75.7,
+        "cache_n": 851,
+        "predicted_n": 111,
+        "predicted_tps": 64.62,
+        "wall_s": 2.246
+      },
+      "content_preview": "STRATA-9700-OMEGA\n8096"
+    }
+  ]
+}

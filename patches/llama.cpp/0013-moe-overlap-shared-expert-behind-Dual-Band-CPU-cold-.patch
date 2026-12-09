@@ -1,0 +1,480 @@
+From 20a6a319c7126b33dfad4b7b25541b67dfd90ede Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 15:19:04 -0500
+Subject: [PATCH 13/13] moe: overlap shared expert behind Dual-Band CPU cold
+ band + fused multi-bank HIP cache_fill & L2-hot cache_book
+
+---
+ ggml/src/ggml-cuda/internal-ops.cu | 179 +++++++++++++++++++++++++++--
+ src/llama-graph.cpp                |  15 ++-
+ src/llama-graph.h                  |   6 +-
+ src/llama-moe-cache.cpp            |  68 ++++++++---
+ src/models/qwen4exp.cpp            |  53 +++++----
+ 5 files changed, 273 insertions(+), 48 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/internal-ops.cu b/ggml/src/ggml-cuda/internal-ops.cu
+index d148c33..9bde0e2 100644
+--- a/ggml/src/ggml-cuda/internal-ops.cu
++++ b/ggml/src/ggml-cuda/internal-ops.cu
+@@ -54,8 +54,8 @@ static void ggml_cuda_internal_saxpy(ggml_backend_cuda_context & ctx, ggml_tenso
+ 
+ #define CUDA_CACHE_BLOCK_SIZE 256
+ #if defined(GGML_USE_HIP)
+-// RDNA4 (gfx1201, 64 CUs) needs >= 16 workgroups to saturate PCIe 5.0 x16 (55.1 GB/s vs 11.8 GB/s at 2 blocks)
+-#define CUDA_CACHE_FILL_BLOCKS 16
++// On single-stream ROCm RDNA4 (gfx1201, 64 CUs), 32 blocks saturate PCIe 5.0 x16 (55.26 GB/s vs 11.82 GB/s at 2 blocks)
++#define CUDA_CACHE_FILL_BLOCKS 32
+ #else
+ #define CUDA_CACHE_FILL_BLOCKS 2
+ #endif
+@@ -365,15 +365,48 @@ static __global__ void cache_book(const cache_state st, const int il) {
+ 
+     const int n_hit  = st.log[0];
+     const int n_miss = st.log[1];
++    const int n_tot  = n_hit + n_miss;
++
++    __shared__ float   s_thresh[32];
++    __shared__ int32_t s_slot_log[256];
++    __shared__ int32_t s_cls_log[256];
++
++    if (threadIdx.x < st.n_class) {
++        s_thresh[threadIdx.x] = st.decay[st.n_decay + threadIdx.x];
++    }
+ 
+     for (int k = threadIdx.x; k < n_hit; k += blockDim.x) {
+         cache_use(st, il, il*st.n_expert + st.log[3 + 2*k]);
+     }
+     __syncthreads();
+ 
++    // Precompute slot + frequency class in parallel so thread 0's linked-list updates hit only s_slot_log/s_cls_log + LRU arrays
++    if (n_hit > 0 && n_tot <= 256) {
++        for (int k = threadIdx.x; k < n_tot; k += blockDim.x) {
++            const int32_t key = il*st.n_expert + st.log[3 + 2*k];
++            const float   crf = st.crf[key];
++            int c = 0;
++            for (int i = 1; i < st.n_class; ++i) {
++                c += crf >= s_thresh[i];
++            }
++            s_slot_log[k] = st.log[3 + 2*k + 1];
++            s_cls_log[k]  = c;
++        }
++    }
++    __syncthreads();
++
+     if (threadIdx.x == 0) {
+-        for (int k = 0; k < n_hit + n_miss; ++k) {
+-            cache_move(st, st.log[3 + 2*k + 1], cache_class_of(st, il*st.n_expert + st.log[3 + 2*k]));
++        // When n_hit == 0, cache_assign already moved every miss to the MRU tail of its class in order.
++        if (n_hit > 0) {
++            if (n_tot <= 256) {
++                for (int k = 0; k < n_tot; ++k) {
++                    cache_move(st, s_slot_log[k], s_cls_log[k]);
++                }
++            } else {
++                for (int k = 0; k < n_tot; ++k) {
++                    cache_move(st, st.log[3 + 2*k + 1], cache_class_of(st, il*st.n_expert + st.log[3 + 2*k]));
++                }
++            }
+         }
+         st.clock[il]             += st.log[2];
+         st.clock[st.n_layer + 0] += n_hit;
+@@ -571,6 +604,137 @@ static void ggml_cuda_internal_cache_fill(ggml_backend_cuda_context & ctx, ggml_
+         (const int32_t *) dst->data, host, (char *) rows->data, (int) dst->ne[0], (int64_t) rows->nb[dim]);
+ }
+ 
++// Fused multi-bank cache fill (1..3 expert tensors in a single kernel launch with fast zero-miss early exit)
++struct cache_fill_multi_args {
++    const char * host[3];
++    char       * dst[3];
++    int64_t      row_size[3];
++    int          n_banks;
++};
++
++static __global__ void cache_fill_multi(const int32_t * fills_ptr, const int n, const cache_fill_multi_args args) {
++    const int32_t * GGML_CUDA_RESTRICT fills = fills_ptr;
++
++    ggml_cuda_pdl_lc();
++    ggml_cuda_pdl_sync();
++
++    __shared__ int32_t s_src[256];
++    __shared__ int32_t s_dst[256];
++    __shared__ int32_t s_nmiss;
++
++    if (threadIdx.x == 0) {
++        int m = 0;
++        for (int k = 0; k < n && m < 256; ++k) {
++            const int32_t src_row = fills[n + k];
++            if (src_row >= 0) {
++                s_src[m] = src_row;
++                s_dst[m] = fills[k];
++                m++;
++            }
++        }
++        s_nmiss = m;
++    }
++    __syncthreads();
++
++    const int n_miss = s_nmiss;
++    if (n_miss == 0) {
++        return;
++    }
++
++    const int64_t i0 = (int64_t) blockIdx.x*blockDim.x + threadIdx.x;
++    const int64_t di = (int64_t) gridDim.x*blockDim.x;
++
++    for (int b = 0; b < args.n_banks; ++b) {
++        const char * GGML_CUDA_RESTRICT host     = args.host[b];
++        char       * GGML_CUDA_RESTRICT dst      = args.dst[b];
++        const int64_t                   row_size = args.row_size[b];
++
++        for (int m = 0; m < n_miss; ++m) {
++            const char * s = host + (int64_t) s_src[m]*row_size;
++            char       * d = dst  + (int64_t) s_dst[m]*row_size;
++
++            int64_t n_vec = 0;
++            if ((((uintptr_t) s | (uintptr_t) d) & 15) == 0) {
++                const int4 * s4 = (const int4 *) s;
++                int4       * d4 = (int4 *) d;
++                n_vec = row_size/16;
++                int64_t i = i0;
++                for (; i + 3*di < n_vec; i += 4*di) {
++                    const int4 a0 = s4[i + 0*di];
++                    const int4 a1 = s4[i + 1*di];
++                    const int4 a2 = s4[i + 2*di];
++                    const int4 a3 = s4[i + 3*di];
++                    d4[i + 0*di] = a0;
++                    d4[i + 1*di] = a1;
++                    d4[i + 2*di] = a2;
++                    d4[i + 3*di] = a3;
++                }
++                for (; i < n_vec; i += di) {
++                    d4[i] = s4[i];
++                }
++            }
++            for (int64_t i = 16*n_vec + i0; i < row_size; i += di) {
++                d[i] = s[i];
++            }
++        }
++    }
++}
++
++static const char * ggml_cuda_internal_cache_fill_multi_host(const ggml_tensor * op, int b) {
++    int64_t addr;
++    memcpy(&addr, &op->op_params[GGML_INTERNAL_OP_PARAMS + 2*b], sizeof(addr));
++    return (const char *) (intptr_t) addr;
++}
++
++static bool ggml_cuda_internal_cache_fill_multi_supported(const ggml_tensor * op) {
++    const ggml_tensor * fills   = op->src[0];
++    const int32_t       dim     = op->op_params[GGML_INTERNAL_OP_PARAMS + 6];
++    const int32_t       n_banks = op->op_params[GGML_INTERNAL_OP_PARAMS + 7];
++
++    if (fills == nullptr || fills->type != GGML_TYPE_I32 || !ggml_is_contiguous(fills) || fills->ne[1] < 2 ||
++            fills->ne[0] > 256 || dim < 0 || dim >= GGML_MAX_DIMS || n_banks < 1 || n_banks > 3) {
++        return false;
++    }
++
++    for (int b = 0; b < n_banks; ++b) {
++        const ggml_tensor * rows = op->src[1 + b];
++        if (rows == nullptr || !ggml_is_contiguous(rows)) {
++            return false;
++        }
++        const char * host = ggml_cuda_internal_cache_fill_multi_host(op, b);
++        if (host == nullptr) {
++            continue;
++        }
++        cudaPointerAttributes attr;
++        if (cudaPointerGetAttributes(&attr, host) != cudaSuccess) {
++            (void) cudaGetLastError();
++            return false;
++        }
++        if (attr.type != cudaMemoryTypeHost || attr.devicePointer != host) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static void ggml_cuda_internal_cache_fill_multi(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
++    const int32_t dim     = dst->op_params[GGML_INTERNAL_OP_PARAMS + 6];
++    const int32_t n_banks = dst->op_params[GGML_INTERNAL_OP_PARAMS + 7];
++
++    cache_fill_multi_args args = {};
++    args.n_banks = n_banks;
++    for (int b = 0; b < n_banks; ++b) {
++        const ggml_tensor * rows = dst->src[1 + b];
++        args.host[b]     = ggml_cuda_internal_cache_fill_multi_host(dst, b);
++        args.dst[b]      = (char *) rows->data;
++        args.row_size[b] = (int64_t) rows->nb[dim];
++        GGML_ASSERT(args.host[b] != nullptr);
++    }
++
++    const ggml_cuda_kernel_launch_params launch_params(dim3(CUDA_CACHE_FILL_BLOCKS), dim3(CUDA_CACHE_BLOCK_SIZE), 0, ctx.stream());
++    ggml_cuda_kernel_launch(cache_fill_multi, launch_params, (const int32_t *) dst->data, (int) dst->ne[0], args);
++}
++
+ // ggml_internal_cache_book: the part of ggml_internal_cache_assign that its result does not need, in place on lru:
+ // the CRF and the promotion of the hits, then the misses again so that the lists end as if the hits were promoted first, the clock, the counters
+ // args: lru, the result of the assign (not read), crf, last_use, clock, decay
+@@ -688,9 +852,10 @@ struct ggml_cuda_internal_op {
+ static const ggml_cuda_internal_op ggml_cuda_internal_ops[] = {
+     { "ggml_internal_saxpy",        ggml_cuda_internal_saxpy_supported,        ggml_cuda_internal_saxpy        },
+ #ifdef GGML_CUDA_INTERNAL_CACHE_OPS
+-    { "ggml_internal_cache_assign", ggml_cuda_internal_cache_assign_supported, ggml_cuda_internal_cache_assign },
+-    { "ggml_internal_cache_book",   ggml_cuda_internal_cache_book_supported,   ggml_cuda_internal_cache_book   },
+-    { "ggml_internal_cache_fill",   ggml_cuda_internal_cache_fill_supported,   ggml_cuda_internal_cache_fill   },
++    { "ggml_internal_cache_assign",     ggml_cuda_internal_cache_assign_supported,     ggml_cuda_internal_cache_assign     },
++    { "ggml_internal_cache_book",       ggml_cuda_internal_cache_book_supported,       ggml_cuda_internal_cache_book       },
++    { "ggml_internal_cache_fill",       ggml_cuda_internal_cache_fill_supported,       ggml_cuda_internal_cache_fill       },
++    { "ggml_internal_cache_fill_multi", ggml_cuda_internal_cache_fill_multi_supported, ggml_cuda_internal_cache_fill_multi },
+ #endif
+ };
+ 
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 360255e..4c7d1d7 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2382,7 +2382,8 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+          ggml_tensor * gate_up_exps,
+          ggml_tensor * selected_experts_in,
+          ggml_tensor * post_exp_norm,
+-               float   post_exp_norm_eps) const {
++               float   post_exp_norm_eps,
++        std::function<void()> on_after_hot) const {
+     return build_moe_ffn(
+         cur,
+         gate_inp,  /* gate_inp_b  */ nullptr,
+@@ -2402,7 +2403,8 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         /* gate_up_exps_b */ nullptr,
+         selected_experts_in,
+         post_exp_norm,
+-        post_exp_norm_eps
++        post_exp_norm_eps,
++        std::move(on_after_hot)
+     );
+ }
+ 
+@@ -2429,7 +2431,8 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+          ggml_tensor * gate_up_exps_b,
+          ggml_tensor * selected_experts_in,
+          ggml_tensor * post_exp_norm,
+-               float   post_exp_norm_eps) const {
++               float   post_exp_norm_eps,
++        std::function<void()> on_after_hot) const {
+     const llm_arch arch = model.arch;
+     const int64_t n_embd   = cur->ne[0];
+     const int64_t n_tokens = cur->ne[1];
+@@ -2812,6 +2815,12 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+             ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+             ggml_build_forward_expand(gf, hot_out);
+ 
++            // During decode (small ubatch where cold_out runs on CPU), schedule independent GPU work
++            // (e.g. dense shared expert) in the same GPU split as hot_out so it overlaps with CPU cold_out.
++            if (on_after_hot && n_tokens <= 32) {
++                on_after_hot();
++            }
++
+             ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cold_ids, false);
+             experts = ggml_add(ctx0, hot_out, cold_out);
+             cb(experts, "ffn_moe_dual_band_merged", il);
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 4406399..16e3983 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -1300,7 +1300,8 @@ struct llm_graph_context {
+              ggml_tensor * gate_up_exps = nullptr,
+              ggml_tensor * selected_experts_in = nullptr,
+              ggml_tensor * post_exp_norm = nullptr,
+-                   float   post_exp_norm_eps = 1e-5f) const;
++                   float   post_exp_norm_eps = 1e-5f,
++        std::function<void()> on_after_hot = nullptr) const;
+ 
+     ggml_tensor * build_moe_ffn(
+              ggml_tensor * cur,
+@@ -1325,7 +1326,8 @@ struct llm_graph_context {
+              ggml_tensor * gate_up_exps_b = nullptr,
+              ggml_tensor * selected_experts_in = nullptr,
+              ggml_tensor * post_exp_norm = nullptr,
+-                   float   post_exp_norm_eps = 1e-5f) const;
++                   float   post_exp_norm_eps = 1e-5f,
++        std::function<void()> on_after_hot = nullptr) const;
+ 
+     //
+     // inputs
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index deab2a7..a4afc14 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -1967,6 +1967,19 @@ struct llama_moe_cache::impl {
+         return res;
+     }
+ 
++    // fused multi-bank copy (1..3 tensors per layer in one kernel launch with fast zero-miss exit)
++    ggml_tensor * build_fill_multi(ggml_context * ctx, const std::vector<const ggml_tensor *> & ws, std::vector<ggml_tensor *> & cached, ggml_tensor * assign) const {
++        GGML_ASSERT(!ws.empty() && ws.size() <= 3 && ws.size() == cached.size());
++        ggml_tensor * res = ggml_custom_inplace(ctx, assign, cached.data(), (int) cached.size(), nullptr, 1, const_cast<char *>("ggml_internal_cache_fill_multi"));
++        for (size_t b = 0; b < ws.size(); ++b) {
++            const int64_t addr = (intptr_t) ws[b]->data;
++            memcpy(&res->op_params[GGML_INTERNAL_OP_PARAMS + 2*b], &addr, sizeof(addr));
++        }
++        res->op_params[GGML_INTERNAL_OP_PARAMS + 6] = 2; // the experts are the rows
++        res->op_params[GGML_INTERNAL_OP_PARAMS + 7] = (int32_t) ws.size();
++        return res;
++    }
++
+     // true if the device of group g computes the lookup and reads the host experts of all its layers
+     bool supports_in_graph(const group & g) const {
+         size_t n_tensors = 4;
+@@ -2502,36 +2515,59 @@ llama_moe_cache_lookup llama_moe_cache::build_lookup(const llm_graph_context & g
+         ggml_backend_sched_set_tensor_backend(g.sched, assign, pimpl->backend(il));
+         g.cb(assign, "ffn_moe_slots", il);
+ 
++        // two passes: the cached experts are computed while the missing ones are copied, then the copied ones
++        // the rows of the experts that a pass skips must be zero: a bias would make them count for the input scale of the down projection,
++        // and a LoRA adds its delta for all the selected experts
++        // On ROCm/HIP single-stream cache_fill, two-pass adds a redundant mul_mat_id pass with no overlap; allow env override.
++        const char * env_two_pass = getenv("LLAMA_MOE_CACHE_TWO_PASS");
++        const bool is_rocm = (strncmp(ggml_backend_name(pimpl->backend(il)), "ROCm", 4) == 0);
++        const bool default_two_pass = !is_rocm;
++        const bool two_pass = !layer.biases && g.loras->empty() &&
++            (env_two_pass != nullptr ? atoi(env_two_pass) != 0 : default_two_pass);
++
++        // On single-stream ROCm, run book immediately after assign while LRU/CRF state is still hot in L2 cache,
++        // and fuse all 1..3 expert bank fills of the layer into one cache_fill_multi kernel launch.
++        ggml_tensor * book = pimpl->build_book(ctx0, pimpl->groups[ig], il, assign);
++        ggml_backend_sched_set_tensor_backend(g.sched, book, pimpl->backend(il));
++        if (is_rocm && !two_pass) {
++            ggml_build_forward_expand(g.gf, book);
++        }
++
+         // the copies, each passes the lookup on: a matmul that takes its slots from the last one follows them all
+         ggml_tensor * filled = assign;
++        std::vector<const ggml_tensor *> fill_ws;
++        std::vector<ggml_tensor *>       fill_cached;
+         for (ggml_tensor * w : { layer.up_exps, layer.gate_exps, layer.down_exps, layer.gate_up_exps }) {
+-            if (w == nullptr) {
+-                continue;
++            if (w != nullptr) {
++                fill_ws.push_back(w);
++                fill_cached.push_back(pimpl->get_experts(w));
++            }
++        }
++        if (is_rocm && !two_pass && !fill_ws.empty() && fill_ws.size() <= 3) {
++            ggml_tensor * multi = pimpl->build_fill_multi(ctx0, fill_ws, fill_cached, assign);
++            if (ggml_backend_supports_op(pimpl->backend(il), multi)) {
++                filled = multi;
++                ggml_backend_sched_set_tensor_backend(g.sched, filled, pimpl->backend(il));
++            }
++        }
++        if (filled == assign) {
++            for (size_t i = 0; i < fill_ws.size(); ++i) {
++                filled = pimpl->build_fill(ctx0, fill_ws[i], fill_cached[i], filled);
++                ggml_backend_sched_set_tensor_backend(g.sched, filled, pimpl->backend(il));
+             }
+-            filled = pimpl->build_fill(ctx0, w, pimpl->get_experts(w), filled);
+-            ggml_backend_sched_set_tensor_backend(g.sched, filled, pimpl->backend(il));
+         }
+ 
+         // add the copies now, so that the matmuls of the experts follow each other in the graph as they do with a slot map
+         ggml_build_forward_expand(g.gf, filled);
+ 
+-        ggml_tensor * book = pimpl->build_book(ctx0, pimpl->groups[ig], il, assign);
+-        ggml_backend_sched_set_tensor_backend(g.sched, book, pimpl->backend(il));
+-        ggml_build_forward_expand(g.gf, book);
++        if (!(is_rocm && !two_pass)) {
++            ggml_build_forward_expand(g.gf, book);
++        }
+ 
+         auto plane = [&](ggml_tensor * lookup, int k) {
+             return ggml_view_2d(ctx0, lookup, selected_experts->ne[0], selected_experts->ne[1], selected_experts->ne[0]*sizeof(int32_t), k*lookup->nb[1]);
+         };
+ 
+-        // two passes: the cached experts are computed while the missing ones are copied, then the copied ones
+-        // the rows of the experts that a pass skips must be zero: a bias would make them count for the input scale of the down projection,
+-        // and a LoRA adds its delta for all the selected experts
+-        // On ROCm/HIP single-stream cache_fill, two-pass adds a redundant mul_mat_id pass with no overlap; allow env override.
+-        const char * env_two_pass = getenv("LLAMA_MOE_CACHE_TWO_PASS");
+-        const bool default_two_pass = (strncmp(ggml_backend_name(pimpl->backend(il)), "ROCm", 4) != 0);
+-        const bool two_pass = !layer.biases && g.loras->empty() &&
+-            (env_two_pass != nullptr ? atoi(env_two_pass) != 0 : default_two_pass);
+-
+         llama_moe_cache_lookup res;
+         res.il    = il;
+         res.slots = two_pass ? plane(assign, 2) : plane(filled, 0);
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 2587121..bc3ff5e 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1274,6 +1274,32 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
+         return cur;
+     }
+ 
++    ggml_tensor * ffn_shexp = nullptr;
++    auto build_shexp = [&]() {
++        if (model.layers[il].ffn_up_shexp != nullptr) {
++            ggml_tensor * s =
++                build_ffn(cur,
++                    model.layers[il].ffn_up_shexp, NULL,
++                    model.layers[il].ffn_gate_shexp, NULL,
++                    model.layers[il].ffn_down_shexp, NULL,
++                    NULL,
++                    LLM_FFN_SILU, LLM_FFN_PAR, il);
++            cb(s, "ffn_shexp", il);
++
++            // shared expert has its own sigmoided gate (ffn_gate_inp_shexp, one value per token)
++            ggml_tensor * shared_gate = build_lora_mm(model.layers[il].ffn_gate_inp_shexp, cur);
++            cb(shared_gate, "shared_expert_gate", il);
++
++            shared_gate = ggml_sigmoid(ctx0, shared_gate);
++            cb(shared_gate, "shared_expert_gate_sigmoid", il);
++
++            s = ggml_mul(ctx0, s, shared_gate);
++            cb(s, "ffn_shexp_gated", il);
++            ggml_build_forward_expand(gf, s);
++            ffn_shexp = s;
++        }
++    };
++
+     ggml_tensor * moe_out =
+         build_moe_ffn(cur,
+             model.layers[il].ffn_gate_inp,
+@@ -1285,29 +1311,16 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
+             LLM_FFN_SILU, true,
+             hparams.expert_weights_scale,
+             LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX, il,
+-            nullptr, model.layers[il].ffn_gate_up_exps);
++            nullptr, model.layers[il].ffn_gate_up_exps,
++            nullptr, nullptr, 1e-5f,
++            build_shexp);
+     cb(moe_out, "ffn_moe_out", il);
+ 
+-    // shared experts, as in the Qwen3Next reference
++    // shared experts, as in the Qwen3Next reference (built here if not overlapped inside Dual-Band decode)
+     if (model.layers[il].ffn_up_shexp != nullptr) {
+-        ggml_tensor * ffn_shexp =
+-            build_ffn(cur,
+-                model.layers[il].ffn_up_shexp, NULL,
+-                model.layers[il].ffn_gate_shexp, NULL,
+-                model.layers[il].ffn_down_shexp, NULL,
+-                NULL,
+-                LLM_FFN_SILU, LLM_FFN_PAR, il);
+-        cb(ffn_shexp, "ffn_shexp", il);
+-
+-        // shared expert has its own sigmoided gate (ffn_gate_inp_shexp, one value per token)
+-        ggml_tensor * shared_gate = build_lora_mm(model.layers[il].ffn_gate_inp_shexp, cur);
+-        cb(shared_gate, "shared_expert_gate", il);
+-
+-        shared_gate = ggml_sigmoid(ctx0, shared_gate);
+-        cb(shared_gate, "shared_expert_gate_sigmoid", il);
+-
+-        ffn_shexp = ggml_mul(ctx0, ffn_shexp, shared_gate);
+-        cb(ffn_shexp, "ffn_shexp_gated", il);
++        if (ffn_shexp == nullptr) {
++            build_shexp();
++        }
+ 
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);
+         cb(cur, "ffn_out", il);
+-- 
+2.53.0
+

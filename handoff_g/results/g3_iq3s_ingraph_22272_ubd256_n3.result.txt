@@ -1,0 +1,33 @@
+{
+  "label": "g3_iq3s_ingraph_22272_ubd256_n3",
+  "load_s": 36.28,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 954.55,
+      "predicted_n": 512,
+      "decode_tps": 78.24,
+      "draft_n": 524,
+      "draft_accepted": 336,
+      "rss_mib": 49994.1,
+      "vram_mib": 32245.3,
+      "output_sha256": "dc664f493ec8df42",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs for running 125B+ parameter MoE models with specific hardware constra"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1357.57,
+      "predicted_n": 512,
+      "decode_tps": 78.79,
+      "draft_n": 492,
+      "draft_accepted": 347,
+      "rss_mib": 50157.4,
+      "vram_mib": 32412.7,
+      "output_sha256": "7f0e676e9b2178ac",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}
+  [log] 0.34.004.637 I llama_moe_cache: pre-warmed 11401 / 11401 slots (21.73 GiB, 512 experts/layer) from '/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1' in 586.1 ms
+  [log] 0.59.162.596 I llama_moe_cache: ubatch <= 8: hits = 447721, misses = 23376 (0 on the CPU), hit rate = 95.04%, uploaded = 44974.58 MiB
+  [log] 0.59.162.598 I llama_moe_cache: large batches: 205218 experts copied from the cache, 133501.03 MiB

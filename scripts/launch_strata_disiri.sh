@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track E Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, eager 3-slot ZC):
-#   DUAL_BAND=1  CTX=65536  PARALLEL=1  KV_TYPE=q8_0  HYBRID_CACHE_MIB=0  DRAFT_MAX=3
+# Track G Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, eager 3-slot ZC + shared-expert overlap + ubd=256):
+#   DUAL_BAND=1  CTX=65536  PARALLEL=1  KV_TYPE=q8_0  HYBRID_CACHE_MIB=0  DRAFT_MAX=3  DRAFT_UBATCH=256
 #   -> 33.4% UD-IQ4_XS (50/50 blended merged8k+coding EPF1) + 66.6% IQ3_S ROCm_Host, -72.3% KLD vs IQ3_S,
-#      3-slot zero-copy prefill (~1,260 / 1,508 / 1,258 t/s @ 962/7.7K/46.8K), ~70.4 t/s / 65.7 t/s real-task decode,
-#      33.6 GiB Host RSS, 31,861 MiB peak VRAM (763 MiB headroom).
+#      3-slot zero-copy prefill (~1,238 / 1,479 / 1,242 t/s @ 962/7.7K/46.8K), ~72.8 t/s synth / 68.0 t/s real-task / 73.7 t/s coding decode,
+#      33.3 GiB Host RSS, 30,984 MiB peak VRAM (1,640 MiB headroom).
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
-#   Extended 96K (2-slot ZC, q8_0 KV):             CTX=98304 PARALLEL=1 KV_TYPE=q8_0
-#   In-Graph Hybrid Long-Coding (DB33, 67.85 t/s): HYBRID_CACHE_MIB=1536 HYBRID_CPU_SHARE=0 CTX=32768
-#   In-Graph Pure Dynamic Cache (IQ3_S, 76.4 t/s): DUAL_BAND=0 CACHE_MIB=21504 CPU_SHARE=0 CTX=16384
+#   Extended 96K (3-slot ZC with ubd=256, q8_0):   CTX=98304 PARALLEL=1 KV_TYPE=q8_0
+#   In-Graph Hybrid (DB33, 2048 MiB, 70.4 coding): HYBRID_CACHE_MIB=2048 HYBRID_CPU_SHARE=0 CTX=32768
+#   In-Graph Pure Dynamic Cache (IQ3_S, 78.8 t/s): DUAL_BAND=0 CACHE_MIB=22272 CPU_SHARE=0 CTX=16384
 #   Dynamic Cache Decode (IQ3_S, mmap, 1-slot):    DUAL_BAND=0 CACHE_MIB=22272 CTX=16384
 #   Dynamic Cache Prefill (IQ3_S, mmap, 2-slot):   DUAL_BAND=0 CACHE_MIB=21504 CTX=16384
 set -euo pipefail
@@ -50,6 +50,7 @@ HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8080}"
 DRAFT_MAX="${DRAFT_MAX:-3}"
 DRAFT_P_MIN="${DRAFT_P_MIN:-0.0}"
+DRAFT_UBATCH="${DRAFT_UBATCH:-256}"
 
 # Optional production endpoint flags (set to empty string to omit)
 API_KEY_FILE="${API_KEY_FILE:-}"
@@ -99,6 +100,9 @@ fi
 EXTRA_ARGS=()
 if [[ -n "$MTP" && -f "$MTP" ]]; then
   EXTRA_ARGS+=(-md "$MTP" --spec-type draft-mtp --spec-draft-n-max "$DRAFT_MAX" --spec-draft-p-min "$DRAFT_P_MIN")
+  if [[ -n "$DRAFT_UBATCH" && "$DRAFT_UBATCH" != "0" ]]; then
+    EXTRA_ARGS+=(--spec-draft-n-ubatch "$DRAFT_UBATCH")
+  fi
 fi
 if [[ -n "$API_KEY_FILE" ]]; then
   EXTRA_ARGS+=(--api-key-file "$API_KEY_FILE")

@@ -1,0 +1,44 @@
+{
+  "tag": "g5_pure_c3_64k_ubd256",
+  "prod_all_passed": true,
+  "prod_avg_tg_tps": 68.02,
+  "coding_avg_tg_tps": 73.71,
+  "peak_rss_gib": 33.32,
+  "peak_vram_mib": 30984.2,
+  "swap_delta_mib": -0.07,
+  "coding_runs": [
+    {
+      "name": "eval_hip_uaf_debug",
+      "prompt_n": 89,
+      "prompt_tps": 230.99,
+      "predicted_n": 103,
+      "decode_tps": 73.57,
+      "draft_n": 93,
+      "draft_accepted": 71,
+      "rss_mib": 34007.7,
+      "vram_mib": 30963.8
+    },
+    {
+      "name": "eval_agentic_ci_tools",
+      "prompt_n": 89,
+      "prompt_tps": 214.38,
+      "predicted_n": 640,
+      "decode_tps": 70.47,
+      "draft_n": 633,
+      "draft_accepted": 428,
+      "rss_mib": 34053.9,
+      "vram_mib": 30984.1
+    },
+    {
+      "name": "eval_lruk_bash_bench",
+      "prompt_n": 74,
+      "prompt_tps": 213.49,
+      "predicted_n": 640,
+      "decode_tps": 77.09,
+      "draft_n": 634,
+      "draft_accepted": 427,
+      "rss_mib": 34097.8,
+      "vram_mib": 30984.2
+    }
+  ]
+}
