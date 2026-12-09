@@ -1,0 +1,100 @@
+{
+  "created_at": "2026-12-09T11:15:00-05:00",
+  "updated_at": "2026-12-09T11:15:00-05:00",
+  "track": "D",
+  "title": "125B Mixed-Precision Productionization, Domain Calibration & Release Sign-Off",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 92.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "ee6ec8f",
+    "project_base_tag": "track-c-complete",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_commit": "e3531f3",
+    "llama_cpp_tag": "strata-disiri-track-c",
+    "llama_cpp_upstream_base": "218c576"
+  },
+  "models": {
+    "flagship_125b_mixed5a": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB35-Fused-00001-of-00002.gguf",
+    "local_125b_iq3s_shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "local_125b_ple_shard2": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+    "mtp_shared_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "epf1_current_125b": "/home/asens/Projects/STRATA/profiles/qwen38_125b_merged8k.epf1"
+  },
+  "service_reference": {
+    "untouched_legacy_service": "disiri-llama-server.service (qwen4-opt18-rc1 Vulkan — DO NOT MODIFY/START/STOP)",
+    "api_key_file": "/home/asens/.config/disiri-llama/api.key",
+    "target_new_service": "/home/asens/.config/systemd/user/strata-disiri-llama.service",
+    "target_port": 8080
+  },
+  "starting_baseline_option_5a": {
+    "ctx": 16384,
+    "parallel": 1,
+    "kv_type": "q8_0",
+    "load_mode": "none -lzm on",
+    "draft_max": 3,
+    "prefetch_slots": 3,
+    "zerocopy_tensors": "570/570",
+    "free_vram_post_init_mib": 3090.0,
+    "prefill_962_tps": 1267.08,
+    "prefill_7722_tps": 1512.41,
+    "decode_962_tps": 75.0,
+    "decode_7722_tps": 71.65,
+    "host_rss_gib": 32.58,
+    "peak_vram_mib": 31774.0,
+    "mean_kld_vs_udiq4xs": 0.022655,
+    "kld_reduction_vs_iq3s_pct": -74.9,
+    "same_top1_pct": 94.22,
+    "output_sha256_962": "c6b1c79e3a24c62b",
+    "output_sha256_7722": "dbfb7e28c1f4b578"
+  },
+  "guardrails": {
+    "device": "ROCm0",
+    "max_host_rss_gib": 37.0,
+    "min_disk_free_gib": 25.0,
+    "require_approval_for_downloads": true,
+    "leave_legacy_service_untouched": true
+  },
+  "ordered_tasks": [
+    {
+      "id": "d0",
+      "title": "Full 3-gate regression sign-off via tools/verify_strata_disiri.sh",
+      "status": "pending"
+    },
+    {
+      "id": "d1",
+      "title": "Long-context (32K/64K/128K) and concurrency (--parallel 1/2, q8_0 vs q4_0 KV) sizing sweep",
+      "status": "pending"
+    },
+    {
+      "id": "d2",
+      "title": "Domain-matched coding & agentic EPF1 trace audit, calibration, and C3 vs C4 Hybrid off-domain check (zero download)",
+      "status": "pending"
+    },
+    {
+      "id": "d3",
+      "title": "Real-workload OpenAI API quality, reasoning, tool-calling, and multi-turn prefix reuse verification",
+      "status": "pending"
+    },
+    {
+      "id": "d4",
+      "title": "Production systemd --user unit (strata-disiri-llama.service), switcher script, and authenticated smoke test",
+      "status": "pending"
+    },
+    {
+      "id": "d5",
+      "title": "Save FINAL_REPORT_D.md, update launcher/README/state_d.json, tag track-d-prod, and push to GitHub",
+      "status": "pending"
+    }
+  ],
+  "track_d_results": {}
+}
