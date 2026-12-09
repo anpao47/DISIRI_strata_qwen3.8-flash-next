@@ -1,1 +1,89 @@
-# DISIRI_strata_qwen3.8-flash-next
+# STRATA-DISIRI: Model-Independent Dynamic MoE Inference Stack
+
+A model-independent, Strata-inspired heterogeneous MoE inference stack built on top of `llama.cpp` + userspace **ROCm 7.13 HIP (`gfx1201`)** for **DISIRI** (AMD Radeon AI PRO R9700 32 GiB + Ryzen 9 9950X AVX-512 + 64 GiB DDR5 + PCIe 5.0 x16).
+
+Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" engines—this stack works with **any** MoE architecture supported by GGUF (`qwen4exp`, `qwen35moe`, `deepseek`, `glm`, `minimax`, `ling`, `hy4`, etc.).
+
+## Components
+
+1. **Userspace ROCm 7.13 HIP SDK (`.venv/`)**
+   - Installed from AMD TheRock `gfx120X-all` prerelease wheels (`rocm[libraries,devel]==7.13.0rc2`) with zero `sudo` or host OS ROCm packages.
+   - Built `llama.cpp` (`build-hip/`) with `-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1201 -DGGML_NATIVE=ON -DGGML_HIP_GRAPHS=ON`.
+
+2. **Custom `strata-disiri` Engine Extensions (`llama.cpp` branch `strata-disiri`, HEAD `e3531f3`, tag `strata-disiri-track-c`)**
+   - **EPF1 Pre-Warm & Disjoint VRAM/RAM (`6c1bcfc`):** `LLAMA_MOE_CACHE_PROFILE=<path.epf1>` pre-warms hot experts at startup (~19 GiB/s) and seeds ClassLRU; `LLAMA_MOE_CACHE_DISJOINT=1` reclaims VRAM-resident pages from host page cache via strict interior-aligned `madvise(MADV_DONTNEED)`.
+   - **Cross-Model Shared MTP Borrowing (`16f1561`):** `llama_model_borrow_shared_tensors(dft, tgt)` lets lightweight shared MTP drafts (`mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`) borrow `token_embd.weight` & `output.weight` from the target model (eliminating ~838 MiB duplicate weights, upgrading MTP to Q8_0, and guarding dense-MTP `kpool` allocation).
+   - **Zero-Sync Decode Pipeline (`46ec8c2`):** Dual-half pinned `ROCm_Host` staging ring in `ggml_backend_sched` eliminates all per-layer `host_read_pending` sync stalls during decode (15,885 syncs → 22 total, 0 during decode), paired with pinned `ids` DtoH and `ggml_backend_event_t` sync in `llama_moe_cache::copy()`.
+   - **Double-Buffered Async Prefill Prefetch (`4c074fa`):** Skips blocking router-`ids` sync on large prefill batches (`n_tokens * n_used >= 4 * n_expert`) and overlaps next-tensor VRAM DtoD + Host PCIe 5.0 HtoD DMA on dedicated non-blocking secondary HIP streams (`dtod_be` + `copy_be`) into a 1- or 2-slot VRAM staging buffer while `compute_be` executes MoE GEMMs.
+   - **Dual-Band Per-Expert Mixed-Precision GGUF (`cd861cf`, `8681044`):** Pure-GGUF loader (`ffn_{gate,up,down}_exps_cold.weight`, `ffn_exp_perm`, `ffn_exp_map_{hot,cold}`), zero-sync GPU/CPU split dispatch in `build_moe_ffn`, async prefill prefetch on `copy_be` for contiguous `*_exps_cold` tensors, `LLAMA_PIN_COLD_EXPERTS=1` selective contiguous cold pinning, and two-section GPU-head/CPU-tail GGUF packing (`pack_dual_band.py`) for automatic `munmap()` of GPU-resident tensors (`~27.9 GiB` Host RSS on 125B).
+   - **Track C Prefill & Decode Fast Paths (`a9fc2e1`, `873e2ba`, `11c3f2f`, `e3531f3`):**
+     - **Zero-Copy 3-Slot Prefill Ring (`a9fc2e1`):** `ggml_backend_sched_set_post_split_callback` + `stage_buf` pointer aliasing (with `MATRIX_ROW_PADDING` tail-zeroing and main-thread GPU-side `event_wait`) eliminates redundant VRAM→VRAM `stage_t -> dst` DtoD copies during Dual-Band prefill.
+     - **Fused `ffn_gate_up_exps` Hot + Cold (`873e2ba`):** `pack_dual_band.py --fuse-gate-up` interleaves matching `gate`/`up` experts into `ffn_gate_up_exps[_cold].weight`, cutting MoE `mul_mat_id` ops and prefill DMA launches by 33%.
+     - **Dual-Band Concurrent Hot/Cold Overlap (`11c3f2f`):** CPU `mul_mat_id` negative-IDs early exit + GPU `hot_out` split isolation in `ggml_backend_sched` lets `ggml_backend_sched_prefetch_inputs()` run CPU `cold_out` concurrently with GPU `hot_out` (`+25.2%` 125B decode, `78.04 t/s` @ 7.7K).
+     - **Hybrid Dual-Band + Mini Warm Cache (`e3531f3`):** Opt-in `--moe-cache-mib 1536..2048` wraps only `*_exps_cold` during decode (`ubatch <= 32`) with automatic hottest-first cold-band pre-warm while bypassing the cache for single-DMA contiguous pinned prefill.
+
+3. **Tooling (`tools/` & `scripts/`)**
+   - `tools/profile_experts.py`: Parses `MCT1` traces, computes Zipfian VRAM hit-rate curves, and exports `EPF1` profiles.
+   - `tools/pack_dual_band.py`: Streaming pure-GGUF v3 packer (supports multi-shard inputs + `--fuse-gate-up`) splitting MoE experts hottest-first into permanent high-precision VRAM hot bands + low-precision CPU cold bands.
+   - `tools/mixed_quant_packer.py`: Header-only GGUF analyzer + entropy-guided `llama-quantize --tensor-type` recipe generator.
+   - `tools/bench_server.py`: Standardized prompt/decode/RSS/VRAM/greedy-SHA256 benchmark harness.
+   - `tools/verify_strata_disiri.sh`: One-command regression & rebase verification gate (`--quick` or full 3-gate SHA-256 + throughput + RSS + zero-copy check).
+   - `scripts/launch_strata_disiri.sh`: Production server launcher for DISIRI (supports Dynamic Cache and `DUAL_BAND=1` Mixed-Precision `ROCm_Host` modes).
+   - `scripts/setup_llama_cpp.sh` & `scripts/sync_patches.sh`: Reproducible `llama.cpp` bootstrap/sync scripts applying the 10 tracked commits under `patches/llama.cpp/` on top of upstream base `218c576`.
+
+## Measured Benchmarks on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X + 64 GiB DDR5)
+
+> **Hardware Note (Phase 0 + EXPO I):** Enabling BIOS **EXPO I** raised DISIRI's peak AVX-512 DDR5 read bandwidth from **51.11 GB/s → 74.66 GB/s (+46.1%)**.
+
+### 1. 125B `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S` + MTP (ChatML 962 & 7,722 ctx, 512-tok greedy decode)
+| Configuration | 962 Prefill | 7,722 Prefill | Decode @ 962 | Decode @ 7,722 | Host RSS | VRAM |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A (`DISJOINT=1`, `21504 MiB`, Q4_K_M MTP, pre-EXPO) | 656.9 t/s | 978.4 t/s | 58.82 t/s | 64.27 t/s | 35.8 GiB | 31,907 MiB |
+| Control B (`PINNED 46.8G`, `21504 MiB`, Q4_K_M MTP, pre-EXPO) | 786.8 t/s | 1,123.8 t/s | 60.76 t/s | 64.96 t/s | 52.8 GiB | 31,912 MiB |
+| Tier 1 Control (`--parallel 1`, `22528 MiB`, `bind=close`) | 664.7 t/s | 986.9 t/s | 64.40 t/s | 64.20 t/s | 34.6 GiB | 32,234 MiB |
+| Phase 2A (`shared-Q8_0` MTP, `22272 MiB`) | 654.8 t/s | 982.9 t/s | 62.21 t/s | 67.60 t/s | 34.4 GiB | 32,315 MiB |
+| Phase 2B (`+pinned ring & evsync`, `22272 MiB`) | 666.1 t/s | 990.4 t/s | 64.99 t/s | 70.81 t/s | 34.6 GiB | 32,312 MiB |
+| Phase 2C Decode Mode (`22272 MiB`, pre-EXPO) | 677.6 t/s | 1,025.7 t/s | 65.30 t/s | 71.38 t/s | 34.5 GiB | 32,530 MiB |
+| Phase 2C Prefill Mode (`21504 MiB`, pre-EXPO) | 865.8 t/s | 1,268.8 t/s | 59.53 t/s | 66.98 t/s | 35.2 GiB | 32,469 MiB |
+| **Final + BIOS EXPO I Decode Mode (`22272 MiB`, 1-slot)** | **703.4 t/s** | **1,056.2 t/s** | **66.88 t/s** | **72.10 t/s** | **34.5 GiB** | **32,528 MiB** |
+| **Final + BIOS EXPO I Prefill Mode (`21504 MiB`, 2-slot)** | **906.2 t/s** | **1,291.3 t/s** | **61.05 t/s** | **69.21 t/s** | **35.2 GiB** | **32,468 MiB** |
+| **Track B2 Dual-Band (`45%` hot VRAM + `55%` pinned cold)** | 1,085.4 t/s | 1,396.2 t/s | 57.50 t/s | 62.35 t/s | **27.9 GiB** | **32,204 MiB** |
+| **Track C0 Dynamic Cache Decode Mode (`22272 MiB`, `n_max=3`)** | 711.8 t/s | 1,053.4 t/s | 68.17 t/s | 75.44 t/s | 33.9 GiB | 32,519 MiB |
+| **Track C3 Fused Dual-Band (`45%` hot, `n_max=4`, C1+C2+C3)** | **1,208.6 t/s** | **1,549.8 t/s** | **71.22 t/s** | **78.04 t/s** | **28.1 GiB** | **32,609 MiB** |
+| **Track C3 Fused Dual-Band (`45%` hot, `n_max=3`, C1+C2+C3)** | 1,194.1 t/s | 1,526.7 t/s | **75.05 t/s** | 75.17 t/s | **28.1 GiB** | 32,584 MiB |
+| **Track C4 Fused Dual-Band (`40%` hot, 3-slot zero-copy, `-ub 2048`)** | **1,385.6 t/s** | **1,613.6 t/s** | 68.98 t/s | 75.16 t/s | 30.2 GiB | **30,966 MiB** |
+| **Track C4 Fused Dual-Band (`40%` hot, 3-slot zero-copy, `-ub 4096` Q4-KV)** | 1,373.2 t/s | **1,648.9 t/s** | 69.88 t/s | 70.83 t/s | 30.7 GiB | 32,561 MiB |
+| **Track C4 Hybrid Dual-Band (`40%` hot + `2048 MiB` warm cache, `n_max=4`)** | 1,185.7 t/s | 1,522.1 t/s | 66.70 t/s | 75.62 t/s | 30.3 GiB | 32,493 MiB |
+| **Track C5A Mixed-Precision Dual-Band (`35% UD-IQ4_XS + 65% IQ3_S`, `ROCm_Host`, `n_max=3`, `-74.9%` KLD)** | **1,269.7 t/s** | **1,508.7 t/s** | **74.67 t/s** | **71.03 t/s** | **32.6 GiB** | **31,761 MiB** |
+
+### 2. Track B2 / Track C Dual-Band Per-Expert Mixed-Precision (`Qwen4-35B-A3B`, Unseen 2K Text)
+| Variant | Size | Hot VRAM | PPL | Mean KLD vs Q4_K_XL | Median KLD | 962 / 7.7K Prefill | Decode @ 962 / 7.7K |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference `UD-Q4_K_XL` | 23.02 GiB | 23.02 GiB | 5.9912 | 0.0000 | 0.0000 | — | — |
+| Uniform `GSQ-RCO-IQ3_S` | 15.47 GiB | 15.47 GiB | 6.0369 | 0.0847 | 0.0474 | — | — |
+| Track B2 Dual-Band (`40% Q4_K_XL + 60% IQ3_S`, unfused) | 18.39 GiB | 7.94 GiB | 5.9247 | 0.0300 (-64.6%) | 0.0163 | 2,538.4 / 2,980.8 t/s | 53.11 / 49.31 t/s |
+| **Track C Fused Dual-Band (`40% Q4_K_XL + 60% IQ3_S`, C1+C2+C3)** | **18.39 GiB** | **7.94 GiB** | **5.9338** | **0.0293 (-65.4%)** | **0.0155** | **2,887.3 / 3,215.5 t/s** | **60.18 / 56.91 t/s** |
+| **Track C5B Fused Dual-Band (`40% Q4_K_XL + 60% Q4_0`, `--load-mode none` `ROCm_Host`)** | **21.18 GiB** | **7.94 GiB** | **5.9219** | **0.0267 (-68.4%)** | **0.0124** | **2,954.2 / 3,304.6 t/s** | **60.26 / 58.43 t/s** |
+
+For complete reports, see [`handoff/results/FINAL_REPORT.md`](handoff/results/FINAL_REPORT.md), [`handoff_b1_b2/results/FINAL_REPORT_B1_B2.md`](handoff_b1_b2/results/FINAL_REPORT_B1_B2.md), and [`handoff_c/results/FINAL_REPORT_C.md`](handoff_c/results/FINAL_REPORT_C.md).
+
+## Quick Start
+
+```bash
+# Serve 125B Mixed-Precision Fused Dual-Band (35% UD-IQ4_XS hot VRAM + 65% IQ3_S cold ROCm_Host, -74.9% KLD, ~74.7 t/s decode @ 962, ~1,509 t/s 7.7K prefill)
+DUAL_BAND=1 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
+
+# Serve 125B Qwen3.8-Flash-Next IQ3_S Dynamic Cache (decode-optimized: ~75.4 t/s decode @ 7.7K with DRAFT_MAX=3)
+/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
+
+# Prefill-optimized 2-slot Dynamic Cache mode (~1,291 t/s 7.7K prefill)
+CACHE_MIB=21504 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
+
+# Run regression verification gate (--quick for Dual-Band only, or omit --quick for full 3-gate check)
+/home/asens/Projects/STRATA/tools/verify_strata_disiri.sh --quick
+```
+
+To restore the previous Qwen4-35B-A3B Vulkan service:
+```bash
+systemctl --user start disiri-llama-server.service
+```

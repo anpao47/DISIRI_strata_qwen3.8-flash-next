@@ -1,0 +1,36 @@
+{
+  "label": "c0_mtp_p_n5_p00",
+  "load_s": 2.35,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 858.03,
+      "predicted_n": 512,
+      "decode_tps": 66.32,
+      "draft_n": 720,
+      "draft_accepted": 366,
+      "rss_mib": 33680.5,
+      "vram_mib": 32196.0,
+      "output_sha256": "d4670d59ebd04faf",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs for running 125B+ parameter MoE models with specific hardware constra"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1290.02,
+      "predicted_n": 512,
+      "decode_tps": 69.39,
+      "draft_n": 667,
+      "draft_accepted": 377,
+      "rss_mib": 36590.0,
+      "vram_mib": 32480.2,
+      "output_sha256": "7f0e676e9b2178ac",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}
+  [log] 0.01.657.707 I llama_moe_cache: pre-warmed 10937 / 10937 slots (20.85 GiB, 512 experts/layer) from '/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1' in 929.3 ms, disjoint MADV_DONTNEED reclaimed 20.72 GiB host page cache
+  [log] 0.01.657.818 I impl: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)
+  [log] 0.01.657.848 I impl: 46.84 GiB of mmap'd host experts (effective RAM working set 25.99 GiB, disjoint), 56.28 GiB of memory available, direct I/O off
+  [log] 0.27.736.847 I llama_moe_cache: ubatch <= 8: hits = 444755, misses = 56092 (53259 on the CPU), hit rate = 88.80%, uploaded = 5461.21 MiB
+  [log] 0.27.736.852 I llama_moe_cache: ubatch <= 8 copy() timing (14448 calls, 6745.2 ms total): dtoh+sync=6473.9 ms (448.1 us/call), plan=35.6 ms (2.5 us/call), upload=220.6 ms (15.3 us/call), slotmap=15.2 ms (1.1 us/call)
+  [log] 0.27.736.853 I llama_moe_cache: large batches: 196866 experts copied from the cache, 128073.78 MiB

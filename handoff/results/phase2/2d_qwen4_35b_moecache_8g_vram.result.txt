@@ -1,0 +1,24 @@
+{
+  "label": "2d_qwen4_35b_moecache_8g_vram",
+  "load_s": 1.15,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1920.86,
+      "predicted_n": 256,
+      "decode_tps": 54.36,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 16856.5,
+      "vram_mib": 12506.5,
+      "output_sha256": "2cef7b72a0434776",
+      "output_preview": "The user has repeated the same prompt 9 times (likely a copy-paste artifact or an attempt to force repetition). I should"
+    }
+  ]
+}
+  [log] 0.00.863.395 I llama_moe_cache: pre-warmed 4083 / 4083 slots (7.94 GiB, 256 experts/layer) from '/home/asens/Projects/STRATA/profiles/qwen4_35b.epf1' in 399.2 ms, disjoint MADV_DONTNEED reclaimed 7.90 GiB host page cache
+  [log] 0.00.863.510 I impl: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)
+  [log] 0.00.863.540 I impl: 19.92 GiB of mmap'd host experts (effective RAM working set 11.98 GiB, disjoint), 56.27 GiB of memory available, direct I/O off
+  [log] 0.09.115.459 I llama_moe_cache: ubatch <= 8: hits = 93197, misses = 11339 (10754 on the CPU), hit rate = 89.15%, uploaded = 1154.77 MiB
+  [log] 0.09.115.464 I llama_moe_cache: ubatch <= 8 copy() timing (12880 calls, 4680.6 ms total): dtoh+sync=4600.2 ms (357.2 us/call), plan=7.2 ms (0.6 us/call), upload=59.5 ms (4.6 us/call), slotmap=13.7 ms (1.1 us/call)
+  [log] 0.09.115.464 I llama_moe_cache: large batches: 23924 experts copied from the cache, 15835.88 MiB

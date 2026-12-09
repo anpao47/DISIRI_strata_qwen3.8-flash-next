@@ -1,0 +1,31 @@
+{
+  "label": "c5b_q2_k_pinned_mmap",
+  "load_s": 1.76,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1187.01,
+      "predicted_n": 512,
+      "decode_tps": 60.02,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 17734.0,
+      "vram_mib": 12423.8,
+      "output_sha256": "605ff02bc4ba5c68",
+      "output_preview": "The user has pasted the same prompt 9 times (Sections 1-9 are identical). I should note that briefly and answer once com"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1454.95,
+      "predicted_n": 512,
+      "decode_tps": 57.19,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 17819.3,
+      "vram_mib": 12553.1,
+      "output_sha256": "c45fe139224d04e1",
+      "output_preview": "The user has pasted the same prompt 74 times (clearly a stress-test / prompt-padding artifact). The actual request: writ"
+    }
+  ]
+}
+  [log] 0.01.400.119 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 6063.75 MiB across 80 contiguous cold expert tensors in 69.5 ms

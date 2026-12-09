@@ -1,0 +1,31 @@
+{
+  "label": "c5b_q4_0_pinned_mmap",
+  "load_s": 7.79,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 2232.21,
+      "predicted_n": 512,
+      "decode_tps": 58.99,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 22062.7,
+      "vram_mib": 12572.6,
+      "output_sha256": "c909c9b71dbaf140",
+      "output_preview": "The user has repeated the same prompt 9 times (Sections 1-9 are identical). They want a clear, structured technical summ"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 2889.51,
+      "predicted_n": 512,
+      "decode_tps": 57.55,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 22155.5,
+      "vram_mib": 12712.7,
+      "output_sha256": "4264ca820a96f79e",
+      "output_preview": "The user has repeated the same prompt 74 times (likely a stress test or copy-paste artifact). They want a clear, structu"
+    }
+  ]
+}
+  [log] 0.07.329.633 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 10395.00 MiB across 80 contiguous cold expert tensors in 139.3 ms

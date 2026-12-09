@@ -1,0 +1,30 @@
+{
+  "label": "s1_125b_db45_rocm_host_n4",
+  "load_s": 36.28,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1211.73,
+      "predicted_n": 512,
+      "decode_tps": 71.01,
+      "draft_n": 661,
+      "draft_accepted": 345,
+      "rss_mib": 28602.7,
+      "vram_mib": 32366.6,
+      "output_sha256": "84eb9bc515888c8c",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1549.28,
+      "predicted_n": 512,
+      "decode_tps": 77.7,
+      "draft_n": 566,
+      "draft_accepted": 369,
+      "rss_mib": 28763.2,
+      "vram_mib": 32587.7,
+      "output_sha256": "21f0a0c4f46ca9c5",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+  [log] 0.01.918.023 I llama_moe_cache: pre-warmed 10937 / 10937 slots (20.85 GiB, 512 experts/layer) from '/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1' in 940.8 ms, disjoint MADV_DONTNEED reclaimed 20.72 GiB host page cache
+  [log] 0.01.918.137 I impl: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)
+  [log] 0.01.918.167 I impl: 46.84 GiB of mmap'd host experts (effective RAM working set 25.99 GiB, disjoint), 56.23 GiB of memory available, direct I/O off

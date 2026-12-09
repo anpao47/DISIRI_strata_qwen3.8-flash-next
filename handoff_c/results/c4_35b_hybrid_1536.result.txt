@@ -1,0 +1,36 @@
+{
+  "label": "c4_35b_hybrid_1536",
+  "load_s": 2.01,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 2392.43,
+      "predicted_n": 512,
+      "decode_tps": 55.27,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 9208.5,
+      "vram_mib": 14026.6,
+      "output_sha256": "473eae42fe12f865",
+      "output_preview": "The user has repeated the same prompt 9 times (Sections 1-9 identical). They want a clear, structured technical summary "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 2972.14,
+      "predicted_n": 512,
+      "decode_tps": 53.31,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 9303.3,
+      "vram_mib": 14223.4,
+      "output_sha256": "e3cce1c465c07903",
+      "output_preview": "The user has sent 74 identical sections asking for a technical analysis of MoE VRAM caching, CPU AVX-512 expert executio"
+    }
+  ]
+}
+  [log] 0.01.415.500 I llama_moe_cache: hybrid dual-band pre-warmed 1180 / 1180 cold slots (1.42 GiB) in 64.7 ms
+  [log] 0.01.415.592 I impl: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)
+  [log] 0.01.415.618 I impl: 7.35 GiB of mmap'd host experts (effective RAM working set 5.93 GiB, disjoint), 56.15 GiB of memory available, direct I/O off
+  [log] 0.01.515.035 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 7526.75 MiB across 80 contiguous cold expert tensors in 99.4 ms
+  [log] 0.26.290.029 I llama_moe_cache: ubatch <= 8: hits = 42640, misses = 23082 (21904 on the CPU), hit rate = 64.88%, uploaded = 1408.00 MiB
+  [log] 0.26.290.034 I llama_moe_cache: ubatch <= 8 copy() timing (43588 calls, 17345.0 ms total): dtoh+sync=17290.6 ms (396.7 us/call), plan=15.8 ms (0.4 us/call), upload=4.3 ms (0.1 us/call), slotmap=34.3 ms (0.8 us/call)

@@ -1,0 +1,36 @@
+{
+  "label": "c4_125b_db40_hybrid_1536_n3",
+  "load_s": 4.24,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1379.48,
+      "predicted_n": 512,
+      "decode_tps": 68.74,
+      "draft_n": 543,
+      "draft_accepted": 329,
+      "rss_mib": 30931.3,
+      "vram_mib": 32140.6,
+      "output_sha256": "50efa38d0b1a103a",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs for running 125B+ parameter MoE models with specific hardware constra"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1606.63,
+      "predicted_n": 512,
+      "decode_tps": 72.42,
+      "draft_n": 495,
+      "draft_accepted": 346,
+      "rss_mib": 31091.0,
+      "vram_mib": 32419.2,
+      "output_sha256": "8c0f78de9c2da41b",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}
+  [log] 0.02.885.222 I llama_moe_cache: hybrid dual-band pre-warmed 696 / 696 cold slots (1.33 GiB) in 63.8 ms
+  [log] 0.02.885.347 I impl: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)
+  [log] 0.02.885.385 I impl: 26.79 GiB of mmap'd host experts (effective RAM working set 25.46 GiB, disjoint), 56.53 GiB of memory available, direct I/O off
+  [log] 0.03.496.662 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 28758.76 MiB across 96 contiguous cold expert tensors in 611.2 ms
+  [log] 0.27.066.214 I llama_moe_cache: ubatch <= 8: hits = 20135, misses = 54365 (51622 on the CPU), hit rate = 27.03%, uploaded = 5328.93 MiB
+  [log] 0.27.066.220 I llama_moe_cache: ubatch <= 8 copy() timing (16094 calls, 8513.9 ms total): dtoh+sync=8466.1 ms (526.0 us/call), plan=21.7 ms (1.3 us/call), upload=10.0 ms (0.6 us/call), slotmap=16.1 ms (1.0 us/call)

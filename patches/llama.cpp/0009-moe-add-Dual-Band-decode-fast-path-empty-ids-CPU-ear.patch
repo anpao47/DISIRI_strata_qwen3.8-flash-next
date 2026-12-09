@@ -1,0 +1,118 @@
+From 11c3f2fe2925ebcd853e1ce9fb9c153517ae63fa Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 07:53:24 -0500
+Subject: [PATCH 09/10] moe: add Dual-Band decode fast path (empty-ids CPU
+ early exit + concurrent hot/cold split overlap)
+
+---
+ ggml/src/ggml-backend.cpp    | 34 ++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cpu/ggml-cpu.c | 27 +++++++++++++++++++++++++++
+ src/llama-graph.cpp          |  2 ++
+ 3 files changed, 63 insertions(+)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index f1d51a1..a17f9db 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1760,6 +1760,26 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+     {
+         int i_split = 0;
+         struct ggml_backend_sched_split * split = &sched->splits[0];
++        // Pre-scan for activation tensors shared between a GPU MUL_MAT_ID (hot band) and a CPU MUL_MAT_ID (cold band)
++        // so we can isolate the GPU hot_out split and allow ggml_backend_sched_prefetch_inputs() to overlap GPU hot_out with CPU cold_out.
++        static const bool dualband_overlap = []() {
++            const char * env = getenv("LLAMA_DUALBAND_OVERLAP");
++            return env == NULL || atoi(env) != 0;
++        }();
++        std::unordered_set<const struct ggml_tensor *> cpu_mmid_src1_bases;
++        if (dualband_overlap) {
++            for (int k = 0; k < graph->n_nodes; k++) {
++                struct ggml_tensor * n = graph->nodes[k];
++                if (n->op == GGML_OP_MUL_MAT_ID && n->src[1] != NULL) {
++                    const int bid = tensor_backend_id(n);
++                    if (bid >= 0 && ggml_backend_dev_type(ggml_backend_get_device(sched->backends[bid])) == GGML_BACKEND_DEVICE_TYPE_CPU) {
++                        const struct ggml_tensor * b = n->src[1]->view_src ? n->src[1]->view_src : n->src[1];
++                        cpu_mmid_src1_bases.insert(b);
++                    }
++                }
++            }
++        }
++
+         // find the backend of the first split, skipping view ops
+         int i = 0;
+         for (; i < graph->n_nodes; i++) {
+@@ -1803,6 +1823,20 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+                         }
+                     }
+                 }
++                if (!need_new_split && !cpu_mmid_src1_bases.empty() && node->op == GGML_OP_MUL_MAT_ID && node->src[1] != NULL &&
++                        ggml_backend_dev_type(ggml_backend_get_device(sched->backends[cur_backend_id])) != GGML_BACKEND_DEVICE_TYPE_CPU) {
++                    const struct ggml_tensor * b = node->src[1]->view_src ? node->src[1]->view_src : node->src[1];
++                    if (cpu_mmid_src1_bases.count(b) > 0) {
++                        // Start a fresh GPU split for hot_out only if `b` was produced in the current split
++                        for (int k = split->i_start; k < i; k++) {
++                            const struct ggml_tensor * prev = graph->nodes[k];
++                            if (!ggml_is_view_op(prev->op) && (prev == b || prev->view_src == b)) {
++                                need_new_split = true;
++                                break;
++                            }
++                        }
++                    }
++                }
+             }
+ 
+             if (node_backend_id != cur_backend_id || need_new_split) {
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 2dcb345..cee9a05 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1727,6 +1727,33 @@ static void ggml_compute_forward_mul_mat_id(
+     const int n_ids = ids->ne[0]; // n_expert_used
+     const int n_as  = ne02;       // n_expert
+ 
++    // Fast early-exit when every selected expert ID is negative (e.g. Dual-Band cold path when 100% of tokens hit VRAM hot band):
++    // skips src1 quantization, matrix_row_counts/atomic clears, and the threadpool barrier.
++    {
++        bool any_active = false;
++        for (int64_t iid1 = 0; iid1 < ids->ne[1] && !any_active; ++iid1) {
++            const char * id_row = (const char *) ids->data + iid1 * ids->nb[1];
++            for (int id = 0; id < n_ids; ++id) {
++                if (*(const int32_t *) (id_row + id * ids->nb[0]) >= 0) {
++                    any_active = true;
++                    break;
++                }
++            }
++        }
++        if (!any_active) {
++            const int64_t total_rows = ids->ne[1] * n_ids;
++            const int64_t dr = (total_rows + nth - 1) / nth;
++            const int64_t r0 = dr * ith;
++            const int64_t r1 = MIN(r0 + dr, total_rows);
++            for (int64_t r = r0; r < r1; ++r) {
++                const int64_t iid1 = r / n_ids;
++                const int64_t id   = r % n_ids;
++                memset((char *) dst->data + id * nb1 + iid1 * nb2, 0, ne0 * sizeof(float));
++            }
++            return;
++        }
++    }
++
+     void * wdata_cur = params->wdata;
+ 
+     if (src1->type != vec_dot_type) {
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 22d8c47..5d47954 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2777,6 +2777,8 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+ 
+         ggml_tensor * hot_ids  = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot,  ids_flat), n_expert_used, n_tokens);
+         ggml_tensor * cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
++        ggml_build_forward_expand(gf, hot_ids);
++        ggml_build_forward_expand(gf, cold_ids);
+ 
+         ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+         ggml_build_forward_expand(gf, hot_out);
+-- 
+2.53.0
+

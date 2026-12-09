@@ -1,0 +1,55 @@
+{
+  "label": "b2_3_125b_dualband_longctx_24k",
+  "load_s": 3.6,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 976.42,
+      "predicted_n": 256,
+      "decode_tps": 65.15,
+      "draft_n": 274,
+      "draft_accepted": 185,
+      "rss_mib": 28610.5,
+      "vram_mib": 31970.2,
+      "output_sha256": "5d461f6ac128f9b9",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems-level topic about running large MoE models (125B+ parameters)"
+    },
+    {
+      "prompt_n": 3874,
+      "prompt_tps": 1325.92,
+      "predicted_n": 256,
+      "decode_tps": 58.97,
+      "draft_n": 313,
+      "draft_accepted": 176,
+      "rss_mib": 28743.6,
+      "vram_mib": 32516.6,
+      "output_sha256": "cdeed90d6f6ec087",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 37 times, which is clearly a spam/padding pattern. The actual request is s"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1343.49,
+      "predicted_n": 256,
+      "decode_tps": 63.68,
+      "draft_n": 269,
+      "draft_accepted": 186,
+      "rss_mib": 28732.7,
+      "vram_mib": 32469.0,
+      "output_sha256": "cab32570ca0053b9",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    },
+    {
+      "prompt_n": 23342,
+      "prompt_tps": 1298.65,
+      "predicted_n": 256,
+      "decode_tps": 57.41,
+      "draft_n": 291,
+      "draft_accepted": 181,
+      "rss_mib": 28772.3,
+      "vram_mib": 32415.9,
+      "output_sha256": "6a736e3ad73c4cec",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 223 times, which is clearly a stress test or an attempt to get me to produ"
+    }
+  ]
+}
+  [log] 0.02.961.042 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 26416.85 MiB across 144 contiguous cold expert tensors in 429.7 ms

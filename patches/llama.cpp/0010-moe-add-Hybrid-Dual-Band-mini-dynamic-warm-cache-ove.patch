@@ -1,0 +1,386 @@
+From e3531f3483bc13690f7333706846ee42ed03a6a7 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 08:02:34 -0500
+Subject: [PATCH 10/10] moe: add Hybrid Dual-Band mini dynamic warm cache over
+ *_exps_cold with contiguous prefill DMA bypass
+
+---
+ src/llama-context.cpp   |  13 +++-
+ src/llama-graph.cpp     |  42 +++++++---
+ src/llama-moe-cache.cpp | 167 ++++++++++++++++++++++++++++++++++++----
+ 3 files changed, 196 insertions(+), 26 deletions(-)
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 7cdbd8d..cb62307 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -781,6 +781,7 @@ struct llama_context::prefill_prefetch_state {
+ 
+     std::unordered_map<const ggml_tensor *, const ggml_tensor *> next_tensor;
+     std::unordered_set<const ggml_tensor *>                      shared_tensors;
++    std::unordered_set<const ggml_tensor *>                      cold_band_tensors;
+     int                                                          zerocopy_mode    = 1;
+     bool                                                         zerocopy_enabled = true;
+ 
+@@ -859,10 +860,15 @@ struct llama_context::prefill_prefetch_state {
+             if (l.ffn_gate_up_exps_cold != nullptr) {
+                 maybe_add(l.ffn_gate_up_exps_cold);
+                 maybe_add(l.ffn_down_exps_cold);
++                cold_band_tensors.insert(l.ffn_gate_up_exps_cold);
++                cold_band_tensors.insert(l.ffn_down_exps_cold);
+             } else {
+                 maybe_add(l.ffn_gate_exps_cold);
+                 maybe_add(l.ffn_up_exps_cold);
+                 maybe_add(l.ffn_down_exps_cold);
++                if (l.ffn_gate_exps_cold) cold_band_tensors.insert(l.ffn_gate_exps_cold);
++                if (l.ffn_up_exps_cold)   cold_band_tensors.insert(l.ffn_up_exps_cold);
++                if (l.ffn_down_exps_cold) cold_band_tensors.insert(l.ffn_down_exps_cold);
+             }
+         }
+         if (ordered.size() < 2) {
+@@ -998,7 +1004,8 @@ struct llama_context::prefill_prefetch_state {
+                 wait_ev = job_wait_ev;
+             }
+ 
+-            const bool is_cached = moe_cache != nullptr && moe_cache->get_experts(src) != nullptr;
++            // Bypass dynamic warm cache scatter/gather for contiguous pinned Dual-Band cold tensors during prefill
++            const bool is_cached = moe_cache != nullptr && moe_cache->get_experts(src) != nullptr && cold_band_tensors.count(src) == 0;
+             (void) wait_ev;
+ 
+             const int64_t tc0 = ggml_time_us();
+@@ -1172,7 +1179,7 @@ struct llama_context::prefill_prefetch_state {
+             const int64_t tw0 = ggml_time_us();
+             // Enqueue GPU-side stream wait on the main thread (while worker is idle and compute_be is NOT capturing a HIP/CUDA graph)
+             ggml_backend_event_wait(copy_be.get(), ev_stage_free[slot].get());
+-            if (moe_cache != nullptr && moe_cache->get_experts(nxt) != nullptr) {
++            if (moe_cache != nullptr && moe_cache->get_experts(nxt) != nullptr && cold_band_tensors.count(nxt) == 0) {
+                 ggml_backend_event_wait(dtod_be.get(), ev_stage_free[slot].get());
+             }
+             t_worker_wait_stage_us += ggml_time_us() - tw0;
+@@ -3824,7 +3831,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+         const bool consumed = pf->consume_if_ready(backend, src, dst, graph);
+         if (!consumed) {
+             pf->n_direct++;
+-            if (lctx->moe_cache && lctx->moe_cache->get_experts(src) != nullptr) {
++            if (lctx->moe_cache && lctx->moe_cache->get_experts(src) != nullptr && pf->cold_band_tensors.count(src) == 0) {
+                 lctx->moe_cache->copy_all_experts_separated(backend, backend, src, dst);
+             } else {
+                 ggml_backend_tensor_set_async(backend, dst, src->data, 0, ggml_nbytes(src));
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 5d47954..4c0fcce 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2601,8 +2601,12 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                               model.layers[il].ffn_exp_map_cold   != nullptr;
+ 
+     // the experts of host-resident layers may be read from the MoE cache (see llama_moe_cache::build_lookup)
+-    const llama_moe_cache_lookup cache = (moe_cache == nullptr || is_dual_band) ? llama_moe_cache_lookup{} :
+-        moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn }, selected_experts);
++    // In Hybrid Dual-Band mode (is_dual_band && moe_cache != nullptr), the mini warm cache wraps ONLY *_exps_cold
++    // during small-batch decode (ubatch <= 32), while large-batch prefill bypasses it for contiguous DMA.
++    const llama_moe_cache_lookup cache = (moe_cache == nullptr) ? llama_moe_cache_lookup{} :
++        is_dual_band ?
++            moe_cache->build_lookup(*this, { il, model.layers[il].ffn_up_exps_cold, model.layers[il].ffn_gate_exps_cold, model.layers[il].ffn_down_exps_cold, model.layers[il].ffn_gate_up_exps_cold, weight_before_ffn }, selected_experts) :
++            moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn }, selected_experts);
+ 
+     cur = ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens);
+ 
+@@ -2775,17 +2779,35 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         ggml_tensor * ids_flat = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
+         ids_flat = ggml_reshape_1d(ctx0, ids_flat, ggml_nelements(ids_flat));
+ 
+-        ggml_tensor * hot_ids  = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot,  ids_flat), n_expert_used, n_tokens);
+-        ggml_tensor * cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
++        ggml_tensor * hot_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot, ids_flat), n_expert_used, n_tokens);
+         ggml_build_forward_expand(gf, hot_ids);
+-        ggml_build_forward_expand(gf, cold_ids);
+ 
+-        ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+-        ggml_build_forward_expand(gf, hot_out);
++        if (cache.slots != nullptr) {
++            // Hybrid Dual-Band decode: permanent VRAM hot band + mini dynamic VRAM warm cache over cold band + CPU cold misses
++            ggml_tensor * hot_out  = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
++            ggml_tensor * warm_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cache.slots, true);
++            ggml_tensor * gpu_out  = ggml_add(ctx0, hot_out, warm_out);
++            ggml_build_forward_expand(gf, gpu_out);
++
++            if (cache.cpu_ids != nullptr) {
++                ggml_tensor * cold_cpu_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cache.cpu_ids, false);
++                experts = ggml_add(ctx0, gpu_out, cold_cpu_out);
++                cb(experts, "ffn_moe_dual_band_hybrid_merged", il);
++            } else {
++                experts = gpu_out;
++                cb(experts, "ffn_moe_dual_band_hybrid_gpu", il);
++            }
++        } else {
++            ggml_tensor * cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
++            ggml_build_forward_expand(gf, cold_ids);
+ 
+-        ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cold_ids, false);
+-        experts = ggml_add(ctx0, hot_out, cold_out);
+-        cb(experts, "ffn_moe_dual_band_merged", il);
++            ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
++            ggml_build_forward_expand(gf, hot_out);
++
++            ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cold_ids, false);
++            experts = ggml_add(ctx0, hot_out, cold_out);
++            cb(experts, "ffn_moe_dual_band_merged", il);
++        }
+     } else if (cache.slots == nullptr) {
+         experts = build_experts(cur, selected_experts, nullptr, true);
+     } else {
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index f5f9d23..3def6c9 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -227,7 +227,10 @@ struct moe_cache_lru {
+         }
+         uniq.clear();
+         for (size_t i = 0; i < n_ids; ++i) {
+-            GGML_ASSERT(ids[i] >= 0 && ids[i] < n_expert);
++            if (ids[i] < 0) {
++                continue;
++            }
++            GGML_ASSERT(ids[i] < n_expert);
+             if (seen[ids[i]] != seen_gen) {
+                 seen[ids[i]] = seen_gen;
+                 uniq.push_back(ids[i]);
+@@ -319,12 +322,23 @@ struct moe_cache_lru {
+ 
+ using llama_moe_cache_scales = std::array<ggml_tensor *, LLAMA_MOE_CACHE_SCALE_COUNT>;
+ 
+-// gate, up, down or gate_up, down
++// gate, up, down or gate_up, down (or *_cold for Hybrid Dual-Band mini warm cache)
+ static std::vector<ggml_tensor *> llama_moe_cache_layer_experts(const llama_layer & layer, const llama_weight_scales * ws = nullptr, std::vector<llama_moe_cache_scales> * scales = nullptr) {
+-    if (layer.ffn_down_exps_cold != nullptr) {
+-        return {};
+-    }
+     std::vector<ggml_tensor *> res;
++    const bool dual_band = layer.ffn_down_exps_cold != nullptr &&
++                           layer.ffn_exp_map_hot    != nullptr &&
++                           layer.ffn_exp_map_cold   != nullptr;
++    if (dual_band) {
++        for (ggml_tensor * t : { layer.ffn_gate_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_up_exps_cold, layer.ffn_down_exps_cold }) {
++            if (t != nullptr) {
++                res.push_back(t);
++                if (scales != nullptr) {
++                    scales->push_back({ ws->get(t), ws->get_input(t) });
++                }
++            }
++        }
++        return res;
++    }
+     for (ggml_tensor * t : { layer.ffn_gate_up_exps, layer.ffn_gate_exps, layer.ffn_up_exps, layer.ffn_down_exps }) {
+         if (t != nullptr) {
+             res.push_back(t);
+@@ -953,6 +967,10 @@ struct llama_moe_cache::impl {
+         std::vector<int32_t> cpu_experts;   // experts set in cpu_map
+         uint32_t cpu_acc = 0;               // fraction of a miss carried over to the next plan, in 1/65536
+         int32_t n_used = 0;                 // experts selected per token by the graph, set by build_lookup
++        bool    is_dual_band = false;       // hybrid Dual-Band mode: caches only *_exps_cold while hot experts stay permanently in VRAM
++        std::vector<int32_t> map_cold;      // orig_e -> cold_idx [0..n_cold-1] or -1 (hot)
++        std::vector<int32_t> inv_cold;      // cold_idx -> orig_e
++        std::vector<int32_t> cold_slots;    // backing array for g.lru.slot_map[il] in Dual-Band hybrid mode
+         std::vector<ggml_tensor *> experts; // host expert tensors, in the order of the banks
+         std::vector<std::array<std::vector<float>, LLAMA_MOE_CACHE_SCALE_COUNT>> scales;
+     };
+@@ -997,6 +1015,7 @@ struct llama_moe_cache::impl {
+     std::unordered_map<const ggml_tensor *, std::pair<int32_t, bool>> layer_of; // slot map -> layer, and if the graph that looks it up has a CPU part
+ 
+     std::vector<int32_t> ids;
++    std::vector<int32_t> cold_ids_tmp;
+     std::vector<moe_cache_lru::fill> fills;
+     std::vector<moe_cache_lru::fill> cpu;
+ 
+@@ -1252,16 +1271,33 @@ struct llama_moe_cache::impl {
+                     }
+                     bindings[l.experts[ip]] = { il, (int32_t) ip, cached, bound };
+                 }
+-                l.slot_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
++                const bool is_db = model.layers[il].ffn_down_exps_cold != nullptr &&
++                                   model.layers[il].ffn_exp_map_hot    != nullptr &&
++                                   model.layers[il].ffn_exp_map_cold   != nullptr;
++                l.is_dual_band = is_db;
++                const int64_t map_len = is_db ? model.layers[il].ffn_exp_map_cold->ne[1] : g.ref[0]->ne[2];
++                if (is_db && !no_alloc) {
++                    const ggml_tensor * mc = model.layers[il].ffn_exp_map_cold;
++                    l.map_cold.resize((size_t) map_len);
++                    ggml_backend_tensor_get(mc, l.map_cold.data(), 0, ggml_nbytes(mc));
++                    l.inv_cold.assign((size_t) g.ref[0]->ne[2], -1);
++                    for (int32_t orig_e = 0; orig_e < (int32_t) map_len; ++orig_e) {
++                        const int32_t c = l.map_cold[orig_e];
++                        if (c >= 0 && c < (int32_t) l.inv_cold.size()) {
++                            l.inv_cold[c] = orig_e;
++                        }
++                    }
++                }
++                l.slot_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, map_len);
+                 ggml_format_name(l.slot_map, "moe_cache.slot_map-%d", il);
+                 layer_of[l.slot_map] = { il, false };
+                 buf_host_size += GGML_PAD(ggml_nbytes(l.slot_map), alignment_host);
+                 if (n_zero > 0) {
+-                    l.slot_map_cpu = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
++                    l.slot_map_cpu = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, map_len);
+                     ggml_format_name(l.slot_map_cpu, "moe_cache.slot_map_cpu-%d", il);
+                     layer_of[l.slot_map_cpu] = { il, true };
+                     buf_host_size += GGML_PAD(ggml_nbytes(l.slot_map_cpu), alignment_host);
+-                    l.cpu_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
++                    l.cpu_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, map_len);
+                     ggml_format_name(l.cpu_map, "moe_cache.cpu_map-%d", il);
+                     buf_host_size += GGML_PAD(ggml_nbytes(l.cpu_map), alignment_host);
+                 }
+@@ -1305,8 +1341,14 @@ struct llama_moe_cache::impl {
+                 for (int32_t il : g.layers) {
+                     if (layers[il].slot_map != nullptr) {
+                         int32_t * slots = (int32_t *) layers[il].slot_map->data;
+-                        std::fill(slots, slots + layers[il].slot_map->ne[1], g.lru.empty);
+-                        g.lru.slot_map[il] = slots;
++                        if (layers[il].is_dual_band) {
++                            layers[il].cold_slots.assign((size_t) g.ref[0]->ne[2], g.lru.empty);
++                            g.lru.slot_map[il] = layers[il].cold_slots.data();
++                            std::fill(slots, slots + layers[il].slot_map->ne[1], -1);
++                        } else {
++                            std::fill(slots, slots + layers[il].slot_map->ne[1], g.lru.empty);
++                            g.lru.slot_map[il] = slots;
++                        }
+                     }
+                 }
+             }
+@@ -1361,6 +1403,10 @@ struct llama_moe_cache::impl {
+             size_t vram_prewarmed_bytes = 0;
+             if (env_profile != nullptr && *env_profile != '\0') {
+                 vram_prewarmed_bytes = prewarm_from_profile(env_profile, mappings, disjoint);
++            } else {
++                // Hybrid Dual-Band auto pre-warm: *_exps_cold is already sorted hottest-first by pack_dual_band.py,
++                // so populate the mini warm cache from indices 0, 1, 2... across layers at startup.
++                vram_prewarmed_bytes = prewarm_dual_band_cold();
+             }
+ 
+             // In disjoint mode, whole-tensor pinning would lock VRAM-resident expert pages in RAM as well,
+@@ -1609,6 +1655,76 @@ struct llama_moe_cache::impl {
+         return total_bytes;
+     }
+ 
++    size_t prewarm_dual_band_cold() {
++        const auto t0 = std::chrono::steady_clock::now();
++        size_t total_slots = 0, filled_slots = 0, total_bytes = 0;
++        std::vector<bool> dev_touched(devices.size(), false);
++
++        for (size_t ig = 0; ig < groups.size(); ++ig) {
++            group & g = groups[ig];
++            if (g.layers.empty() || !layers[g.layers[0]].is_dual_band || g.lru.n_filled > 0) {
++                continue;
++            }
++            total_slots += (size_t) g.n_slots;
++            struct placed { int32_t il; int32_t c; int32_t slot; };
++            std::vector<placed> list;
++            list.reserve((size_t) g.n_slots);
++
++            const int32_t n_cold = g.lru.n_expert;
++            for (int32_t c = 0; c < n_cold && g.lru.n_filled < g.n_slots; ++c) {
++                for (int32_t il : g.layers) {
++                    if (g.lru.n_filled >= g.n_slots) {
++                        break;
++                    }
++                    layer & l = layers[il];
++                    if (!l.is_dual_band || c >= (int32_t) l.inv_cold.size() || l.inv_cold[c] < 0) {
++                        continue;
++                    }
++                    const int32_t s   = g.lru.n_filled++;
++                    const int32_t key = g.lru.make_key(il, c);
++                    g.lru.key_of[s]    = key;
++                    l.cold_slots[c]    = s;
++                    ((int32_t *) l.slot_map->data)[l.inv_cold[c]] = s;
++                    g.lru.crf[key]     = std::max(1.0f, 4.0f - 0.1f * c);
++                    g.lru.last_use[key] = 0;
++                    list.push_back({ il, c, s });
++                    filled_slots++;
++                }
++            }
++            if (list.empty()) {
++                continue;
++            }
++            for (auto it = list.rbegin(); it != list.rend(); ++it) {
++                const int32_t key = g.lru.make_key(it->il, it->c);
++                g.lru.move(it->slot, g.lru.class_of(key));
++            }
++            ggml_backend_t dev_backend = devices[g.id].backend;
++            dev_touched[g.id] = true;
++            for (const placed & p : list) {
++                const layer & l = layers[p.il];
++                for (size_t ip = 0; ip < l.experts.size(); ++ip) {
++                    const ggml_tensor * w = l.experts[ip];
++                    ggml_tensor * bank    = g.banks[ip];
++                    const size_t expert_size = w->nb[2];
++                    const uint8_t * src = (const uint8_t *) w->data + (size_t) p.c * expert_size;
++                    ggml_backend_tensor_set_async(dev_backend, bank, src, (size_t) p.slot * expert_size, expert_size);
++                    total_bytes += expert_size;
++                }
++            }
++        }
++        for (size_t id = 0; id < devices.size(); ++id) {
++            if (dev_touched[id]) {
++                ggml_backend_synchronize(devices[id].backend);
++            }
++        }
++        if (filled_slots > 0) {
++            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++            LLAMA_LOG_INFO("llama_moe_cache: hybrid dual-band pre-warmed %zu / %zu cold slots (%.2f GiB) in %.1f ms\n",
++                filled_slots, total_slots, total_bytes/1024.0/1024.0/1024.0, ms);
++        }
++        return total_bytes;
++    }
++
+     // the device that caches layer il
+     ggml_backend_t backend(int32_t il) const {
+         return devices[groups[layers[il].ig].id].backend;
+@@ -1815,9 +1931,28 @@ struct llama_moe_cache::impl {
+             return (size_t) (acc >> 16);
+         };
+         size_t n_hit = 0;
+-        if (!g.lru.plan(il, ids_ptr, n_sel, n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit)) {
++        const int32_t * plan_ids = ids_ptr;
++        if (l.is_dual_band) {
++            cold_ids_tmp.resize(n_sel);
++            for (size_t i = 0; i < n_sel; ++i) {
++                const int32_t e = ids_ptr[i];
++                cold_ids_tmp[i] = (e >= 0 && e < (int32_t) l.map_cold.size()) ? l.map_cold[e] : -1;
++            }
++            plan_ids = cold_ids_tmp.data();
++        }
++        if (!g.lru.plan(il, plan_ids, n_sel, n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit)) {
+             GGML_ABORT("the MoE cache is too small for the experts selected in layer %d", il);
+         }
++        if (l.is_dual_band) {
++            int32_t * sm = (int32_t *) l.slot_map->data;
++            for (int32_t c = 0; c < (int32_t) l.inv_cold.size(); ++c) {
++                const int32_t orig_e = l.inv_cold[c];
++                if (orig_e >= 0) {
++                    const int32_t s = l.cold_slots[c];
++                    sm[orig_e] = (s < g.n_slots) ? s : -1;
++                }
++            }
++        }
+         if (has_cpu) {
+             int32_t * cpu_map = (int32_t *) l.cpu_map->data;
+             for (int32_t e : l.cpu_experts) {
+@@ -1825,8 +1960,14 @@ struct llama_moe_cache::impl {
+             }
+             l.cpu_experts.clear();
+             for (const auto & f : cpu) {
+-                cpu_map[f.expert] = f.expert;
+-                l.cpu_experts.push_back(f.expert);
++                if (l.is_dual_band) {
++                    const int32_t orig_e = l.inv_cold[f.expert];
++                    cpu_map[orig_e] = f.expert;
++                    l.cpu_experts.push_back(orig_e);
++                } else {
++                    cpu_map[f.expert] = f.expert;
++                    l.cpu_experts.push_back(f.expert);
++                }
+             }
+         }
+         const auto tp2 = std::chrono::steady_clock::now();
+-- 
+2.53.0
+

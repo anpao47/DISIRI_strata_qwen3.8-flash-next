@@ -1,0 +1,100 @@
+0.01.111.544 W llama_model_loader: tensor overrides to CPU are used with mmap enabled - consider using --load-mode none for better performance
+0.01.121.135 W model has unused tensor blk.40.hc_attn_norm.weight (size = 32768 bytes) -- ignoring
+0.01.121.138 W model has unused tensor blk.40.hc_attn_up.weight (size = 1441792 bytes) -- ignoring
+0.01.121.153 W model has unused tensor blk.40.hc_attn_down_inject.weight (size = 1464320 bytes) -- ignoring
+0.01.121.186 W model has unused tensor blk.40.hc_ffn_norm.weight (size = 32768 bytes) -- ignoring
+0.01.121.189 W model has unused tensor blk.40.hc_ffn_up.weight (size = 1441792 bytes) -- ignoring
+0.01.121.202 W model has unused tensor blk.40.hc_ffn_down_inject.weight (size = 1464320 bytes) -- ignoring
+0.01.121.246 W model has unused tensor blk.40.attn_q.weight (size = 11534336 bytes) -- ignoring
+0.01.121.260 W model has unused tensor blk.40.attn_k.weight (size = 720896 bytes) -- ignoring
+0.01.121.272 W model has unused tensor blk.40.attn_v.weight (size = 720896 bytes) -- ignoring
+0.01.121.287 W model has unused tensor blk.40.attn_output.weight (size = 5767168 bytes) -- ignoring
+0.01.121.298 W model has unused tensor blk.40.attn_q_norm.weight (size = 1024 bytes) -- ignoring
+0.01.121.301 W model has unused tensor blk.40.attn_k_norm.weight (size = 1024 bytes) -- ignoring
+0.01.121.303 W model has unused tensor blk.40.indexer.q_proj.weight (size = 2097152 bytes) -- ignoring
+0.01.121.316 W model has unused tensor blk.40.indexer.k_proj.weight (size = 524288 bytes) -- ignoring
+0.01.121.329 W model has unused tensor blk.40.indexer.q_norm.weight (size = 512 bytes) -- ignoring
+0.01.121.332 W model has unused tensor blk.40.indexer.k_norm.weight (size = 512 bytes) -- ignoring
+0.01.121.334 W model has unused tensor blk.40.ffn_gate_inp.weight (size = 2097152 bytes) -- ignoring
+0.01.121.348 W model has unused tensor blk.40.ffn_down_exps.weight (size = 184549376 bytes) -- ignoring
+0.01.121.369 W model has unused tensor blk.40.ffn_gate_exps.weight (size = 184549376 bytes) -- ignoring
+0.01.121.381 W model has unused tensor blk.40.ffn_up_exps.weight (size = 184549376 bytes) -- ignoring
+0.01.121.393 W model has unused tensor blk.40.ffn_gate_inp_shexp.weight (size = 8192 bytes) -- ignoring
+0.01.121.405 W model has unused tensor blk.40.ffn_gate_shexp.weight (size = 720896 bytes) -- ignoring
+0.01.121.416 W model has unused tensor blk.40.ffn_up_shexp.weight (size = 720896 bytes) -- ignoring
+0.01.121.428 W model has unused tensor blk.40.ffn_down_shexp.weight (size = 720896 bytes) -- ignoring
+0.01.121.440 W model has unused tensor blk.40.nextn.eh_proj.weight (size = 5767168 bytes) -- ignoring
+0.01.121.453 W model has unused tensor blk.40.nextn.enorm.weight (size = 8192 bytes) -- ignoring
+0.01.121.456 W model has unused tensor blk.40.nextn.hnorm.weight (size = 32768 bytes) -- ignoring
+0.01.121.460 W model has unused tensor blk.40.nextn.hc_head_norm.weight (size = 32768 bytes) -- ignoring
+0.01.121.463 W model has unused tensor blk.40.nextn.hc_head_down.weight (size = 1441792 bytes) -- ignoring
+0.01.121.476 W model has unused tensor blk.40.nextn.hc_head_up.weight (size = 1441792 bytes) -- ignoring
+0.02.991.264 I cmn          init: llama threadpool init, n_threads = 16
+0.03.109.431 I 
+0.03.109.514 I system_info: n_threads = 16 (n_threads_batch = 16) / 32 | ROCm : NO_VMM = 1 | FA_QUANTS = q4_0-q4_0,q8_0-q8_0,f16-f16,bf16-bf16,f8_e4m3-f8_e4m3 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.03.125.844 I kl_divergence: computing over 4 chunks, n_ctx=512, batch_size=512, n_seq=1
+0.04.485.674 I kl_divergence: 1.36 seconds per pass - ETA 0.08 minutes
+
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+   1       5.0126 ±    0.7371       0.01194 ±    0.01622       0.02008 ±    0.00286     4.265 ±  0.898 %    96.078 ±  1.218 %
+/home/asens/Projects/STRATA/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:117: ROCm error
+0.04.632.364 E ROCm error: dependency created on uncaptured work in another stream
+0.04.632.369 E   current device: 0, in function ggml_backend_cuda_event_wait at /home/asens/Projects/STRATA/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:3627
+0.04.632.369 E   hipStreamWaitEvent(cuda_ctx->stream(), (hipEvent_t)event->context, 0)
+⚠️ warning: The current terminal doesn't support styling.  Styled output might not appear as expected.
+[New LWP 48280]
+[New LWP 48279]
+[New LWP 48278]
+[New LWP 48277]
+[New LWP 48276]
+[New LWP 48275]
+[New LWP 48274]
+[New LWP 48273]
+[New LWP 48272]
+[New LWP 48271]
+[New LWP 48270]
+[New LWP 48269]
+[New LWP 48268]
+[New LWP 48267]
+[New LWP 48266]
+[New LWP 48265]
+[New LWP 48263]
+[New LWP 48262]
+[New LWP 48261]
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/usr/lib/x86_64-linux-gnu/libthread_db.so.1".
+__syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+⚠️ warning: 56	../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S: No such file or directory
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+56	in ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S
+#1  0x0000747ccc6a02cc in __internal_syscall_cancel (a1=a1@entry=111103602354700, a2=<optimized out>, a3=a3@entry=1790135424, a4=a4@entry=0, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+⚠️ warning: 49	./nptl/cancellation.c: No such file or directory
+#2  0x0000747ccc6a06a7 in __futex_abstimed_wait_common64 (private=0, futex_word=0x650c52c06a0c, expected=1790135424, op=393, abstime=0x0, cancel=true) at ./nptl/futex-internal.c:57
+⚠️ warning: 57	./nptl/futex-internal.c: No such file or directory
+#3  __futex_abstimed_wait_common (futex_word=0x650c52c06a0c, expected=1790135424, clockid=0, abstime=0x0, private=0, cancel=true) at ./nptl/futex-internal.c:87
+87	in ./nptl/futex-internal.c
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x650c52c06a0c, expected=expected@entry=31, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+139	in ./nptl/futex-internal.c
+#5  0x0000747ccc6a3087 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x650c52c06990, clockid=0, abstime=0x0) at ./nptl/pthread_cond_wait.c:421
+⚠️ warning: 421	./nptl/pthread_cond_wait.c: No such file or directory
+#6  ___pthread_cond_wait (cond=<optimized out>, mutex=0x650c52c06990) at ./nptl/pthread_cond_wait.c:453
+453	in ./nptl/pthread_cond_wait.c
+#7  0x0000747ccbcb09e0 in llama_context::sched_copy_experts(ggml_backend*, ggml_tensor const*, ggml_tensor*, ggml_cgraph*, void*) () from /home/asens/Projects/STRATA/build-hip/bin/libllama.so.1
+#8  0x0000747ccc8598d7 in ggml_backend_sched_copy_input(ggml_backend_sched*, ggml_backend_sched_split*, ggml_tensor*) () from /home/asens/Projects/STRATA/build-hip/bin/libggml-base.so.1
+#9  0x0000747ccc85e819 in ggml_backend_sched_graph_compute_async () from /home/asens/Projects/STRATA/build-hip/bin/libggml-base.so.1
+#10 0x0000747ccbca40b0 in llama_context::graph_compute(ggml_cgraph*, bool) () from /home/asens/Projects/STRATA/build-hip/bin/libllama.so.1
+#11 0x0000747ccbca42fa in llama_context::process_ubatch(llama_ubatch const&, llm_graph_type, llama_memory_context_i*, ggml_status&) () from /home/asens/Projects/STRATA/build-hip/bin/libllama.so.1
+#12 0x0000747ccbcabf59 in llama_context::decode(llama_batch_ext const&) () from /home/asens/Projects/STRATA/build-hip/bin/libllama.so.1
+#13 0x0000747ccc93564d in llama_perplexity(int, char**) () from /home/asens/Projects/STRATA/build-hip/bin/libllama-perplexity-impl.so
+#14 0x0000747ccc62a601 in __libc_start_call_main (main=main@entry=0x650c4cc78060 <main>, argc=argc@entry=30, argv=argv@entry=0x7fff779f9088) at ../sysdeps/nptl/libc_start_call_main.h:59
+⚠️ warning: 59	../sysdeps/nptl/libc_start_call_main.h: No such file or directory
+#15 0x0000747ccc62a718 in __libc_start_main_impl (main=0x650c4cc78060 <main>, argc=30, argv=0x7fff779f9088, init=<optimized out>, fini=<optimized out>, rtld_fini=<optimized out>, stack_end=0x7fff779f9078) at ../csu/libc-start.c:360
+⚠️ warning: 360	../csu/libc-start.c: No such file or directory
+#16 0x0000650c4cc78095 in _start ()
+[Inferior 1 (process 48252) detached]

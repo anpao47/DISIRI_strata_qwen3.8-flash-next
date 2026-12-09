@@ -1,0 +1,30 @@
+{
+  "label": "c5b_q2_k_cpu_repack",
+  "load_s": 2.9,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1269.24,
+      "predicted_n": 512,
+      "decode_tps": 61.72,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 7695.9,
+      "vram_mib": 12431.5,
+      "output_sha256": "605ff02bc4ba5c68",
+      "output_preview": "The user has pasted the same prompt 9 times (Sections 1-9 are identical). I should note that briefly and answer once com"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1511.79,
+      "predicted_n": 512,
+      "decode_tps": 59.37,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 7781.1,
+      "vram_mib": 12560.9,
+      "output_sha256": "c45fe139224d04e1",
+      "output_preview": "The user has pasted the same prompt 74 times (clearly a stress-test / prompt-padding artifact). The actual request: writ"
+    }
+  ]
+}

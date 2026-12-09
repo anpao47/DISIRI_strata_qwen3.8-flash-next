@@ -1,0 +1,18 @@
+{
+  "label": "2d_qwen4_35b_dualband_8g_vram",
+  "load_s": 1.77,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1973.24,
+      "predicted_n": 256,
+      "decode_tps": 43.57,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 19745.4,
+      "vram_mib": 11911.8,
+      "output_sha256": "863afd87d4263cca",
+      "output_preview": "The user has repeated the same prompt 9 times (likely a test of consistency / dedup). I should write one comprehensive t"
+    }
+  ]
+}

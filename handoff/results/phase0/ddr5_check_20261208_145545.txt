@@ -1,0 +1,17 @@
+============================================================
+PHASE 0: DISIRI DDR5 SPEED & MEMORY BANDWIDTH VERIFICATION
+Date: 2026-12-08T14:55:45-05:00
+============================================================
+
+--- 1. MEMORY & DIMM INFO (non-root checks) ---
+               total        used        free      shared  buff/cache   available
+Mem:            59Gi       3.8Gi        54Gi        62Mi       1.5Gi        55Gi
+Swap:          8.0Gi       396Ki       8.0Gi
+       description: System memory
+       size: 62GiB
+
+--- 2. DMIDECODE (requires sudo; skipped if non-interactive) ---
+[INFO] Run interactively with sudo to inspect BIOS DIMM EXPO speed:
+       sudo dmidecode -t memory | grep -E 'Size:|Speed:|Configured Memory Speed:|Part Number:|Locator:'
+
+--- 3. GPU VRAM & PCIE LINK CHECK ---

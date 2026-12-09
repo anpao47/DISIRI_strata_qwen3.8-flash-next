@@ -1,0 +1,444 @@
+{
+  "n_layer": 48,
+  "n_expert": 512,
+  "n_expert_used": 10,
+  "total_pairs": 24576,
+  "total_host_gib": 46.838,
+  "sample_tokens": 6150,
+  "unique_seen_pairs": 23128,
+  "vram_curve": [
+    {
+      "vram_gib": 8.0,
+      "slots": 4197,
+      "expert_pct": 17.08,
+      "static_hit_pct": 56.1,
+      "disjoint_ram_gib": 38.84
+    },
+    {
+      "vram_gib": 12.0,
+      "slots": 6296,
+      "expert_pct": 25.62,
+      "static_hit_pct": 69.52,
+      "disjoint_ram_gib": 34.84
+    },
+    {
+      "vram_gib": 16.0,
+      "slots": 8395,
+      "expert_pct": 34.16,
+      "static_hit_pct": 79.53,
+      "disjoint_ram_gib": 30.84
+    },
+    {
+      "vram_gib": 20.0,
+      "slots": 10493,
+      "expert_pct": 42.7,
+      "static_hit_pct": 86.97,
+      "disjoint_ram_gib": 26.84
+    },
+    {
+      "vram_gib": 22.0,
+      "slots": 11543,
+      "expert_pct": 46.97,
+      "static_hit_pct": 89.88,
+      "disjoint_ram_gib": 24.84
+    },
+    {
+      "vram_gib": 24.0,
+      "slots": 12592,
+      "expert_pct": 51.24,
+      "static_hit_pct": 92.3,
+      "disjoint_ram_gib": 22.84
+    }
+  ],
+  "mixed_quant_bands": [
+    {
+      "band": "Hot (top 35% -> Q4_K / 4.5 bpw)",
+      "experts": 8601,
+      "activation_pct": 80.36,
+      "bpw": 4.5
+    },
+    {
+      "band": "Warm (35-70% -> IQ3_XXS / 3.1 bpw)",
+      "experts": 8602,
+      "activation_pct": 18.04,
+      "bpw": 3.1
+    },
+    {
+      "band": "Cold (70-100% -> IQ2_XS / 2.3 bpw)",
+      "experts": 7373,
+      "activation_pct": 1.61,
+      "bpw": 2.3
+    }
+  ],
+  "effective_bpw": 3.35
+}
+{
+  "n_layer": 48,
+  "n_expert": 512,
+  "n_expert_used": 10,
+  "total_pairs": 24576,
+  "total_host_gib": 46.838,
+  "sample_tokens": 6150,
+  "unique_seen_pairs": 23128,
+  "vram_curve": [
+    {
+      "vram_gib": 8.0,
+      "slots": 4197,
+      "expert_pct": 17.08,
+      "static_hit_pct": 56.1,
+      "disjoint_ram_gib": 38.84
+    },
+    {
+      "vram_gib": 12.0,
+      "slots": 6296,
+      "expert_pct": 25.62,
+      "static_hit_pct": 69.52,
+      "disjoint_ram_gib": 34.84
+    },
+    {
+      "vram_gib": 16.0,
+      "slots": 8395,
+      "expert_pct": 34.16,
+      "static_hit_pct": 79.53,
+      "disjoint_ram_gib": 30.84
+    },
+    {
+      "vram_gib": 20.0,
+      "slots": 10493,
+      "expert_pct": 42.7,
+      "static_hit_pct": 86.97,
+      "disjoint_ram_gib": 26.84
+    },
+    {
+      "vram_gib": 22.0,
+      "slots": 11543,
+      "expert_pct": 46.97,
+      "static_hit_pct": 89.88,
+      "disjoint_ram_gib": 24.84
+    },
+    {
+      "vram_gib": 24.0,
+      "slots": 12592,
+      "expert_pct": 51.24,
+      "static_hit_pct": 92.3,
+      "disjoint_ram_gib": 22.84
+    }
+  ],
+  "mixed_quant_bands": [
+    {
+      "band": "Hot (top 35% -> Q4_K / 4.5 bpw)",
+      "experts": 8601,
+      "activation_pct": 80.36,
+      "bpw": 4.5
+    },
+    {
+      "band": "Warm (35-70% -> IQ3_XXS / 3.1 bpw)",
+      "experts": 8602,
+      "activation_pct": 18.04,
+      "bpw": 3.1
+    },
+    {
+      "band": "Cold (70-100% -> IQ2_XS / 2.3 bpw)",
+      "experts": 7373,
+      "activation_pct": 1.61,
+      "bpw": 2.3
+    }
+  ],
+  "effective_bpw": 3.35
+}
+{
+  "n_layer": 48,
+  "n_expert": 512,
+  "n_expert_used": 10,
+  "total_pairs": 24576,
+  "total_host_gib": 46.838,
+  "sample_tokens": 6150,
+  "unique_seen_pairs": 23128,
+  "vram_curve": [
+    {
+      "vram_gib": 8.0,
+      "slots": 4197,
+      "expert_pct": 17.08,
+      "static_hit_pct": 56.1,
+      "disjoint_ram_gib": 38.84
+    },
+    {
+      "vram_gib": 12.0,
+      "slots": 6296,
+      "expert_pct": 25.62,
+      "static_hit_pct": 69.52,
+      "disjoint_ram_gib": 34.84
+    },
+    {
+      "vram_gib": 16.0,
+      "slots": 8395,
+      "expert_pct": 34.16,
+      "static_hit_pct": 79.53,
+      "disjoint_ram_gib": 30.84
+    },
+    {
+      "vram_gib": 20.0,
+      "slots": 10493,
+      "expert_pct": 42.7,
+      "static_hit_pct": 86.97,
+      "disjoint_ram_gib": 26.84
+    },
+    {
+      "vram_gib": 22.0,
+      "slots": 11543,
+      "expert_pct": 46.97,
+      "static_hit_pct": 89.88,
+      "disjoint_ram_gib": 24.84
+    },
+    {
+      "vram_gib": 24.0,
+      "slots": 12592,
+      "expert_pct": 51.24,
+      "static_hit_pct": 92.3,
+      "disjoint_ram_gib": 22.84
+    }
+  ],
+  "mixed_quant_bands": [
+    {
+      "band": "Hot (top 35% -> Q4_K / 4.5 bpw)",
+      "experts": 8601,
+      "activation_pct": 80.36,
+      "bpw": 4.5
+    },
+    {
+      "band": "Warm (35-70% -> IQ3_XXS / 3.1 bpw)",
+      "experts": 8602,
+      "activation_pct": 18.04,
+      "bpw": 3.1
+    },
+    {
+      "band": "Cold (70-100% -> IQ2_XS / 2.3 bpw)",
+      "experts": 7373,
+      "activation_pct": 1.61,
+      "bpw": 2.3
+    }
+  ],
+  "effective_bpw": 3.35
+}
+{
+  "n_layer": 48,
+  "n_expert": 512,
+  "n_expert_used": 10,
+  "total_pairs": 24576,
+  "total_host_gib": 46.838,
+  "sample_tokens": 6150,
+  "unique_seen_pairs": 23128,
+  "vram_curve": [
+    {
+      "vram_gib": 8.0,
+      "slots": 4197,
+      "expert_pct": 17.08,
+      "static_hit_pct": 56.1,
+      "disjoint_ram_gib": 38.84
+    },
+    {
+      "vram_gib": 12.0,
+      "slots": 6296,
+      "expert_pct": 25.62,
+      "static_hit_pct": 69.52,
+      "disjoint_ram_gib": 34.84
+    },
+    {
+      "vram_gib": 16.0,
+      "slots": 8395,
+      "expert_pct": 34.16,
+      "static_hit_pct": 79.53,
+      "disjoint_ram_gib": 30.84
+    },
+    {
+      "vram_gib": 20.0,
+      "slots": 10493,
+      "expert_pct": 42.7,
+      "static_hit_pct": 86.97,
+      "disjoint_ram_gib": 26.84
+    },
+    {
+      "vram_gib": 22.0,
+      "slots": 11543,
+      "expert_pct": 46.97,
+      "static_hit_pct": 89.88,
+      "disjoint_ram_gib": 24.84
+    },
+    {
+      "vram_gib": 24.0,
+      "slots": 12592,
+      "expert_pct": 51.24,
+      "static_hit_pct": 92.3,
+      "disjoint_ram_gib": 22.84
+    }
+  ],
+  "mixed_quant_bands": [
+    {
+      "band": "Hot (top 35% -> Q4_K / 4.5 bpw)",
+      "experts": 8601,
+      "activation_pct": 80.36,
+      "bpw": 4.5
+    },
+    {
+      "band": "Warm (35-70% -> IQ3_XXS / 3.1 bpw)",
+      "experts": 8602,
+      "activation_pct": 18.04,
+      "bpw": 3.1
+    },
+    {
+      "band": "Cold (70-100% -> IQ2_XS / 2.3 bpw)",
+      "experts": 7373,
+      "activation_pct": 1.61,
+      "bpw": 2.3
+    }
+  ],
+  "effective_bpw": 3.35
+}
+{
+  "n_layer": 48,
+  "n_expert": 512,
+  "n_expert_used": 10,
+  "total_pairs": 24576,
+  "total_host_gib": 46.838,
+  "sample_tokens": 6150,
+  "unique_seen_pairs": 23128,
+  "vram_curve": [
+    {
+      "vram_gib": 8.0,
+      "slots": 4197,
+      "expert_pct": 17.08,
+      "static_hit_pct": 56.1,
+      "disjoint_ram_gib": 38.84
+    },
+    {
+      "vram_gib": 12.0,
+      "slots": 6296,
+      "expert_pct": 25.62,
+      "static_hit_pct": 69.52,
+      "disjoint_ram_gib": 34.84
+    },
+    {
+      "vram_gib": 16.0,
+      "slots": 8395,
+      "expert_pct": 34.16,
+      "static_hit_pct": 79.53,
+      "disjoint_ram_gib": 30.84
+    },
+    {
+      "vram_gib": 20.0,
+      "slots": 10493,
+      "expert_pct": 42.7,
+      "static_hit_pct": 86.97,
+      "disjoint_ram_gib": 26.84
+    },
+    {
+      "vram_gib": 22.0,
+      "slots": 11543,
+      "expert_pct": 46.97,
+      "static_hit_pct": 89.88,
+      "disjoint_ram_gib": 24.84
+    },
+    {
+      "vram_gib": 24.0,
+      "slots": 12592,
+      "expert_pct": 51.24,
+      "static_hit_pct": 92.3,
+      "disjoint_ram_gib": 22.84
+    }
+  ],
+  "mixed_quant_bands": [
+    {
+      "band": "Hot (top 35% -> Q4_K / 4.5 bpw)",
+      "experts": 8601,
+      "activation_pct": 80.36,
+      "bpw": 4.5
+    },
+    {
+      "band": "Warm (35-70% -> IQ3_XXS / 3.1 bpw)",
+      "experts": 8602,
+      "activation_pct": 18.04,
+      "bpw": 3.1
+    },
+    {
+      "band": "Cold (70-100% -> IQ2_XS / 2.3 bpw)",
+      "experts": 7373,
+      "activation_pct": 1.61,
+      "bpw": 2.3
+    }
+  ],
+  "effective_bpw": 3.35
+}
+{
+  "n_layer": 48,
+  "n_expert": 512,
+  "n_expert_used": 10,
+  "total_pairs": 24576,
+  "total_host_gib": 46.838,
+  "sample_tokens": 6150,
+  "unique_seen_pairs": 23128,
+  "vram_curve": [
+    {
+      "vram_gib": 8.0,
+      "slots": 4197,
+      "expert_pct": 17.08,
+      "static_hit_pct": 56.1,
+      "disjoint_ram_gib": 38.84
+    },
+    {
+      "vram_gib": 12.0,
+      "slots": 6296,
+      "expert_pct": 25.62,
+      "static_hit_pct": 69.52,
+      "disjoint_ram_gib": 34.84
+    },
+    {
+      "vram_gib": 16.0,
+      "slots": 8395,
+      "expert_pct": 34.16,
+      "static_hit_pct": 79.53,
+      "disjoint_ram_gib": 30.84
+    },
+    {
+      "vram_gib": 20.0,
+      "slots": 10493,
+      "expert_pct": 42.7,
+      "static_hit_pct": 86.97,
+      "disjoint_ram_gib": 26.84
+    },
+    {
+      "vram_gib": 22.0,
+      "slots": 11543,
+      "expert_pct": 46.97,
+      "static_hit_pct": 89.88,
+      "disjoint_ram_gib": 24.84
+    },
+    {
+      "vram_gib": 24.0,
+      "slots": 12592,
+      "expert_pct": 51.24,
+      "static_hit_pct": 92.3,
+      "disjoint_ram_gib": 22.84
+    }
+  ],
+  "mixed_quant_bands": [
+    {
+      "band": "Hot (top 35% -> Q4_K / 4.5 bpw)",
+      "experts": 8601,
+      "activation_pct": 80.36,
+      "bpw": 4.5
+    },
+    {
+      "band": "Warm (35-70% -> IQ3_XXS / 3.1 bpw)",
+      "experts": 8602,
+      "activation_pct": 18.04,
+      "bpw": 3.1
+    },
+    {
+      "band": "Cold (70-100% -> IQ2_XS / 2.3 bpw)",
+      "experts": 7373,
+      "activation_pct": 1.61,
+      "bpw": 2.3
+    }
+  ],
+  "effective_bpw": 3.35
+}

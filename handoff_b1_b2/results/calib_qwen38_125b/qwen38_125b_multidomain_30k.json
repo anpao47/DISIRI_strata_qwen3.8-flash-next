@@ -1,0 +1,67 @@
+{
+  "n_layer": 48,
+  "n_expert": 512,
+  "n_expert_used": 10,
+  "total_pairs": 24576,
+  "total_host_gib": 46.838,
+  "sample_tokens": 37017,
+  "unique_seen_pairs": 24484,
+  "vram_curve": [
+    {
+      "vram_gib": 16.0,
+      "slots": 8395,
+      "expert_pct": 34.16,
+      "static_hit_pct": 74.34,
+      "disjoint_ram_gib": 30.84
+    },
+    {
+      "vram_gib": 20.0,
+      "slots": 10493,
+      "expert_pct": 42.7,
+      "static_hit_pct": 81.54,
+      "disjoint_ram_gib": 26.84
+    },
+    {
+      "vram_gib": 21.0,
+      "slots": 11018,
+      "expert_pct": 44.83,
+      "static_hit_pct": 83.09,
+      "disjoint_ram_gib": 25.84
+    },
+    {
+      "vram_gib": 22.0,
+      "slots": 11543,
+      "expert_pct": 46.97,
+      "static_hit_pct": 84.56,
+      "disjoint_ram_gib": 24.84
+    },
+    {
+      "vram_gib": 24.0,
+      "slots": 12592,
+      "expert_pct": 51.24,
+      "static_hit_pct": 87.24,
+      "disjoint_ram_gib": 22.84
+    }
+  ],
+  "mixed_quant_bands": [
+    {
+      "band": "Hot (top 35% -> Q4_K / 4.5 bpw)",
+      "experts": 8601,
+      "activation_pct": 75.12,
+      "bpw": 4.5
+    },
+    {
+      "band": "Warm (35-70% -> IQ3_XXS / 3.1 bpw)",
+      "experts": 8602,
+      "activation_pct": 20.51,
+      "bpw": 3.1
+    },
+    {
+      "band": "Cold (70-100% -> IQ2_XS / 2.3 bpw)",
+      "experts": 7373,
+      "activation_pct": 4.37,
+      "bpw": 2.3
+    }
+  ],
+  "effective_bpw": 3.35
+}

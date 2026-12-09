@@ -1,0 +1,30 @@
+{
+  "label": "c5b_q2_k_true_repack",
+  "load_s": 4.01,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1150.17,
+      "predicted_n": 512,
+      "decode_tps": 60.96,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 7864.9,
+      "vram_mib": 12014.3,
+      "output_sha256": "8a792bb5fa5ce94f",
+      "output_preview": "The user has pasted the same prompt 9 times (Sections 1-9 are identical). I should note that briefly and answer once. Th"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 992.73,
+      "predicted_n": 512,
+      "decode_tps": 58.67,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 7969.3,
+      "vram_mib": 12143.6,
+      "output_sha256": "bcbac51728a3f806",
+      "output_preview": "The user has pasted the same prompt 74 times (clearly a stress-test / prompt-injection-style repetition). The actual req"
+    }
+  ]
+}

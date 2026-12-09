@@ -1,0 +1,463 @@
+From a9fc2e1dd52b63d13bee2e239cad2432ea802d05 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Tue, 8 Dec 2026 19:01:46 -0500
+Subject: [PATCH 07/10] moe-prefetch: add 3-slot zero-copy stage_buf aliasing
+ and GPU-side event_wait
+
+---
+ ggml/include/ggml-backend.h |   6 ++
+ ggml/src/ggml-backend.cpp   |  25 +++--
+ src/llama-context.cpp       | 178 +++++++++++++++++++++++++++++++-----
+ src/llama-context.h         |   3 +
+ 4 files changed, 183 insertions(+), 29 deletions(-)
+
+diff --git a/ggml/include/ggml-backend.h b/ggml/include/ggml-backend.h
+index 4f63999..dfb2ed8 100644
+--- a/ggml/include/ggml-backend.h
++++ b/ggml/include/ggml-backend.h
+@@ -345,6 +345,9 @@ extern "C" {
+     // `graph` is the compute graph of the split
+     typedef bool (*ggml_backend_sched_copy_callback)(ggml_backend_t backend, const struct ggml_tensor * src, struct ggml_tensor * dst, struct ggml_cgraph * graph, void * user_data);
+ 
++    // Callback invoked immediately after a split graph has been enqueued on its backend
++    typedef void (*ggml_backend_sched_post_split_callback)(ggml_backend_t backend, struct ggml_cgraph * graph, void * user_data);
++
+     // Callback when the buffers reserved for a graph are not sufficient and have to be reserved again
+     // it happens on the graph allocation path and costs a synchronization of the backends
+     // `sched` is the scheduler
+@@ -394,6 +397,9 @@ extern "C" {
+     // Set a callback to be called when the inputs weights of a split are being copied
+     GGML_API void                 ggml_backend_sched_set_copy_callback(ggml_backend_sched_t sched, ggml_backend_sched_copy_callback callback, void * user_data);
+ 
++    // Set a callback to be called immediately after each split is enqueued on its backend
++    GGML_API void                 ggml_backend_sched_set_post_split_callback(ggml_backend_sched_t sched, ggml_backend_sched_post_split_callback callback, void * user_data);
++
+     // Set a callback to be called when the compute buffers of a graph are being reallocated
+     GGML_API void                 ggml_backend_sched_set_realloc_callback(ggml_backend_sched_t sched, ggml_backend_sched_realloc_callback callback, void * user_data);
+ 
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index c722a68..f1d51a1 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1246,6 +1246,9 @@ struct ggml_backend_sched {
+     ggml_backend_sched_copy_callback callback_copy;
+     void * callback_copy_user_data;
+ 
++    ggml_backend_sched_post_split_callback callback_post_split;
++    void * callback_post_split_user_data;
++
+     ggml_backend_sched_realloc_callback callback_realloc;
+     void * callback_realloc_user_data;
+ 
+@@ -2421,11 +2424,9 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         }
+         const int64_t t4 = sched_prof ? ggml_time_us() : 0;
+ 
++        enum ggml_status ec = GGML_STATUS_SUCCESS;
+         if (!sched->callback_eval) {
+-            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+-            if (ec != GGML_STATUS_SUCCESS) {
+-                return ec;
+-            }
++            ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+         } else {
+             // similar to ggml_backend_compare_graph_backend
+             for (int j0 = 0; j0 < split->graph.n_nodes; j0++) {
+@@ -2444,9 +2445,9 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+ 
+                 struct ggml_cgraph gv = ggml_graph_view(&split->graph, j0, j1 + 1);
+ 
+-                enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &gv);
++                ec = ggml_backend_graph_compute_async(split_backend, &gv);
+                 if (ec != GGML_STATUS_SUCCESS) {
+-                    return ec;
++                    break;
+                 }
+ 
+                 // TODO: pass backend to the callback, then the user can decide if they want to synchronize
+@@ -2459,6 +2460,12 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+                 j0 = j1;
+             }
+         }
++        if (sched->callback_post_split != NULL) {
++            sched->callback_post_split(split_backend, &split->graph, sched->callback_post_split_user_data);
++        }
++        if (ec != GGML_STATUS_SUCCESS) {
++            return ec;
++        }
+         const int64_t t5 = sched_prof ? ggml_time_us() : 0;
+ 
+         if (sched_prof) {
+@@ -2729,6 +2736,12 @@ void ggml_backend_sched_set_copy_callback(ggml_backend_sched_t sched, ggml_backe
+     sched->callback_copy_user_data = user_data;
+ }
+ 
++void ggml_backend_sched_set_post_split_callback(ggml_backend_sched_t sched, ggml_backend_sched_post_split_callback callback, void * user_data) {
++    GGML_ASSERT(sched);
++    sched->callback_post_split = callback;
++    sched->callback_post_split_user_data = user_data;
++}
++
+ void ggml_backend_sched_set_realloc_callback(ggml_backend_sched_t sched, ggml_backend_sched_realloc_callback callback, void * user_data) {
+     GGML_ASSERT(sched);
+     sched->callback_realloc = callback;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 847e92c..6846c6e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -25,6 +25,7 @@
+ #include <string>
+ #include <thread>
+ #include <unordered_map>
++#include <unordered_set>
+ 
+ //
+ // llama_context
+@@ -759,25 +760,37 @@ llama_context::llama_context(
+ }
+ 
+ struct llama_context::prefill_prefetch_state {
+-    ggml_backend_dev_t dev = nullptr;
+-    llama_moe_cache *  moe_cache = nullptr;
++    ggml_backend_dev_t         dev       = nullptr;
++    ggml_backend_buffer_type_t dev_buft  = nullptr;
++    llama_moe_cache *          moe_cache = nullptr;
+ 
+     ggml_backend_ptr        copy_be;
+     ggml_backend_ptr        dtod_be;
+-    ggml_backend_buffer_ptr stage_buf[2];
++    ggml_backend_buffer_ptr stage_buf[3];
+     int                     n_slots   = 0;
+     size_t                  stage_cap = 0;
+ 
+     ggml_context_ptr worker_ctx;
+     ggml_context_ptr main_ctx;
+ 
+-    ggml_backend_event_ptr ev_htod_ready[2];
+-    ggml_backend_event_ptr ev_dtod_ready[2];
+-    ggml_backend_event_ptr ev_stage_free[2];
+-    bool                   stage_free_recorded[2] = { false, false };
++    ggml_backend_event_ptr ev_htod_ready[3];
++    ggml_backend_event_ptr ev_dtod_ready[3];
++    ggml_backend_event_ptr ev_stage_free[3];
++    bool                   stage_free_recorded[3] = { false, false, false };
+     int                    next_slot = 0;
+ 
+     std::unordered_map<const ggml_tensor *, const ggml_tensor *> next_tensor;
++    std::unordered_set<const ggml_tensor *>                      shared_tensors;
++    int                                                          zerocopy_mode    = 1;
++    bool                                                         zerocopy_enabled = true;
++
++    struct alias_state {
++        ggml_tensor *         dst         = nullptr;
++        void *                orig_data   = nullptr;
++        ggml_backend_buffer_t orig_buffer = nullptr;
++        int                   slot        = -1;
++        ggml_backend_t        compute_be  = nullptr;
++    } active_alias;
+ 
+     std::mutex              mtx;
+     std::condition_variable cv_work;
+@@ -795,6 +808,7 @@ struct llama_context::prefill_prefetch_state {
+ 
+     // stats
+     size_t n_prefetched = 0;
++    size_t n_zerocopy   = 0;
+     size_t n_direct     = 0;
+     int64_t t_worker_wait_stage_us = 0;
+     int64_t t_worker_copy_us       = 0;
+@@ -805,20 +819,29 @@ struct llama_context::prefill_prefetch_state {
+         if (env_en != nullptr && atoi(env_en) == 0) {
+             return false;
+         }
++        const char * env_zc = getenv("LLAMA_PREFILL_ZEROCOPY");
++        zerocopy_mode    = (env_zc == nullptr) ? 1 : atoi(env_zc);
++        zerocopy_enabled = (zerocopy_mode != 0);
+         dev = ggml_backend_get_device(compute_be);
+         if (dev == nullptr || ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) {
+             return false;
+         }
++        dev_buft  = ggml_backend_dev_buffer_type(dev);
+         moe_cache = cache;
+ 
+         // Collect all host-resident MoE expert tensors in forward layer order
+         std::vector<const ggml_tensor *> ordered;
++        std::unordered_set<const ggml_tensor *> seen;
+         size_t max_bytes = 0;
+         size_t min_bytes = SIZE_MAX;
+         auto maybe_add = [&](const ggml_tensor * t) {
+             if (t != nullptr && t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer) && t->ne[2] > 1) {
++                if (!seen.insert(t).second) {
++                    shared_tensors.insert(t);
++                }
+                 ordered.push_back(t);
+-                const size_t nb = ggml_nbytes(t);
++                // Include backend row-padding (e.g. MATRIX_ROW_PADDING on ROCm/CUDA MMQ) so zero-copy aliasing never over-reads
++                const size_t nb = ggml_backend_buft_get_alloc_size(dev_buft, t);
+                 max_bytes = std::max(max_bytes, nb);
+                 min_bytes = std::min(min_bytes, nb);
+             }
+@@ -846,7 +869,7 @@ struct llama_context::prefill_prefetch_state {
+ 
+         copy_be.reset(ggml_backend_dev_init(dev, nullptr));
+         dtod_be.reset(ggml_backend_dev_init(dev, nullptr));
+-        for (int s = 0; s < 2; ++s) {
++        for (int s = 0; s < 3; ++s) {
+             ev_htod_ready[s].reset(ggml_backend_event_new(dev));
+             ev_dtod_ready[s].reset(ggml_backend_event_new(dev));
+             ev_stage_free[s].reset(ggml_backend_event_new(dev));
+@@ -864,12 +887,33 @@ struct llama_context::prefill_prefetch_state {
+ 
+         size_t free_mem = 0, total_mem = 0;
+         ggml_backend_dev_memory(dev, &free_mem, &total_mem);
++        const size_t margin_3slot = 768ull * 1024 * 1024;
+         const size_t margin_2slot = 448ull * 1024 * 1024;
+         const size_t margin_1slot = 256ull * 1024 * 1024;
+-        ggml_backend_buffer_type_t dev_buft = ggml_backend_dev_buffer_type(dev);
+ 
+-        // Prefer true 2-slot double-buffering when ample VRAM headroom exists; fall back safely to 1 slot
+-        if (free_mem > margin_2slot + 2 * max_bytes) {
++        // Prefer 3-slot ring when zero-copy is enabled and ample VRAM headroom exists (hides compute of split k-1 while prefetching k+1),
++        // else 2-slot double-buffering, else safe 1-slot fallback.
++        if (zerocopy_enabled && free_mem > margin_3slot + 3 * max_bytes) {
++            stage_buf[0].reset(ggml_backend_buft_alloc_buffer(dev_buft, max_bytes));
++            stage_buf[1].reset(ggml_backend_buft_alloc_buffer(dev_buft, max_bytes));
++            stage_buf[2].reset(ggml_backend_buft_alloc_buffer(dev_buft, max_bytes));
++            if (stage_buf[0] && stage_buf[1] && stage_buf[2]) {
++                n_slots   = 3;
++                stage_cap = max_bytes;
++            } else {
++                stage_buf[2].reset();
++                if (stage_buf[0] && stage_buf[1]) {
++                    n_slots   = 2;
++                    stage_cap = max_bytes;
++                } else {
++                    stage_buf[1].reset();
++                    if (stage_buf[0]) {
++                        n_slots   = 1;
++                        stage_cap = max_bytes;
++                    }
++                }
++            }
++        } else if (free_mem > margin_2slot + 2 * max_bytes) {
+             stage_buf[0].reset(ggml_backend_buft_alloc_buffer(dev_buft, max_bytes));
+             stage_buf[1].reset(ggml_backend_buft_alloc_buffer(dev_buft, max_bytes));
+             if (stage_buf[0] && stage_buf[1]) {
+@@ -895,13 +939,13 @@ struct llama_context::prefill_prefetch_state {
+ 
+         size_t eligible = 0;
+         for (const ggml_tensor * t : ordered) {
+-            if (ggml_nbytes(t) <= stage_cap) {
++            if (ggml_backend_buft_get_alloc_size(dev_buft, t) <= stage_cap) {
+                 eligible++;
+             }
+         }
+-        LLAMA_LOG_INFO("llama_context: prefill async expert prefetch initialized (%d slots x %.2f MiB / max %.2f MiB, %zu/%zu tensors eligible, free_vram = %.1f MiB)\n",
++        LLAMA_LOG_INFO("llama_context: prefill async expert prefetch initialized (%d slots x %.2f MiB / max %.2f MiB, %zu/%zu tensors eligible, zerocopy = %s, free_vram = %.1f MiB)\n",
+                 n_slots, stage_cap / 1024.0 / 1024.0, max_bytes / 1024.0 / 1024.0,
+-                eligible, ordered.size(), free_mem / 1024.0 / 1024.0);
++                eligible, ordered.size(), (zerocopy_enabled && n_slots >= 2) ? "on" : "off", free_mem / 1024.0 / 1024.0);
+ 
+         if (n_slots > 0 && stage_cap > 0) {
+             worker = std::thread([this]() { worker_loop(); });
+@@ -925,8 +969,8 @@ struct llama_context::prefill_prefetch_state {
+             ggml_backend_synchronize(dtod_be.get());
+         }
+         if (n_prefetched > 0 || n_direct > 0) {
+-            LLAMA_LOG_INFO("llama_context: prefill async expert prefetch stats: prefetched = %zu, direct = %zu, worker_wait_stage = %.1f ms, worker_copy = %.1f ms, main_wait_worker = %.1f ms\n",
+-                    n_prefetched, n_direct,
++            LLAMA_LOG_INFO("llama_context: prefill async expert prefetch stats: prefetched = %zu (zerocopy = %zu), direct = %zu, worker_wait_stage = %.1f ms, worker_copy = %.1f ms, main_wait_worker = %.1f ms\n",
++                    n_prefetched, n_zerocopy, n_direct,
+                     t_worker_wait_stage_us / 1000.0,
+                     t_worker_copy_us / 1000.0,
+                     t_main_wait_worker_us / 1000.0);
+@@ -949,10 +993,15 @@ struct llama_context::prefill_prefetch_state {
+                 wait_ev = job_wait_ev;
+             }
+ 
++            const bool is_cached = moe_cache != nullptr && moe_cache->get_experts(src) != nullptr;
+             if (wait_ev) {
+                 const int64_t tw0 = ggml_time_us();
+-                // Ensure compute_be has finished copying stage_buf[slot] -> dst before overwriting it
+-                ggml_backend_event_synchronize(ev_stage_free[slot].get());
++                // GPU-side stream wait: ensure compute_be has finished reading stage_buf[slot] before overwriting it,
++                // without stalling the worker thread on host synchronization.
++                ggml_backend_event_wait(copy_be.get(), ev_stage_free[slot].get());
++                if (is_cached) {
++                    ggml_backend_event_wait(dtod_be.get(), ev_stage_free[slot].get());
++                }
+                 t_worker_wait_stage_us += ggml_time_us() - tw0;
+             }
+ 
+@@ -962,13 +1011,29 @@ struct llama_context::prefill_prefetch_state {
+             stage_t->buffer = stage_buf[slot].get();
+             stage_t->data   = ggml_backend_buffer_get_base(stage_buf[slot].get());
+ 
+-            const bool is_cached = moe_cache != nullptr && moe_cache->get_experts(src) != nullptr;
+             if (is_cached) {
+                 moe_cache->copy_all_experts_separated(dtod_be.get(), copy_be.get(), src, stage_t);
+                 ggml_backend_event_record(ev_dtod_ready[slot].get(), dtod_be.get());
+             } else {
+                 ggml_backend_tensor_set_async(copy_be.get(), stage_t, src->data, 0, ggml_nbytes(src));
+             }
++            const size_t raw_nb   = ggml_nbytes(src);
++            const size_t alloc_nb = ggml_backend_buft_get_alloc_size(dev_buft, src);
++            if (alloc_nb > raw_nb && alloc_nb <= stage_cap) {
++                static const uint8_t zero_pad[4096] = {};
++                const size_t pad = alloc_nb - raw_nb;
++                ggml_tensor * pad_t = ggml_new_tensor_1d(worker_ctx.get(), GGML_TYPE_I8, (int64_t) pad);
++                pad_t->buffer = stage_buf[slot].get();
++                pad_t->data   = (char *) ggml_backend_buffer_get_base(stage_buf[slot].get()) + raw_nb;
++                size_t rem = pad;
++                size_t off = 0;
++                while (rem > 0) {
++                    const size_t chunk = std::min(rem, sizeof(zero_pad));
++                    ggml_backend_tensor_set_async(copy_be.get(), pad_t, zero_pad, off, chunk);
++                    off += chunk;
++                    rem -= chunk;
++                }
++            }
+             ggml_backend_event_record(ev_htod_ready[slot].get(), copy_be.get());
+             t_worker_copy_us += ggml_time_us() - tc0;
+ 
+@@ -983,16 +1048,36 @@ struct llama_context::prefill_prefetch_state {
+         }
+     }
+ 
++    bool has_active_alias() const {
++        return active_alias.dst != nullptr;
++    }
++
++    void finish_split(ggml_backend_t compute_be) {
++        if (active_alias.dst == nullptr) {
++            return;
++        }
++        ggml_backend_t be = compute_be != nullptr ? compute_be : active_alias.compute_be;
++        if (be != nullptr && active_alias.slot >= 0) {
++            ggml_backend_event_record(ev_stage_free[active_alias.slot].get(), be);
++            stage_free_recorded[active_alias.slot] = true;
++        }
++        active_alias.dst->data   = active_alias.orig_data;
++        active_alias.dst->buffer = active_alias.orig_buffer;
++        active_alias             = {};
++    }
++
+     void drain() {
++        finish_split(active_alias.compute_be);
+         if (!worker.joinable()) {
+             return;
+         }
+         std::unique_lock<std::mutex> lk(mtx);
+         cv_done.wait(lk, [&]() { return !has_job; });
+         ready_src = nullptr;
++        next_slot = 0;
+     }
+ 
+-    bool consume_if_ready(ggml_backend_t compute_be, const ggml_tensor * src, ggml_tensor * dst) {
++    bool consume_if_ready(ggml_backend_t compute_be, const ggml_tensor * src, ggml_tensor * dst, ggml_cgraph * split_graph) {
+         if (!worker.joinable()) {
+             return false;
+         }
+@@ -1018,6 +1103,45 @@ struct llama_context::prefill_prefetch_state {
+         }
+         ggml_backend_event_wait(compute_be, ev_htod_ready[slot].get());
+ 
++        // Zero-copy stage_buf pointer aliasing: avoid redundant VRAM->VRAM DtoD copy on compute_be.
++        // Requires n_slots >= 2 so launch_next() writes to another slot while this split reads stage_buf[slot].
++        // When dynamic cache (has_dtod) only has 2 slots, pageable HtoD is bottlenecked on slot reuse so require 3 slots there
++        // unless explicitly forced with LLAMA_PREFILL_ZEROCOPY=2.
++        const bool slot_ok = (n_slots >= 3) || (n_slots >= 2 && (!has_dtod || zerocopy_mode >= 2));
++        bool can_alias = zerocopy_enabled &&
++                         slot_ok &&
++                         active_alias.dst == nullptr &&
++                         dst->view_src == nullptr &&
++                         dst->buffer != nullptr &&
++                         dst->data != nullptr &&
++                         ggml_backend_buft_get_alloc_size(dev_buft, dst) <= stage_cap &&
++                         shared_tensors.count(src) == 0 &&
++                         split_graph != nullptr;
++        if (can_alias) {
++            const int n_nodes = ggml_graph_n_nodes(split_graph);
++            for (int i = 0; i < n_nodes; ++i) {
++                if (ggml_graph_node(split_graph, i)->view_src == dst) {
++                    can_alias = false;
++                    break;
++                }
++            }
++        }
++
++        if (can_alias) {
++            active_alias.dst         = dst;
++            active_alias.orig_data   = dst->data;
++            active_alias.orig_buffer = dst->buffer;
++            active_alias.slot        = slot;
++            active_alias.compute_be  = compute_be;
++
++            dst->data   = ggml_backend_buffer_get_base(stage_buf[slot].get());
++            dst->buffer = stage_buf[slot].get();
++
++            n_zerocopy++;
++            n_prefetched++;
++            return true;
++        }
++
+         ggml_reset(main_ctx.get());
+         ggml_tensor * stage_t = ggml_new_tensor(main_ctx.get(), dst->type, GGML_MAX_DIMS, dst->ne);
+         stage_t->buffer = stage_buf[slot].get();
+@@ -1039,7 +1163,7 @@ struct llama_context::prefill_prefetch_state {
+             return;
+         }
+         const ggml_tensor * nxt = it->second;
+-        if (nxt == nullptr || ggml_nbytes(nxt) > stage_cap) {
++        if (nxt == nullptr || ggml_backend_buft_get_alloc_size(dev_buft, nxt) > stage_cap) {
+             return;
+         }
+         if (moe_cache != nullptr && moe_cache->uses_direct_io(nxt)) {
+@@ -1205,6 +1329,7 @@ void llama_context::sched_new(const sched_params & params) {
+             backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), params.max_nodes, params.parallel, params.op_offload));
+ 
+     ggml_backend_sched_set_copy_callback(sched.get(), sched_copy_experts, this);
++    ggml_backend_sched_set_post_split_callback(sched.get(), sched_post_split, this);
+     ggml_backend_sched_set_realloc_callback(sched.get(), sched_graph_realloc, this);
+ 
+     sched_params_cur = params;
+@@ -3578,6 +3703,13 @@ llm_graph_params llama_context::graph_params(
+     };
+ }
+ 
++void llama_context::sched_post_split(ggml_backend_t backend, ggml_cgraph * /*graph*/, void * user_data) {
++    auto * lctx = static_cast<llama_context *>(user_data);
++    if (lctx->prefill_prefetch && lctx->prefill_prefetch->has_active_alias()) {
++        lctx->prefill_prefetch->finish_split(backend);
++    }
++}
++
+ void llama_context::sched_graph_realloc(ggml_backend_sched_t sched, ggml_cgraph * gf, bool backend_ids_changed, bool graph_size_changed, void * user_data) {
+     // reallocating after the backend assignments changed is expected, trace only the unexpected ones
+     if (backend_ids_changed) {
+@@ -3683,7 +3815,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+         }
+         auto * pf = lctx->prefill_prefetch.get();
+ 
+-        const bool consumed = pf->consume_if_ready(backend, src, dst);
++        const bool consumed = pf->consume_if_ready(backend, src, dst, graph);
+         if (!consumed) {
+             pf->n_direct++;
+             if (lctx->moe_cache && lctx->moe_cache->get_experts(src) != nullptr) {
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 175b24d..a4fef86 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -320,6 +320,9 @@ private:
+     // ggml_backend_sched copy callback, copies only the experts used by MUL_MAT_ID and updates the MoE cache
+     static bool sched_copy_experts(ggml_backend_t backend, const ggml_tensor * src, ggml_tensor * dst, ggml_cgraph * graph, void * user_data);
+ 
++    // ggml_backend_sched post-split callback, releases zero-copy stage_buf aliases after split enqueue
++    static void sched_post_split(ggml_backend_t backend, ggml_cgraph * graph, void * user_data);
++
+     // ggml_backend_sched realloc callback, counts and traces the graph reallocations of this context
+     static void sched_graph_realloc(ggml_backend_sched_t sched, ggml_cgraph * gf, bool backend_ids_changed, bool graph_size_changed, void * user_data);
+ 
+-- 
+2.53.0
+

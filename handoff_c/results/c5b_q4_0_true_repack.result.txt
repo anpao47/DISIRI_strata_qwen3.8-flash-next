@@ -1,0 +1,30 @@
+{
+  "label": "c5b_q4_0_true_repack",
+  "load_s": 11.53,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1238.97,
+      "predicted_n": 512,
+      "decode_tps": 59.66,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 12197.1,
+      "vram_mib": 12014.5,
+      "output_sha256": "4cdf4c415663767a",
+      "output_preview": "The user has repeated the same prompt 9 times (Sections 1-9 are identical). They want a clear, structured technical summ"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1076.92,
+      "predicted_n": 512,
+      "decode_tps": 57.84,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 12301.0,
+      "vram_mib": 12143.9,
+      "output_sha256": "13075c6796362a39",
+      "output_preview": "The user has pasted the same prompt 74 times (clearly a stress-test / repetition artifact). The actual request: a clear,"
+    }
+  ]
+}

@@ -1,0 +1,195 @@
+{
+  "created_at": "2026-12-08T16:42:00-05:00",
+  "updated_at": "2026-12-08T18:22:00-05:00",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t, dual-CCD Zen 5, AVX-512/VNNI/BF16)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, 640 GB/s, PCIe 5.0 x16 @ 32.0 GT/s)",
+    "ram_usable_gib": 59.2,
+    "ddr5_bios_profile": "EXPO I",
+    "ddr5_peak_read_bw_gbs": 74.66,
+    "pcie5_pinned_htod_gbs": 51.40,
+    "pcie5_contiguous_250m_pinned_htod_gbs": 55.93,
+    "pcie5_pageable_htod_gbs": 43.20,
+    "disk_free_gib": 100.0
+  },
+  "software": {
+    "rocm_venv": "/home/asens/Projects/STRATA/.venv",
+    "rocm_version": "7.13.0rc2 (gfx120X-all TheRock prerelease)",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_commit": "8681044",
+    "llama_cpp_previous_anchor": "cd861cf",
+    "llama_cpp_upstream_base": "218c576",
+    "build_hip_dir": "/home/asens/Projects/STRATA/build-hip",
+    "untouched_service": "disiri-llama-server.service (qwen4-opt18-rc1 Vulkan, kept untouched)"
+  },
+  "models": {
+    "qwen38_125b_shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "qwen38_125b_shard2_ple": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+    "qwen38_125b_mtp_shared_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "qwen38_125b_epf1": "/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1",
+    "qwen38_125b_epf1_multidomain": "/home/asens/Projects/STRATA/profiles/qwen38_125b_merged8k.epf1",
+    "qwen4_35b_epf1_multidomain": "/home/asens/Projects/STRATA/profiles/qwen4_35b_multidomain.epf1",
+    "qwen4_35b_q4kxl": "/home/asens/Models/qwen4-35b-a3b/unsloth-ud-q4-k-xl-mtp1207/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+    "qwen4_35b_iq3s": "/home/asens/Models/qwen4-35b-a3b/gsq-rco-iq3-s-mtp1207/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "qwen4_35b_ple": "/home/asens/Models/qwen4-35b-a3b/engram-q8-0-85a5118/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+  },
+  "immutable_control_baseline": {
+    "control_d_decode_mode_22272": {
+      "commit": "cd861cf",
+      "cache_mib": 22272,
+      "prefetch_slots": 1,
+      "prefill_962_tps": 703.43,
+      "prefill_7722_tps": 1056.21,
+      "decode_962_tps": 66.88,
+      "decode_7722_tps": 72.10,
+      "vram_hit_pct": 90.13,
+      "host_rss_gib": 34.50,
+      "vram_mib": 32528.2,
+      "output_sha256_962": "e93e061b8b56d038",
+      "output_sha256_7722": "e9ca984c07b3c09d"
+    },
+    "control_p_prefill_mode_21504": {
+      "commit": "cd861cf",
+      "cache_mib": 21504,
+      "prefetch_slots": 2,
+      "prefill_962_tps": 906.22,
+      "prefill_7722_tps": 1291.32,
+      "decode_962_tps": 61.05,
+      "decode_7722_tps": 69.21,
+      "vram_hit_pct": 90.02,
+      "host_rss_gib": 35.22,
+      "vram_mib": 32468.2,
+      "output_sha256_962": "600bbd9ab9c32aec",
+      "output_sha256_7722": "eba847c33e3c9101"
+    }
+  },
+  "verified_results_b1_b2": {
+    "b1_0_fullpin_probe": {
+      "commit": "cd861cf",
+      "disjoint": 0,
+      "pinned_mib": 47962.50,
+      "pin_spans": 144,
+      "pin_ms": 597.5,
+      "prefill_962_tps": 976.01,
+      "prefill_7722_tps": 1382.59,
+      "decode_962_tps": 62.20,
+      "decode_7722_tps": 70.05,
+      "host_rss_gib": 52.48,
+      "vram_mib": 32416.0,
+      "worker_copy_ms": 190.1,
+      "output_sha256_962": "600bbd9ab9c32aec",
+      "output_sha256_7722": "eba847c33e3c9101",
+      "kept": false,
+      "reason": "Probe only; exceeds 37 GiB Host RSS guardrail"
+    },
+    "b1_1_selective_cold_span_pin": {
+      "disjoint": 1,
+      "pinned_mib": 26683.56,
+      "pin_spans": 17484,
+      "pin_ms": 2042.3,
+      "prefill_962_tps": 893.93,
+      "prefill_7722_tps": 1274.95,
+      "decode_962_tps": 60.36,
+      "decode_7722_tps": 69.33,
+      "host_rss_gib": 35.02,
+      "vram_mib": 32469.6,
+      "worker_copy_ms": 3190.8,
+      "output_sha256_962": "600bbd9ab9c32aec",
+      "output_sha256_7722": "eba847c33e3c9101",
+      "kept": false,
+      "reason": "Reverted: 17,484 KFD registrations + unpinned evicted experts regressed prefill (-1.3%) and added +2.04s load"
+    },
+    "b1_2_microbench_expo1_249m": {
+      "pageable_scattered_118_spans_ms": 7.44,
+      "pageable_1gap_bridged_57_spans_ms": 6.85,
+      "pinned_bounce_memcpy_16t_ms": 15.31,
+      "pinned_bounce_avx512_nt_16t_ms": 10.17,
+      "direct_pinned_scattered_118_spans_ms": 5.25,
+      "direct_pinned_1gap_bridged_57_spans_ms": 5.95,
+      "track_b2_contiguous_pinned_1call_ms": 4.68,
+      "track_b2_contiguous_pinned_gbs": 55.93,
+      "kept": false,
+      "reason": "Bounce staging slower than ROCm pageable HtoD; 1-gap bridging unsafe in DISJOINT=1 and slower when pinned"
+    },
+    "b2_3_qwen4_35b_dualband_40hot": {
+      "commit": "8681044",
+      "hot_quant": "UD-Q4_K_XL (40%, 7.94 GiB VRAM)",
+      "cold_quant": "GSQ-RCO-IQ3_S (60%, 7.35 GiB CPU)",
+      "heldout_static_hit_40_pct": 84.78,
+      "heldout_static_hit_45_pct": 88.15,
+      "prefill_962_unpinned_tps": 2538.39,
+      "prefill_7722_unpinned_tps": 2980.81,
+      "prefill_962_pinned_tps": 2304.94,
+      "prefill_7722_pinned_tps": 2873.69,
+      "decode_962_pinned_tps": 53.11,
+      "decode_7722_pinned_tps": 50.80,
+      "worker_copy_pinned_ms": 9.7,
+      "host_rss_gib": 19.42,
+      "vram_mib": 12319.8,
+      "ppl_eval_2k": 5.9482,
+      "ppl_q4kxl_base": 5.9966,
+      "mean_kld_vs_q4kxl": 0.035138,
+      "mean_kld_reduction_vs_iq3s_pct": -58.5,
+      "median_kld_vs_q4kxl": 0.016983,
+      "same_top1_pct": 91.57,
+      "kept": true
+    },
+    "b2_3_qwen38_125b_dualband_45hot": {
+      "commit": "8681044",
+      "hot_vram_gib": 21.04,
+      "cold_cpu_gib": 25.80,
+      "heldout_static_hit_45_pct": 86.65,
+      "heldout_static_hit_50_pct": 89.77,
+      "pinned_mib": 26416.85,
+      "pin_tensors": 144,
+      "pin_warm_ms": 429.7,
+      "prefill_962_tps": 1085.40,
+      "prefill_7722_tps": 1396.21,
+      "prefill_23342_q4kv_tps": 1298.65,
+      "decode_962_tps": 57.50,
+      "decode_7722_tps": 62.35,
+      "decode_23342_q4kv_tps": 57.41,
+      "host_rss_gib": 27.89,
+      "vram_mib": 32204.2,
+      "worker_copy_ms": 7.0,
+      "mtp_accept_7722": "369/566 (65.2%)",
+      "output_sha256_962": "84eb9bc515888c8c",
+      "output_sha256_7722": "21f0a0c4f46ca9c5",
+      "kept": true
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "b1_0",
+      "title": "Verify GGML_CUDA_REGISTER_HOST=1 / hipHostRegister behavior on Linux ROCm 7.13",
+      "status": "done"
+    },
+    {
+      "id": "b1_1",
+      "title": "Selective cold-span pinning in DISJOINT=1 mode (keep Host RSS <= 37 GiB)",
+      "status": "done"
+    },
+    {
+      "id": "b1_2",
+      "title": "Span coalescing / EXPO-I pinned host gather A/B in copy_all_experts_separated",
+      "status": "done"
+    },
+    {
+      "id": "b2_1",
+      "title": "Wire Dual-Band *_exps_cold into Phase 2C async prefetch + LLAMA_PIN_COLD_EXPERTS=1",
+      "status": "done"
+    },
+    {
+      "id": "b2_2",
+      "title": "Record 30K-60K multi-domain calibration trace & verify >=85% held-out static hit rate",
+      "status": "done"
+    },
+    {
+      "id": "b2_3",
+      "title": "Validate Contiguous Dual-Band on Qwen4-35B-A3B (PPL/KLD/Speed) then scale to 125B Qwen3.8-Flash-Next",
+      "status": "done"
+    }
+  ]
+}

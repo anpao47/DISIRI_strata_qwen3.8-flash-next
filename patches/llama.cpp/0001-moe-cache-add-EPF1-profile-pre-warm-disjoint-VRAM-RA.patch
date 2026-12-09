@@ -1,0 +1,291 @@
+From 6c1bcfcaee9c77959f1bb63e56ac687f9285779e Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Tue, 8 Dec 2026 12:23:54 -0500
+Subject: [PATCH 01/10] moe-cache: add EPF1 profile pre-warm, disjoint VRAM/RAM
+ MADV_DONTNEED, and pin budget override
+
+---
+ src/llama-moe-cache.cpp | 226 +++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 210 insertions(+), 16 deletions(-)
+
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 69995e8..2bb81c6 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -11,6 +11,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <cerrno>
++#include <chrono>
+ #include <cmath>
+ #include <condition_variable>
+ #include <cstdio>
+@@ -30,6 +31,7 @@
+ #endif
+ 
+ #if defined(__linux__)
++#include <sys/mman.h>
+ #include <unistd.h>
+ #elif defined(__APPLE__) && TARGET_OS_IOS
+ #include <fcntl.h>
+@@ -859,6 +861,10 @@ struct moe_cache_pins {
+         ggml_backend_dev_memory(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU), &ram_free, &ram_total);
+         const size_t margin = 4ull*1024*1024*1024;
+         size_t budget       = ram_total/2 > margin ? ram_total/2 - margin : 0;
++        if (const char * env_pin_mib = getenv("LLAMA_MOE_CACHE_PIN_MIB"); env_pin_mib != nullptr && *env_pin_mib != '\0') {
++            const long long req_mib = std::strtoll(env_pin_mib, nullptr, 10);
++            budget = req_mib > 0 ? (size_t) req_mib * 1024ull * 1024ull : 0;
++        }
+ #ifdef _WIN32
+         size_t n_dev = 0;
+         for (const auto & d : model.devices) {
+@@ -1314,22 +1320,42 @@ struct llama_moe_cache::impl {
+         if (!no_alloc) {
+             const auto mappings = model.get_mappings();
+ 
+-            // pin the mmap'd host experts that fit in the pin budget so their uploads use fast DMA
+-            std::map<ggml_backend_reg_t, std::vector<const ggml_tensor *>> reg_experts;
+-            for (const group & g : groups) {
+-                if (g.n_slots == 0) {
+-                    continue;
+-                }
+-                ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(devices[g.id].backend));
+-                auto & experts = reg_experts[reg];
+-                for (int32_t il : g.layers) {
+-                    experts.insert(experts.end(), layers[il].experts.begin(), layers[il].experts.end());
+-                }
++            const char * env_profile  = getenv("LLAMA_MOE_CACHE_PROFILE");
++            const char * env_disjoint = getenv("LLAMA_MOE_CACHE_DISJOINT");
++            const bool disjoint       = env_disjoint != nullptr && atoi(env_disjoint) != 0;
++
++            // Optional EPF1 profile-driven pre-warm: populates VRAM banks with the hottest experts at startup
++            // so decode starts warm and --moe-cache-cpu-share engages from token 1.
++            size_t vram_prewarmed_bytes = 0;
++            if (env_profile != nullptr && *env_profile != '\0') {
++                vram_prewarmed_bytes = prewarm_from_profile(env_profile, mappings, disjoint);
+             }
++
++            // In disjoint mode, whole-tensor pinning would lock VRAM-resident expert pages in RAM as well,
++            // so skip auto-pinning unless LLAMA_MOE_CACHE_PIN_MIB explicitly asks for a positive budget.
++            const char * env_pin_mib = getenv("LLAMA_MOE_CACHE_PIN_MIB");
++            const bool allow_pin = !disjoint || (env_pin_mib != nullptr && std::strtoll(env_pin_mib, nullptr, 10) > 0);
++
+             const size_t mem_before = llama_moe_cache_mem_available();
+             size_t newly_pinned = 0;
+-            for (const auto & [reg, experts] : reg_experts) {
+-                newly_pinned += pins.pin(model, reg, experts, mappings);
++            if (allow_pin) {
++                // pin the mmap'd host experts that fit in the pin budget so their uploads use fast DMA
++                std::map<ggml_backend_reg_t, std::vector<const ggml_tensor *>> reg_experts;
++                for (const group & g : groups) {
++                    if (g.n_slots == 0) {
++                        continue;
++                    }
++                    ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(devices[g.id].backend));
++                    auto & experts = reg_experts[reg];
++                    for (int32_t il : g.layers) {
++                        experts.insert(experts.end(), layers[il].experts.begin(), layers[il].experts.end());
++                    }
++                }
++                for (const auto & [reg, experts] : reg_experts) {
++                    newly_pinned += pins.pin(model, reg, experts, mappings);
++                }
++            } else {
++                LLAMA_LOG_INFO("%s: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)\n", __func__);
+             }
+ 
+             // when the unpinned mmap'd experts do not fit in the remaining page cache, read them with direct I/O
+@@ -1360,12 +1386,18 @@ struct llama_moe_cache::impl {
+                     const size_t deferred = newly_pinned > dropped ? newly_pinned - dropped : 0;
+                     mem_avail = mem_after > deferred ? mem_after - deferred : 0;
+                 }
+-                bool direct_io = mem_after > 0 && (double) mapped > 1.2*(double) mem_avail;
++                const size_t effective_mapped = (disjoint && mapped > vram_prewarmed_bytes)
++                    ? (mapped - vram_prewarmed_bytes)
++                    : mapped;
++                bool direct_io = mem_after > 0 && (double) effective_mapped > 1.2*(double) mem_avail;
+                 if (env_direct_io != nullptr && *env_direct_io != '\0') {
+                     direct_io = atoi(env_direct_io) != 0;
+                 }
+-                LLAMA_LOG_INFO("%s: %.2f GiB of %smmap'd host experts, %.2f GiB of memory available, direct I/O %s%s\n", __func__,
+-                    mapped/1024.0/1024.0/1024.0, pins.empty() ? "" : "unpinned ", mem_avail/1024.0/1024.0/1024.0, direct_io ? "on" : "off",
++                LLAMA_LOG_INFO("%s: %.2f GiB of %smmap'd host experts (effective RAM working set %.2f GiB%s), %.2f GiB of memory available, direct I/O %s%s\n", __func__,
++                    mapped/1024.0/1024.0/1024.0, pins.empty() ? "" : "unpinned ",
++                    effective_mapped/1024.0/1024.0/1024.0,
++                    disjoint ? ", disjoint" : "",
++                    mem_avail/1024.0/1024.0/1024.0, direct_io ? "on" : "off",
+                     env_direct_io != nullptr && *env_direct_io != '\0' ? " (LLAMA_MOE_CACHE_DIRECT_IO)" : "");
+                 if (direct_io) {
+                     std::vector<ggml_backend_t> cache_backends;
+@@ -1383,6 +1415,168 @@ struct llama_moe_cache::impl {
+         }
+     }
+ 
++    size_t prewarm_from_profile(const char * path, const std::vector<llama_model::mapping> & mappings, bool disjoint) {
++        struct epf_entry {
++            uint32_t il;
++            uint32_t expert;
++            float    seed_crf;
++        };
++        const auto t0 = std::chrono::steady_clock::now();
++        FILE * f = fopen(path, "rb");
++        if (f == nullptr) {
++            LLAMA_LOG_WARN("llama_moe_cache: failed to open EPF1 profile '%s': %s\n", path, strerror(errno));
++            return 0;
++        }
++        char magic[4] = {};
++        uint32_t hdr[4] = {};
++        if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "EPF1", 4) != 0 || fread(hdr, sizeof(uint32_t), 4, f) != 4) {
++            LLAMA_LOG_WARN("llama_moe_cache: '%s' is not a valid EPF1 profile\n", path);
++            fclose(f);
++            return 0;
++        }
++        const uint32_t prof_layers  = hdr[0];
++        const uint32_t prof_experts = hdr[1];
++        const uint32_t n_entries    = hdr[2];
++        std::vector<epf_entry> entries(n_entries);
++        if (n_entries > 0 && fread(entries.data(), sizeof(epf_entry), n_entries, f) != n_entries) {
++            LLAMA_LOG_WARN("llama_moe_cache: truncated EPF1 profile '%s'\n", path);
++            fclose(f);
++            return 0;
++        }
++        fclose(f);
++
++        if (prof_layers != layers.size()) {
++            LLAMA_LOG_WARN("llama_moe_cache: profile '%s' layer count (%u) != model (%zu), skipping pre-warm\n",
++                path, prof_layers, layers.size());
++            return 0;
++        }
++
++        // Select top g.n_slots entries per group (hottest first)
++        struct placed {
++            int32_t ig;
++            int32_t il;
++            int32_t e;
++            int32_t slot;
++            float   seed_crf;
++        };
++        std::vector<std::vector<placed>> per_group(groups.size());
++        size_t total_slots = 0;
++        size_t filled_slots = 0;
++        for (const group & g : groups) {
++            total_slots += g.n_slots;
++        }
++
++        for (const epf_entry & ent : entries) {
++            if (ent.il >= layers.size()) {
++                continue;
++            }
++            const layer & l = layers[ent.il];
++            if (l.ig < 0) {
++                continue;
++            }
++            group & g = groups[l.ig];
++            if ((int32_t) ent.expert >= g.lru.n_expert || g.lru.n_filled >= g.n_slots) {
++                continue;
++            }
++            int32_t * slots = g.lru.slot_map[ent.il];
++            if (slots == nullptr || slots[ent.expert] < g.n_slots) {
++                continue;
++            }
++            const int32_t s = g.lru.n_filled++;
++            const int32_t key = g.lru.make_key((int32_t) ent.il, (int32_t) ent.expert);
++            g.lru.key_of[s]      = key;
++            slots[ent.expert]    = s;
++            g.lru.crf[key]       = std::max(1.0f, ent.seed_crf);
++            g.lru.last_use[key]  = 0;
++            per_group[l.ig].push_back({ l.ig, (int32_t) ent.il, (int32_t) ent.expert, s, g.lru.crf[key] });
++            filled_slots++;
++        }
++
++        // Order ClassLRU lists coolest-first -> hottest-last so the hottest expert in each class sits at MRU tail.
++        // Upload weights + scales to each group's device bank.
++        size_t total_bytes = 0;
++        std::vector<bool> dev_touched(devices.size(), false);
++        for (size_t ig = 0; ig < groups.size(); ++ig) {
++            group & g = groups[ig];
++            auto & list = per_group[ig];
++            if (list.empty()) {
++                continue;
++            }
++            for (auto it = list.rbegin(); it != list.rend(); ++it) {
++                const int32_t key = g.lru.make_key(it->il, it->e);
++                g.lru.move(it->slot, g.lru.class_of(key));
++            }
++            ggml_backend_t dev_backend = devices[g.id].backend;
++            dev_touched[g.id] = true;
++            for (const placed & p : list) {
++                const layer & l = layers[p.il];
++                for (size_t ip = 0; ip < l.experts.size(); ++ip) {
++                    const ggml_tensor * w = l.experts[ip];
++                    ggml_tensor * bank    = g.banks[ip];
++                    const size_t expert_size = w->nb[2];
++                    const uint8_t * src = (const uint8_t *) w->data + (size_t) p.e * expert_size;
++                    ggml_backend_tensor_set_async(dev_backend, bank, src, (size_t) p.slot * expert_size, expert_size);
++                    total_bytes += expert_size;
++                    for (int k = 0; k < LLAMA_MOE_CACHE_SCALE_COUNT; ++k) {
++                        if (ggml_tensor * scale_bank = g.scale_banks[ip][k]) {
++                            const int64_t rows = g.scale_rows[ip][k];
++                            const size_t scale_size = (size_t) rows * sizeof(float);
++                            ggml_backend_tensor_set_async(dev_backend, scale_bank,
++                                l.scales[ip][k].data() + (size_t) p.e * rows,
++                                (size_t) p.slot * scale_size, scale_size);
++                        }
++                    }
++                }
++            }
++        }
++        for (size_t id = 0; id < devices.size(); ++id) {
++            if (dev_touched[id]) {
++                ggml_backend_synchronize(devices[id].backend);
++            }
++        }
++
++        size_t reclaimed_bytes = 0;
++#if defined(__linux__)
++        if (disjoint && !mappings.empty()) {
++            const size_t pg = (size_t) sysconf(_SC_PAGESIZE);
++            for (size_t ig = 0; ig < groups.size(); ++ig) {
++                for (const placed & p : per_group[ig]) {
++                    const layer & l = layers[p.il];
++                    for (const ggml_tensor * w : l.experts) {
++                        const size_t expert_size = w->nb[2];
++                        const uintptr_t lo = (uintptr_t) w->data + (size_t) p.e * expert_size;
++                        const uintptr_t hi = lo + expert_size;
++                        bool in_mmap = false;
++                        for (const auto & m : mappings) {
++                            const uintptr_t m_lo = (uintptr_t) m.addr;
++                            if (lo >= m_lo && hi <= m_lo + m.size) {
++                                in_mmap = true;
++                                break;
++                            }
++                        }
++                        if (!in_mmap) {
++                            continue;
++                        }
++                        // Strict interior page alignment: never evict a page shared with a neighbor expert.
++                        const uintptr_t lo_pg = (lo + pg - 1) & ~(pg - 1);
++                        const uintptr_t hi_pg = hi & ~(pg - 1);
++                        if (hi_pg > lo_pg) {
++                            if (madvise((void *) lo_pg, hi_pg - lo_pg, MADV_DONTNEED) == 0) {
++                                reclaimed_bytes += (hi_pg - lo_pg);
++                            }
++                        }
++                    }
++                }
++            }
++        }
++#endif
++        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++        LLAMA_LOG_INFO("llama_moe_cache: pre-warmed %zu / %zu slots (%.2f GiB, %u experts/layer) from '%s' in %.1f ms%s\n",
++            filled_slots, total_slots, total_bytes/1024.0/1024.0/1024.0, prof_experts, path, ms,
++            disjoint ? format(", disjoint MADV_DONTNEED reclaimed %.2f GiB host page cache", reclaimed_bytes/1024.0/1024.0/1024.0).c_str() : "");
++        return total_bytes;
++    }
++
+     // the device that caches layer il
+     ggml_backend_t backend(int32_t il) const {
+         return devices[groups[layers[il].ig].id].backend;
+-- 
+2.53.0
+

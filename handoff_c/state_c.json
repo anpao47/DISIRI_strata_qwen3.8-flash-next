@@ -1,0 +1,342 @@
+{
+  "created_at": "2026-12-08T18:30:00-05:00",
+  "updated_at": "2026-12-09T10:55:00-05:00",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t, dual-CCD Zen 5, AVX-512/VNNI/BF16)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, 640 GB/s, PCIe 5.0 x16 @ 32.0 GT/s)",
+    "ram_usable_gib": 59.2,
+    "ddr5_bios_profile": "EXPO I",
+    "ddr5_peak_read_bw_gbs": 74.66,
+    "pcie5_contiguous_pinned_htod_gbs": 55.93,
+    "disk_free_gib": 92.0
+  },
+  "software": {
+    "rocm_venv": "/home/asens/Projects/STRATA/.venv",
+    "rocm_version": "7.13.0rc2 (gfx120X-all TheRock prerelease)",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_commit": "e3531f3",
+    "llama_cpp_tag": "strata-disiri-track-c",
+    "regression_script": "/home/asens/Projects/STRATA/tools/verify_strata_disiri.sh",
+    "llama_cpp_track_c_commits": [
+      "a9fc2e1",
+      "873e2ba",
+      "11c3f2f",
+      "e3531f3"
+    ],
+    "llama_cpp_upstream_base": "218c576",
+    "build_hip_dir": "/home/asens/Projects/STRATA/build-hip",
+    "untouched_service": "disiri-llama-server.service (qwen4-opt18-rc1 Vulkan, keep untouched)"
+  },
+  "models": {
+    "qwen38_125b_shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "qwen38_125b_shard2_ple": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+    "qwen38_125b_dualband_mixed5a": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB35-Fused-00001-of-00002.gguf",
+    "qwen38_125b_mtp_shared_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "qwen38_125b_epf1": "/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1",
+    "qwen38_125b_epf1_multidomain": "/home/asens/Projects/STRATA/profiles/qwen38_125b_merged8k.epf1",
+    "qwen4_35b_epf1_multidomain": "/home/asens/Projects/STRATA/profiles/qwen4_35b_multidomain.epf1",
+    "qwen4_35b_q4kxl": "/home/asens/Models/qwen4-35b-a3b/unsloth-ud-q4-k-xl-mtp1207/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+    "qwen4_35b_iq3s": "/home/asens/Models/qwen4-35b-a3b/gsq-rco-iq3-s-mtp1207/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "qwen4_35b_ple": "/home/asens/Models/qwen4-35b-a3b/engram-q8-0-85a5118/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+  },
+  "immutable_starting_baselines": {
+    "control_d_decode_mode_22272": {
+      "commit": "8681044",
+      "cache_mib": 22272,
+      "prefetch_slots": 1,
+      "prefill_962_tps": 703.43,
+      "prefill_7722_tps": 1056.21,
+      "decode_962_tps": 66.88,
+      "decode_7722_tps": 72.10,
+      "vram_hit_pct": 90.13,
+      "host_rss_gib": 34.50,
+      "vram_mib": 32528.2,
+      "output_sha256_962": "e93e061b8b56d038",
+      "output_sha256_7722": "e9ca984c07b3c09d"
+    },
+    "control_p_prefill_mode_21504": {
+      "commit": "8681044",
+      "cache_mib": 21504,
+      "prefetch_slots": 2,
+      "prefill_962_tps": 906.22,
+      "prefill_7722_tps": 1291.32,
+      "decode_962_tps": 61.05,
+      "decode_7722_tps": 69.21,
+      "vram_hit_pct": 90.02,
+      "host_rss_gib": 35.22,
+      "vram_mib": 32468.2,
+      "output_sha256_962": "600bbd9ab9c32aec",
+      "output_sha256_7722": "eba847c33e3c9101"
+    },
+    "control_db_125b_dualband_45hot": {
+      "commit": "8681044",
+      "hot_frac": 0.45,
+      "pin_cold_experts": 1,
+      "prefill_962_tps": 1085.40,
+      "prefill_7722_tps": 1396.21,
+      "prefill_23342_q4kv_tps": 1298.65,
+      "decode_962_tps": 57.50,
+      "decode_7722_tps": 62.35,
+      "heldout_static_hit_pct": 86.65,
+      "host_rss_gib": 27.89,
+      "vram_mib": 32204.2,
+      "worker_copy_ms": 7.0,
+      "output_sha256_962": "84eb9bc515888c8c",
+      "output_sha256_7722": "21f0a0c4f46ca9c5"
+    },
+    "control_db_35b_mixed_40hot": {
+      "commit": "8681044",
+      "hot_quant": "UD-Q4_K_XL (40%)",
+      "cold_quant": "GSQ-RCO-IQ3_S (60%)",
+      "prefill_962_tps": 2538.39,
+      "prefill_7722_tps": 2980.81,
+      "decode_962_tps": 53.11,
+      "mean_kld_vs_q4kxl": 0.035138,
+      "kld_reduction_vs_iq3s_pct": -58.5,
+      "same_top1_pct": 91.57,
+      "host_rss_gib": 19.42,
+      "vram_mib": 12319.8
+    }
+  },
+  "track_c_results": {
+    "c0_control_d_n3": {
+      "commit": "8681044",
+      "cache_mib": 22272,
+      "draft_max": 3,
+      "prefill_962_tps": 711.75,
+      "prefill_7722_tps": 1053.38,
+      "decode_962_tps": 68.17,
+      "decode_7722_tps": 75.44,
+      "vram_hit_pct": 90.76,
+      "host_rss_gib": 33.93
+    },
+    "c0_control_p_n3": {
+      "commit": "8681044",
+      "cache_mib": 21504,
+      "draft_max": 3,
+      "prefill_962_tps": 861.09,
+      "prefill_7722_tps": 1291.41,
+      "decode_962_tps": 69.40,
+      "decode_7722_tps": 72.10,
+      "vram_hit_pct": 89.72,
+      "host_rss_gib": 35.20
+    },
+    "c1_125b_db45_unfused_zerocopy": {
+      "commit": "a9fc2e1",
+      "prefetch_slots": 3,
+      "zerocopy_tensors": "858/858",
+      "prefill_962_tps": 1178.54,
+      "prefill_7722_tps": 1520.60,
+      "decode_962_tps": 57.34,
+      "decode_7722_tps": 63.10,
+      "host_rss_gib": 27.98,
+      "output_sha256_962": "84eb9bc515888c8c",
+      "output_sha256_7722": "21f0a0c4f46ca9c5"
+    },
+    "c2_125b_db45_fused_n4": {
+      "commit": "873e2ba",
+      "prefetch_slots": 2,
+      "zerocopy_tensors": "570/570",
+      "prefill_962_tps": 1191.36,
+      "prefill_7722_tps": 1549.80,
+      "decode_962_tps": 58.95,
+      "decode_7722_tps": 63.06,
+      "host_rss_gib": 27.87,
+      "output_sha256_962": "84eb9bc515888c8c",
+      "output_sha256_7722": "21f0a0c4f46ca9c5"
+    },
+    "c3_125b_db45_fused_overlap_n4": {
+      "commit": "11c3f2f",
+      "prefill_962_tps": 1208.59,
+      "prefill_7722_tps": 1495.56,
+      "decode_962_tps": 71.22,
+      "decode_7722_tps": 78.04,
+      "host_rss_gib": 28.10,
+      "vram_mib": 32608.9,
+      "output_sha256_962": "84eb9bc515888c8c",
+      "output_sha256_7722": "21f0a0c4f46ca9c5"
+    },
+    "c3_125b_db45_fused_overlap_n3": {
+      "commit": "11c3f2f",
+      "prefill_962_tps": 1194.11,
+      "prefill_7722_tps": 1526.69,
+      "decode_962_tps": 75.05,
+      "decode_7722_tps": 75.17,
+      "host_rss_gib": 28.08,
+      "vram_mib": 32584.2
+    },
+    "c3_35b_mixed_fused_overlap": {
+      "commit": "11c3f2f",
+      "prefill_962_tps": 2887.30,
+      "prefill_7722_tps": 3215.51,
+      "decode_962_tps": 60.18,
+      "decode_7722_tps": 56.91,
+      "mean_kld_vs_q4kxl": 0.029303,
+      "median_kld_vs_q4kxl": 0.015497,
+      "same_top1_pct": 92.353,
+      "host_rss_gib": 9.07,
+      "vram_mib": 12703.6
+    },
+    "c4_125b_db40_fused_3slot_n4": {
+      "commit": "e3531f3",
+      "prefetch_slots": 3,
+      "prefill_962_tps": 1385.56,
+      "prefill_7722_tps": 1613.59,
+      "decode_962_tps": 68.98,
+      "decode_7722_tps": 75.16,
+      "host_rss_gib": 30.16,
+      "vram_mib": 30966.2
+    },
+    "c4_125b_db40_fused_ub4096_q4kv": {
+      "commit": "e3531f3",
+      "batch": 4096,
+      "ubatch": 4096,
+      "kv_type": "q4_0",
+      "prefetch_slots": 3,
+      "prefill_962_tps": 1373.20,
+      "prefill_7722_tps": 1648.93,
+      "decode_962_tps": 69.88,
+      "decode_7722_tps": 70.83,
+      "host_rss_gib": 30.68,
+      "vram_mib": 32560.7
+    },
+    "c4_125b_db40_hybrid_2048_n4": {
+      "commit": "e3531f3",
+      "warm_cache_mib": 2048,
+      "cold_warm_hit_pct": 34.25,
+      "prefill_962_tps": 1185.67,
+      "prefill_7722_tps": 1522.06,
+      "decode_962_tps": 66.70,
+      "decode_7722_tps": 75.62,
+      "host_rss_gib": 30.31,
+      "vram_mib": 32493.3
+    },
+    "c4_125b_db40_hybrid_1536_n3": {
+      "commit": "e3531f3",
+      "warm_cache_mib": 1536,
+      "cold_warm_hit_pct": 27.03,
+      "prefetch_slots": 3,
+      "prefill_962_tps": 1379.48,
+      "prefill_7722_tps": 1606.63,
+      "decode_962_tps": 68.74,
+      "decode_7722_tps": 72.42,
+      "host_rss_gib": 30.36,
+      "vram_mib": 32419.0
+    },
+    "c5b_35b_q4_0_rocm_host": {
+      "commit": "e3531f3",
+      "load_mode": "none (ROCm_Host 10.4 GiB slab)",
+      "prefill_962_tps": 2954.19,
+      "prefill_7722_tps": 3304.57,
+      "decode_962_tps": 60.26,
+      "decode_7722_tps": 58.43,
+      "mean_kld_vs_q4kxl": 0.026741,
+      "same_top1_pct": 93.431,
+      "host_rss_gib": 11.83
+    },
+    "c5b_35b_q4_0_cpu_repack": {
+      "commit": "e3531f3",
+      "load_mode": "none --no-host (CPU_REPACK q4_0_8x8)",
+      "prefill_962_tps": 1238.97,
+      "prefill_7722_tps": 1076.92,
+      "decode_962_tps": 59.66,
+      "decode_7722_tps": 57.84,
+      "host_rss_gib": 12.01
+    },
+    "c5b_35b_q2_k_rocm_host": {
+      "commit": "e3531f3",
+      "load_mode": "none (ROCm_Host 6.2 GiB slab)",
+      "prefill_962_tps": 1269.24,
+      "prefill_7722_tps": 1511.79,
+      "decode_962_tps": 61.72,
+      "decode_7722_tps": 59.37,
+      "mean_kld_vs_q4kxl": 0.070211,
+      "same_top1_pct": 89.118,
+      "host_rss_gib": 7.60
+    },
+    "c5b_35b_q2_k_cpu_repack": {
+      "commit": "e3531f3",
+      "load_mode": "none --no-host (CPU_REPACK q2_K_8x8)",
+      "prefill_962_tps": 1150.17,
+      "prefill_7722_tps": 992.73,
+      "decode_962_tps": 60.96,
+      "decode_7722_tps": 58.67,
+      "host_rss_gib": 7.78
+    },
+    "s1_125b_db45_iq3s_rocm_host_n4": {
+      "commit": "e3531f3",
+      "load_mode": "none -lzm on (ROCm_Host 26.1 GiB slab + lazy PLE)",
+      "load_s": 36.28,
+      "prefill_962_tps": 1211.73,
+      "prefill_7722_tps": 1549.28,
+      "decode_962_tps": 71.01,
+      "decode_7722_tps": 77.70,
+      "host_rss_gib": 28.09,
+      "output_sha256_962": "84eb9bc515888c8c",
+      "output_sha256_7722": "21f0a0c4f46ca9c5"
+    },
+    "c5a_125b_mixed_ud_iq4xs_iq3s_db35_rocm_host_n3": {
+      "commit": "e3531f3",
+      "hot_quant": "UD-IQ4_XS (35%, 19.66 GiB + 4.17 GiB dense)",
+      "cold_quant": "GSQ-RCO-IQ3_S (65%, 30.46 GiB ROCm_Host)",
+      "load_mode": "none -lzm on",
+      "load_s": 29.84,
+      "prefetch_slots": 3,
+      "zerocopy_tensors": "570/570",
+      "prefill_962_tps": 1269.65,
+      "prefill_7722_tps": 1508.73,
+      "decode_962_tps": 74.67,
+      "decode_7722_tps": 71.03,
+      "host_rss_gib": 32.58,
+      "vram_mib": 31760.9,
+      "ppl_eval2k": 5.517765,
+      "ref_udiq4xs_ppl": 5.548147,
+      "iq3s_kld_vs_udiq4xs": 0.090165,
+      "mean_kld_vs_udiq4xs": 0.022655,
+      "kld_reduction_vs_iq3s_pct": -74.9,
+      "median_kld_vs_udiq4xs": 0.012628,
+      "same_top1_pct": 94.216,
+      "output_sha256_962": "c6b1c79e3a24c62b",
+      "output_sha256_7722": "dbfb7e28c1f4b578"
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "c0",
+      "title": "Zero-code MTP draft-depth (n_max=2..8, p_min=0..0.50) and microbatch (-b/-ub 4096) sweeps",
+      "status": "done"
+    },
+    {
+      "id": "c1",
+      "title": "Zero-copy stage_buf pointer aliasing (3-slot ring + GPU-side event_wait) + ggml_backend_sched post-split hook",
+      "status": "done",
+      "commit": "a9fc2e1"
+    },
+    {
+      "id": "c2",
+      "title": "Fused ffn_gate_up_exps (hot + cold) packing in pack_dual_band.py & llama.cpp",
+      "status": "done",
+      "commit": "873e2ba"
+    },
+    {
+      "id": "c3",
+      "title": "Dual-Band decode fast path (empty cold_out early-exit + concurrent hot_out/cold_out overlap)",
+      "status": "done",
+      "commit": "11c3f2f"
+    },
+    {
+      "id": "c4",
+      "title": "Hybrid Dual-Band + mini dynamic warm cache (1-2 GiB VRAM LRU over *_exps_cold)",
+      "status": "done",
+      "commit": "e3531f3"
+    },
+    {
+      "id": "c5",
+      "title": "True mixed-precision 125B build (Option 5A 35% UD-IQ4_XS + 65% IQ3_S -74.9% KLD + Option 5B CPU_REPACK/ROCm_Host + 125B ROCm_Host A/B + regression gate)",
+      "status": "done_5a_5b_5c_gated",
+      "requires_user_approval_for_download": true
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "label": "c5a_125b_iq4xs_iq3s_db35_hybrid1536_n3",
+  "load_s": 28.89,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1079.65,
+      "predicted_n": 512,
+      "decode_tps": 64.28,
+      "draft_n": 577,
+      "draft_accepted": 318,
+      "rss_mib": 33225.8,
+      "vram_mib": 32493.3,
+      "output_sha256": "6e034d3599189e18",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1416.49,
+      "predicted_n": 512,
+      "decode_tps": 68.14,
+      "draft_n": 512,
+      "draft_accepted": 339,
+      "rss_mib": 33388.1,
+      "vram_mib": 32606.2,
+      "output_sha256": "d392bda054f0c9c5",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is a"
+    }
+  ]
+}
+  [log] 0.28.163.825 I llama_moe_cache: hybrid dual-band pre-warmed 696 / 696 cold slots (1.33 GiB) in 34.2 ms
+  [log] 0.28.163.924 I impl: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)
+  [log] 0.53.095.755 I llama_moe_cache: ubatch <= 8: hits = 23137, misses = 65895 (62574 on the CPU), hit rate = 25.99%, uploaded = 6455.59 MiB
+  [log] 0.53.095.761 I llama_moe_cache: ubatch <= 8 copy() timing (16699 calls, 8679.0 ms total): dtoh+sync=8624.6 ms (516.5 us/call), plan=26.4 ms (1.6 us/call), upload=10.8 ms (0.6 us/call), slotmap=17.2 ms (1.0 us/call)

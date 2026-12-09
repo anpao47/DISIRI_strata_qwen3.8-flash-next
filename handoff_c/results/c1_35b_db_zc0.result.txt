@@ -1,0 +1,31 @@
+{
+  "label": "c1_35b_db_zc0",
+  "load_s": 4.02,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 2143.05,
+      "predicted_n": 512,
+      "decode_tps": 51.99,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 9188.9,
+      "vram_mib": 12180.4,
+      "output_sha256": "5732247c99611192",
+      "output_preview": "The user has repeated the same prompt 9 times (Sections 1-9 identical). They want a clear, structured technical summary "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 2763.69,
+      "predicted_n": 512,
+      "decode_tps": 49.31,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 9278.7,
+      "vram_mib": 12314.3,
+      "output_sha256": "592125e2b9bc4afb",
+      "output_preview": "The user has sent 74 identical sections asking for a technical analysis of MoE VRAM caching, CPU AVX-512 expert executio"
+    }
+  ]
+}
+  [log] 0.03.556.558 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 7526.75 MiB across 120 contiguous cold expert tensors in 146.4 ms

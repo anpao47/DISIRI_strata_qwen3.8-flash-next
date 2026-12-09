@@ -1,0 +1,175 @@
+From 873e2baeaaf073bc37ec93afed95f9c2b7a54f11 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 07:50:41 -0500
+Subject: [PATCH 08/10] moe: add fused ffn_gate_up_exps_cold support and
+ main-thread prefetch event_wait
+
+---
+ src/llama-arch.cpp      |  2 ++
+ src/llama-arch.h        |  1 +
+ src/llama-context.cpp   | 38 ++++++++++++++++++++++----------------
+ src/llama-graph.cpp     |  2 +-
+ src/llama-model.h       |  7 ++++---
+ src/models/qwen4exp.cpp |  9 ++++++---
+ 6 files changed, 36 insertions(+), 23 deletions(-)
+
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index 748435c..8ef1726 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -573,6 +573,7 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
+     { LLM_TENSOR_FFN_DOWN_EXPS,                          "blk.%d.ffn_down_exps" },
+     { LLM_TENSOR_FFN_UP_EXPS,                            "blk.%d.ffn_up_exps" },
+     { LLM_TENSOR_FFN_GATE_EXPS_COLD,                     "blk.%d.ffn_gate_exps_cold" },
++    { LLM_TENSOR_FFN_GATE_UP_EXPS_COLD,                  "blk.%d.ffn_gate_up_exps_cold" },
+     { LLM_TENSOR_FFN_DOWN_EXPS_COLD,                     "blk.%d.ffn_down_exps_cold" },
+     { LLM_TENSOR_FFN_UP_EXPS_COLD,                       "blk.%d.ffn_up_exps_cold" },
+     { LLM_TENSOR_FFN_EXP_PERM,                           "blk.%d.ffn_exp_perm" },
+@@ -1233,6 +1234,7 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
+     {LLM_TENSOR_FFN_DOWN_EXPS_COLD,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_GATE_EXPS_COLD,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_UP_EXPS_COLD,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
++    {LLM_TENSOR_FFN_GATE_UP_EXPS_COLD,      {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT_ID}},
+     {LLM_TENSOR_FFN_EXP_PERM,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
+     {LLM_TENSOR_FFN_EXP_MAP_HOT,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
+     {LLM_TENSOR_FFN_EXP_MAP_COLD,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_GET_ROWS}},
+diff --git a/src/llama-arch.h b/src/llama-arch.h
+index 50e0026..0dbdfe7 100644
+--- a/src/llama-arch.h
++++ b/src/llama-arch.h
+@@ -617,6 +617,7 @@ enum llm_tensor {
+     LLM_TENSOR_FFN_DOWN_EXPS_COLD, // dual-band cold experts (Phase 2D)
+     LLM_TENSOR_FFN_GATE_EXPS_COLD,
+     LLM_TENSOR_FFN_UP_EXPS_COLD,
++    LLM_TENSOR_FFN_GATE_UP_EXPS_COLD,
+     LLM_TENSOR_FFN_EXP_PERM,
+     LLM_TENSOR_FFN_EXP_MAP_HOT,
+     LLM_TENSOR_FFN_EXP_MAP_COLD,
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 6846c6e..7cdbd8d 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -164,7 +164,7 @@ struct llama_context::cold_expert_pins_state {
+         // Collect all host-resident dual-band cold expert tensors (144 contiguous tensors on 125B)
+         std::vector<const ggml_tensor *> cold_tensors;
+         for (const auto & l : model.layers) {
+-            for (const ggml_tensor * t : { l.ffn_gate_exps_cold, l.ffn_up_exps_cold, l.ffn_down_exps_cold }) {
++            for (const ggml_tensor * t : { l.ffn_gate_up_exps_cold, l.ffn_gate_exps_cold, l.ffn_up_exps_cold, l.ffn_down_exps_cold }) {
+                 if (t != nullptr && t->data != nullptr && t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
+                     cold_tensors.push_back(t);
+                 }
+@@ -856,9 +856,14 @@ struct llama_context::prefill_prefetch_state {
+                 maybe_add(l.ffn_up_exps);
+                 maybe_add(l.ffn_down_exps);
+             }
+-            maybe_add(l.ffn_gate_exps_cold);
+-            maybe_add(l.ffn_up_exps_cold);
+-            maybe_add(l.ffn_down_exps_cold);
++            if (l.ffn_gate_up_exps_cold != nullptr) {
++                maybe_add(l.ffn_gate_up_exps_cold);
++                maybe_add(l.ffn_down_exps_cold);
++            } else {
++                maybe_add(l.ffn_gate_exps_cold);
++                maybe_add(l.ffn_up_exps_cold);
++                maybe_add(l.ffn_down_exps_cold);
++            }
+         }
+         if (ordered.size() < 2) {
+             return false;
+@@ -994,16 +999,7 @@ struct llama_context::prefill_prefetch_state {
+             }
+ 
+             const bool is_cached = moe_cache != nullptr && moe_cache->get_experts(src) != nullptr;
+-            if (wait_ev) {
+-                const int64_t tw0 = ggml_time_us();
+-                // GPU-side stream wait: ensure compute_be has finished reading stage_buf[slot] before overwriting it,
+-                // without stalling the worker thread on host synchronization.
+-                ggml_backend_event_wait(copy_be.get(), ev_stage_free[slot].get());
+-                if (is_cached) {
+-                    ggml_backend_event_wait(dtod_be.get(), ev_stage_free[slot].get());
+-                }
+-                t_worker_wait_stage_us += ggml_time_us() - tw0;
+-            }
++            (void) wait_ev;
+ 
+             const int64_t tc0 = ggml_time_us();
+             ggml_reset(worker_ctx.get());
+@@ -1171,12 +1167,22 @@ struct llama_context::prefill_prefetch_state {
+         }
+         const int slot = next_slot;
+         next_slot = (next_slot + 1) % n_slots;
++        const bool need_wait = stage_free_recorded[slot];
++        if (need_wait) {
++            const int64_t tw0 = ggml_time_us();
++            // Enqueue GPU-side stream wait on the main thread (while worker is idle and compute_be is NOT capturing a HIP/CUDA graph)
++            ggml_backend_event_wait(copy_be.get(), ev_stage_free[slot].get());
++            if (moe_cache != nullptr && moe_cache->get_experts(nxt) != nullptr) {
++                ggml_backend_event_wait(dtod_be.get(), ev_stage_free[slot].get());
++            }
++            t_worker_wait_stage_us += ggml_time_us() - tw0;
++            stage_free_recorded[slot] = false;
++        }
+         {
+             std::lock_guard<std::mutex> lk(mtx);
+             job_src     = nxt;
+             job_slot    = slot;
+-            job_wait_ev = stage_free_recorded[slot];
+-            stage_free_recorded[slot] = false;
++            job_wait_ev = false;
+             has_job     = true;
+         }
+         cv_work.notify_one();
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 88ea3fd..22d8c47 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2781,7 +2781,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+         ggml_build_forward_expand(gf, hot_out);
+ 
+-        ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, nullptr, cur, selected_experts, cold_ids, false);
++        ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cold_ids, false);
+         experts = ggml_add(ctx0, hot_out, cold_out);
+         cb(experts, "ffn_moe_dual_band_merged", il);
+     } else if (cache.slots == nullptr) {
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 202ac74..b9dbce0 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -368,9 +368,10 @@ struct llama_layer {
+     struct ggml_tensor * ffn_down_exps     = nullptr;
+     struct ggml_tensor * ffn_up_exps       = nullptr;
+     struct ggml_tensor * ffn_gate_up_exps  = nullptr;
+-    struct ggml_tensor * ffn_gate_exps_cold = nullptr;
+-    struct ggml_tensor * ffn_down_exps_cold = nullptr;
+-    struct ggml_tensor * ffn_up_exps_cold   = nullptr;
++    struct ggml_tensor * ffn_gate_exps_cold    = nullptr;
++    struct ggml_tensor * ffn_down_exps_cold    = nullptr;
++    struct ggml_tensor * ffn_up_exps_cold      = nullptr;
++    struct ggml_tensor * ffn_gate_up_exps_cold = nullptr;
+     struct ggml_tensor * ffn_exp_perm       = nullptr;
+     struct ggml_tensor * ffn_exp_map_hot    = nullptr;
+     struct ggml_tensor * ffn_exp_map_cold   = nullptr;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 0ece6e6..2587121 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -318,9 +318,12 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+ 
+             layer.ffn_down_exps      = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS,      "weight", il), { n_ff_exp, n_embd, n_hot  }, flags);
+             create_tensor_gate_up_exps(layer, il, n_embd, n_ff_exp, n_hot, flags);
+-            layer.ffn_down_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS_COLD, "weight", il), { n_ff_exp, n_embd, n_cold }, flags);
+-            layer.ffn_gate_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS_COLD, "weight", il), { n_embd, n_ff_exp, n_cold }, flags);
+-            layer.ffn_up_exps_cold   = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS_COLD,   "weight", il), { n_embd, n_ff_exp, n_cold }, flags);
++            layer.ffn_down_exps_cold    = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS_COLD,    "weight", il), { n_ff_exp, n_embd, n_cold }, flags);
++            layer.ffn_gate_up_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_GATE_UP_EXPS_COLD, "weight", il), { n_embd, n_ff_exp * 2, n_cold }, flags | TENSOR_NOT_REQUIRED);
++            if (layer.ffn_gate_up_exps_cold == nullptr) {
++                layer.ffn_gate_exps_cold = create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS_COLD, "weight", il), { n_embd, n_ff_exp, n_cold }, flags);
++                layer.ffn_up_exps_cold   = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS_COLD,   "weight", il), { n_embd, n_ff_exp, n_cold }, flags);
++            }
+             layer.ffn_exp_perm       = create_tensor(tn(LLM_TENSOR_FFN_EXP_PERM,       il),           { n_expert },                 flags | TENSOR_NOT_REQUIRED);
+             layer.ffn_exp_map_hot    = create_tensor(tn(LLM_TENSOR_FFN_EXP_MAP_HOT,    il),           { 1, n_expert },              flags);
+             layer.ffn_exp_map_cold   = create_tensor(tn(LLM_TENSOR_FFN_EXP_MAP_COLD,   il),           { 1, n_expert },              flags);
+-- 
+2.53.0
+

@@ -1,0 +1,30 @@
+{
+  "label": "b2_3_35b_dualband_unpinned",
+  "load_s": 8.02,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 2538.39,
+      "predicted_n": 256,
+      "decode_tps": 51.88,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 19629.5,
+      "vram_mib": 12183.2,
+      "output_sha256": "fa5b3c612f3f9f73",
+      "output_preview": "The user has repeated the same prompt 9 times (Sections 1-9 identical). They want a clear, structured technical summary "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 2980.81,
+      "predicted_n": 256,
+      "decode_tps": 50.37,
+      "draft_n": 0,
+      "draft_accepted": 0,
+      "rss_mib": 19711.9,
+      "vram_mib": 12319.6,
+      "output_sha256": "d4549b969baae0a2",
+      "output_preview": "The user has sent 74 identical sections asking for a technical analysis of MoE VRAM caching, CPU AVX-512 expert executio"
+    }
+  ]
+}

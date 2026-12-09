@@ -1,0 +1,32 @@
+{
+  "label": "b2_3_125b_dualband_pinned_disjoint",
+  "load_s": 3.21,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 958.77,
+      "predicted_n": 512,
+      "decode_tps": 57.78,
+      "draft_n": 661,
+      "draft_accepted": 345,
+      "rss_mib": 53478.6,
+      "vram_mib": 31944.3,
+      "output_sha256": "84eb9bc515888c8c",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1322.07,
+      "predicted_n": 512,
+      "decode_tps": 62.82,
+      "draft_n": 566,
+      "draft_accepted": 369,
+      "rss_mib": 53642.6,
+      "vram_mib": 32224.0,
+      "output_sha256": "21f0a0c4f46ca9c5",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}
+  [log] 0.02.145.838 I llama_context: LLAMA_PIN_COLD_EXPERTS reclaimed 24.40 GiB of GPU-resident mmap page cache (disjoint)
+  [log] 0.02.654.709 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 26416.85 MiB across 144 contiguous cold expert tensors in 508.8 ms

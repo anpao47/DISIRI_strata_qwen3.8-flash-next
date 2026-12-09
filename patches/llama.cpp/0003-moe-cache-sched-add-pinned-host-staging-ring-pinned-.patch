@@ -1,0 +1,398 @@
+From 46ec8c262a279f8f33544f04a58462bec96b434c Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Tue, 8 Dec 2026 15:02:41 -0500
+Subject: [PATCH 03/10] moe-cache & sched: add pinned host staging ring, pinned
+ ids DtoH, and event sync
+
+---
+ ggml/src/ggml-backend.cpp | 134 ++++++++++++++++++++++++++++++++++++--
+ src/llama-moe-cache.cpp   |  81 +++++++++++++++++++++--
+ 2 files changed, 204 insertions(+), 11 deletions(-)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 91b63bc..c722a68 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1270,12 +1270,24 @@ struct ggml_backend_sched {
+ 
+     // backends that take host inputs with set_tensor_async, see ggml_backend_dev_caps
+     bool fast_async_host_input[GGML_SCHED_MAX_BACKENDS];
++
++    // dual-half pinned host staging ring for small CPU->GPU inputs (eliminates per-split host_read_pending sync stalls)
++    ggml_backend_buffer_t host_stage_buf   [GGML_SCHED_MAX_BACKENDS];
++    ggml_backend_event_t  host_stage_ev    [GGML_SCHED_MAX_BACKENDS][2];
++    bool                  host_stage_ev_rec[GGML_SCHED_MAX_BACKENDS][2];
++    bool                  host_stage_tried [GGML_SCHED_MAX_BACKENDS];
++    size_t                host_stage_pos   [GGML_SCHED_MAX_BACKENDS];
++    int                   host_stage_half  [GGML_SCHED_MAX_BACKENDS];
++
+     struct ggml_tensor * prefetched[GGML_SCHED_MAX_SPLIT_INPUTS];
+     int n_prefetched;
+     int prefetch_split;     // the split that reads the prefetched inputs
+     int prefetch_backend_id; // the backend that copies them
+ };
+ 
++static constexpr size_t GGML_SCHED_HOST_STAGE_HALF = 4 * 1024 * 1024; // 4 MiB per half (8 MiB total per GPU backend)
++static constexpr size_t GGML_SCHED_HOST_STAGE_MAX  = 512 * 1024;      // stage inputs up to 512 KiB
++
+ #define hash_id(tensor) ggml_hash_find_or_insert(&sched->hash_set, tensor)
+ #define tensor_backend_id(tensor) sched->hv_tensor_backend_ids[hash_id(tensor)]
+ #define tensor_id_copy(id, backend_id, copy_id) sched->hv_tensor_copies[(id) * sched->n_backends * sched->n_copies + (backend_id) * sched->n_copies + (copy_id)]
+@@ -2194,7 +2206,50 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+     if (sched->fast_async_host_input[split_backend_id] && sched->events[split_backend_id][sched->cur_copy] == NULL &&
+             ggml_backend_dev_type(ggml_backend_get_device(input_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU &&
+             ggml_backend_buffer_is_host(input_buf) && !ggml_backend_sched_is_host_weight(input) && ggml_nbytes(input) > 0) {
+-        ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, ggml_nbytes(input));
++        const size_t nbytes = ggml_nbytes(input);
++        if (nbytes <= GGML_SCHED_HOST_STAGE_MAX) {
++            if (!sched->host_stage_tried[split_backend_id]) {
++                sched->host_stage_tried[split_backend_id] = true;
++                ggml_backend_dev_t dev = ggml_backend_get_device(split_backend);
++                ggml_backend_buffer_type_t host_buft = dev ? ggml_backend_dev_host_buffer_type(dev) : NULL;
++                if (host_buft != NULL) {
++                    ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(host_buft, 2 * GGML_SCHED_HOST_STAGE_HALF);
++                    ggml_backend_event_t ev0  = ggml_backend_event_new(dev);
++                    ggml_backend_event_t ev1  = ggml_backend_event_new(dev);
++                    if (buf != NULL && ev0 != NULL && ev1 != NULL) {
++                        sched->host_stage_buf[split_backend_id]   = buf;
++                        sched->host_stage_ev[split_backend_id][0] = ev0;
++                        sched->host_stage_ev[split_backend_id][1] = ev1;
++                    } else {
++                        if (buf) ggml_backend_buffer_free(buf);
++                        if (ev0) ggml_backend_event_free(ev0);
++                        if (ev1) ggml_backend_event_free(ev1);
++                    }
++                }
++            }
++            if (sched->host_stage_buf[split_backend_id] != NULL) {
++                const size_t aligned = (nbytes + 63) & ~(size_t) 63;
++                int h = sched->host_stage_half[split_backend_id];
++                const size_t half_end = (size_t) (h + 1) * GGML_SCHED_HOST_STAGE_HALF;
++                if (sched->host_stage_pos[split_backend_id] + aligned > half_end) {
++                    ggml_backend_event_record(sched->host_stage_ev[split_backend_id][h], split_backend);
++                    sched->host_stage_ev_rec[split_backend_id][h] = true;
++                    h = 1 - h;
++                    sched->host_stage_half[split_backend_id] = h;
++                    if (sched->host_stage_ev_rec[split_backend_id][h]) {
++                        ggml_backend_event_synchronize(sched->host_stage_ev[split_backend_id][h]);
++                        sched->host_stage_ev_rec[split_backend_id][h] = false;
++                    }
++                    sched->host_stage_pos[split_backend_id] = (size_t) h * GGML_SCHED_HOST_STAGE_HALF;
++                }
++                uint8_t * dst_host = (uint8_t *) ggml_backend_buffer_get_base(sched->host_stage_buf[split_backend_id]) + sched->host_stage_pos[split_backend_id];
++                memcpy(dst_host, input->data, nbytes);
++                ggml_backend_tensor_set_async(split_backend, input_cpy, dst_host, 0, nbytes);
++                sched->host_stage_pos[split_backend_id] += aligned;
++                return false;
++            }
++        }
++        ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, nbytes);
+         return true;
+     }
+ 
+@@ -2209,6 +2264,17 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+         return false;
+     }
+ 
++    // custom host-weight copy callbacks (e.g. MoE cache slot map / expert upload) handle their own
++    // stream ordering and event synchronization; avoid a redundant blocking sync before invoking them.
++    if (sched->callback_copy != NULL && ggml_backend_sched_is_host_weight(input)) {
++        if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
++            ggml_backend_event_wait(split_backend, sched->events[split_backend_id][sched->cur_copy]);
++        }
++        if (sched->callback_copy(split_backend, input, input_cpy, &split->graph, sched->callback_copy_user_data)) {
++            return false;
++        }
++    }
++
+     // wait for the split backend to finish using the input before overwriting it
+     if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
+         ggml_backend_event_wait(split_backend, sched->events[split_backend_id][sched->cur_copy]);
+@@ -2216,11 +2282,6 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+         ggml_backend_synchronize(split_backend);
+     }
+ 
+-    if (sched->callback_copy != NULL && ggml_backend_sched_is_host_weight(input) &&
+-        sched->callback_copy(split_backend, input, input_cpy, &split->graph, sched->callback_copy_user_data)) {
+-        return false;
+-    }
+-
+     // try async copy, but if not possible, we can still use a sync copy without synchronizing the dst backend, since we handle the synchronization here with multiple copies and events
+     // TODO: add public function to facilitate this, since applications do not have direct access to the backend interface
+     if (!split_backend->iface.cpy_tensor_async || !split_backend->iface.cpy_tensor_async(input_backend, split_backend, input, input_cpy)) {
+@@ -2300,12 +2361,27 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+     GGML_ASSERT(sched);
+     struct ggml_backend_sched_split * splits = sched->splits;
+ 
++    static const bool sched_prof = getenv("GGML_SCHED_PROFILE") != NULL;
++    static int64_t prof_graphs = 0;
++    static int64_t prof_splits = 0;
++    static int64_t prof_host_read_syncs = 0;
++    static int64_t prof_host_read_sync_us = 0;
++    static int64_t prof_prefetch_calls = 0;
++    static int64_t prof_prefetch_tensors = 0;
++    static int64_t prof_nonweight_copy_us = 0;
++    static int64_t prof_weight_copy_us = 0;
++    static int64_t prof_gpu_compute_us = 0;
++    static int64_t prof_cpu_compute_us = 0;
++    static int64_t prof_cpu_splits = 0;
++    static int64_t prof_gpu_splits = 0;
++
+     int prev_backend_id = -1;
+ 
+     for (int split_id = 0; split_id < sched->n_splits; split_id++) {
+         struct ggml_backend_sched_split * split = &splits[split_id];
+         int split_backend_id = split->backend_id;
+         ggml_backend_t split_backend = sched->backends[split_backend_id];
++        const bool is_cpu_split = ggml_backend_dev_type(ggml_backend_get_device(split_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
+ 
+         // ensure the previous split's async work has completed before we start
+         // this split, the allocator may have reused buffer regions across splits
+@@ -2319,6 +2395,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+ 
+         // copy the input tensors to the split backend
+         // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
++        const int64_t t0 = sched_prof ? ggml_time_us() : 0;
+         bool host_read_pending = false;
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id];
+@@ -2326,19 +2403,23 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+                 host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
+             }
+         }
++        const int64_t t1 = sched_prof ? ggml_time_us() : 0;
+         // the host data of async copies can be overwritten by later splits or by the user after this function returns
+         if (host_read_pending) {
+             ggml_backend_synchronize(split_backend);
+         }
++        const int64_t t2 = sched_prof ? ggml_time_us() : 0;
+         // after the copies above, which may read host memory reused by the copies of the next split
+         // before the weights, whose copy callback may queue large uploads
+         ggml_backend_sched_prefetch_inputs(sched, split_id);
++        const int64_t t3 = sched_prof ? ggml_time_us() : 0;
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id];
+             if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
+                 ggml_backend_sched_copy_input(sched, split, input);
+             }
+         }
++        const int64_t t4 = sched_prof ? ggml_time_us() : 0;
+ 
+         if (!sched->callback_eval) {
+             enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+@@ -2378,6 +2459,28 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+                 j0 = j1;
+             }
+         }
++        const int64_t t5 = sched_prof ? ggml_time_us() : 0;
++
++        if (sched_prof) {
++            prof_splits++;
++            prof_nonweight_copy_us += (t1 - t0);
++            if (host_read_pending) {
++                prof_host_read_syncs++;
++                prof_host_read_sync_us += (t2 - t1);
++            }
++            if (sched->n_prefetched > 0) {
++                prof_prefetch_calls++;
++                prof_prefetch_tensors += sched->n_prefetched;
++            }
++            prof_weight_copy_us += (t4 - t3);
++            if (is_cpu_split) {
++                prof_cpu_splits++;
++                prof_cpu_compute_us += (t5 - t4);
++            } else {
++                prof_gpu_splits++;
++                prof_gpu_compute_us += (t5 - t4);
++            }
++        }
+ 
+         // record the event of this split
+         if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
+@@ -2387,6 +2490,20 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         prev_backend_id = split_backend_id;
+     }
+ 
++    if (sched_prof && sched->n_splits > 10) {
++        prof_graphs++;
++        if (prof_graphs % 50 == 0) {
++            GGML_LOG_INFO("GGML_SCHED_PROFILE (graphs=%lld, splits=%lld, gpu=%lld, cpu=%lld): nonweight_copy=%.1fms, host_read_sync=%lld (%.1fms), prefetch=%lld/%lld, weight_copy=%.1fms, gpu_submit=%.1fms, cpu_compute=%.1fms\n",
++                (long long) prof_graphs, (long long) prof_splits, (long long) prof_gpu_splits, (long long) prof_cpu_splits,
++                prof_nonweight_copy_us / 1000.0,
++                (long long) prof_host_read_syncs, prof_host_read_sync_us / 1000.0,
++                (long long) prof_prefetch_calls, (long long) prof_prefetch_tensors,
++                prof_weight_copy_us / 1000.0,
++                prof_gpu_compute_us / 1000.0,
++                prof_cpu_compute_us / 1000.0);
++        }
++    }
++
+     return GGML_STATUS_SUCCESS;
+ }
+ 
+@@ -2476,6 +2593,11 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
+             ggml_backend_event_free(sched->events[b][c]);
+         }
+         ggml_backend_event_free(sched->prefetch_events[b]);
++        ggml_backend_event_free(sched->host_stage_ev[b][0]);
++        ggml_backend_event_free(sched->host_stage_ev[b][1]);
++        if (sched->host_stage_buf[b] != NULL) {
++            ggml_backend_buffer_free(sched->host_stage_buf[b]);
++        }
+     }
+     ggml_gallocr_free(sched->galloc);
+     ggml_free(sched->ctx);
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 2bb81c6..edffe0e 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -921,6 +921,11 @@ struct llama_moe_cache::impl {
+         ggml_context_ptr ctx;
+         ggml_backend_buffer_ptr buf;
+         size_t buf_size = 0;
++
++        // pinned host buffer + event for zero-bounce router ids DtoH in copy()
++        ggml_backend_buffer_ptr ids_buf;
++        size_t ids_buf_bytes = 0;
++        ggml_backend_event_ptr ev_ids;
+     };
+ 
+     // layers of the same device with the same expert tensor layout share the banks and the LRU of a group
+@@ -971,6 +976,17 @@ struct llama_moe_cache::impl {
+     stats stats_large;
+     stats stats_copy;  // experts copied from the cache for large batches
+ 
++    // lightweight copy() timing breakdown (microseconds)
++    struct copy_timing {
++        size_t calls       = 0;
++        double dtoh_sync_us = 0.0;
++        double plan_us      = 0.0;
++        double upload_us    = 0.0;
++        double slotmap_us   = 0.0;
++    };
++    copy_timing timing_small;
++    copy_timing timing_large;
++
+     std::vector<device> devices;
+     std::vector<group> groups;
+     std::vector<layer> layers;
+@@ -1298,6 +1314,19 @@ struct llama_moe_cache::impl {
+             if (d.buf) {
+                 ggml_backend_buffer_set_usage(d.buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+             }
++            if (!no_alloc) {
++                ggml_backend_dev_t dev = ggml_backend_get_device(d.backend);
++                if (dev != nullptr) {
++                    d.ev_ids.reset(ggml_backend_event_new(dev));
++                    if (ggml_backend_buffer_type_t host_buft = ggml_backend_dev_host_buffer_type(dev)) {
++                        const size_t req_bytes = std::max<size_t>(65536, (size_t) max_batch * std::max<int32_t>(1, n_expert_used) * sizeof(int32_t));
++                        d.ids_buf.reset(ggml_backend_buft_alloc_buffer(host_buft, req_bytes));
++                        if (d.ids_buf) {
++                            d.ids_buf_bytes = req_bytes;
++                        }
++                    }
++                }
++            }
+         }
+         ggml_backend_buffer_set_usage(buf_host.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+ 
+@@ -1750,11 +1779,28 @@ struct llama_moe_cache::impl {
+         GGML_ASSERT(n_used > 0 && ggml_nelements(sel) % n_used == 0);
+         const int64_t n_tokens = ggml_nelements(sel)/n_used;
+ 
+-        ids.resize(ggml_nelements(sel));
+-        ggml_backend_tensor_get_async(backend, sel, ids.data(), 0, ggml_nbytes(sel));
+-        ggml_backend_synchronize(backend);
++        const auto tp0 = std::chrono::steady_clock::now();
++        device & dev_state = devices[g.id];
++        const size_t n_sel = (size_t) ggml_nelements(sel);
++        const size_t n_sel_bytes = ggml_nbytes(sel);
++        int32_t * ids_ptr = nullptr;
++        if (dev_state.ids_buf && n_sel_bytes <= dev_state.ids_buf_bytes) {
++            ids_ptr = (int32_t *) ggml_backend_buffer_get_base(dev_state.ids_buf.get());
++        } else {
++            ids.resize(n_sel);
++            ids_ptr = ids.data();
++        }
++        ggml_backend_tensor_get_async(backend, sel, ids_ptr, 0, n_sel_bytes);
++        if (dev_state.ev_ids) {
++            ggml_backend_event_record(dev_state.ev_ids.get(), backend);
++            ggml_backend_event_synchronize(dev_state.ev_ids.get());
++        } else {
++            ggml_backend_synchronize(backend);
++        }
++        const auto tp1 = std::chrono::steady_clock::now();
+ 
+         if (trace != nullptr) {
++            ids.assign(ids_ptr, ids_ptr + n_sel);
+             write_trace(il, n_used);
+         }
+ 
+@@ -1766,7 +1812,7 @@ struct llama_moe_cache::impl {
+             return (size_t) (acc >> 16);
+         };
+         size_t n_hit = 0;
+-        if (!g.lru.plan(il, ids.data(), ids.size(), n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit)) {
++        if (!g.lru.plan(il, ids_ptr, n_sel, n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit)) {
+             GGML_ABORT("the MoE cache is too small for the experts selected in layer %d", il);
+         }
+         if (has_cpu) {
+@@ -1780,6 +1826,7 @@ struct llama_moe_cache::impl {
+                 l.cpu_experts.push_back(f.expert);
+             }
+         }
++        const auto tp2 = std::chrono::steady_clock::now();
+ 
+         // upload the missing experts, consecutive experts going to consecutive slots are uploaded together
+         size_t bytes = 0;
+@@ -1816,8 +1863,10 @@ struct llama_moe_cache::impl {
+             reader->upload(backend, uploads);
+             uploads.clear();
+         }
++        const auto tp3 = std::chrono::steady_clock::now();
+ 
+-        stats & st = ids.size() <= (size_t) 8*n_expert_used ? stats_small : stats_large;
++        const bool is_small = n_sel <= (size_t) 8*n_expert_used;
++        stats & st = is_small ? stats_small : stats_large;
+         st.hits   += n_hit;
+         st.misses += fills.size() + cpu.size();
+         st.cpu    += cpu.size();
+@@ -1825,6 +1874,14 @@ struct llama_moe_cache::impl {
+ 
+         // the next copy synchronizes the backend before it changes the slot map again
+         ggml_backend_tensor_set_async(backend, dst, l.slot_map->data, 0, ggml_nbytes(l.slot_map));
++        const auto tp4 = std::chrono::steady_clock::now();
++
++        copy_timing & ct = is_small ? timing_small : timing_large;
++        ct.calls++;
++        ct.dtoh_sync_us += std::chrono::duration<double, std::micro>(tp1 - tp0).count();
++        ct.plan_us      += std::chrono::duration<double, std::micro>(tp2 - tp1).count();
++        ct.upload_us    += std::chrono::duration<double, std::micro>(tp3 - tp2).count();
++        ct.slotmap_us   += std::chrono::duration<double, std::micro>(tp4 - tp3).count();
+ 
+         return true;
+     }
+@@ -1840,6 +1897,20 @@ struct llama_moe_cache::impl {
+         };
+         log("ubatch <= 8", stats_small);
+         log("ubatch  > 8", stats_large);
++        auto log_t = [](const char * name, const copy_timing & ct) {
++            if (ct.calls == 0) {
++                return;
++            }
++            const double tot_ms = (ct.dtoh_sync_us + ct.plan_us + ct.upload_us + ct.slotmap_us) / 1000.0;
++            LLAMA_LOG_INFO("llama_moe_cache: %s copy() timing (%zu calls, %.1f ms total): dtoh+sync=%.1f ms (%.1f us/call), plan=%.1f ms (%.1f us/call), upload=%.1f ms (%.1f us/call), slotmap=%.1f ms (%.1f us/call)\n",
++                name, ct.calls, tot_ms,
++                ct.dtoh_sync_us / 1000.0, ct.dtoh_sync_us / ct.calls,
++                ct.plan_us      / 1000.0, ct.plan_us      / ct.calls,
++                ct.upload_us    / 1000.0, ct.upload_us    / ct.calls,
++                ct.slotmap_us   / 1000.0, ct.slotmap_us   / ct.calls);
++        };
++        log_t("ubatch <= 8", timing_small);
++        log_t("ubatch  > 8", timing_large);
+         if (stats_copy.hits > 0) {
+             LLAMA_LOG_INFO("llama_moe_cache: large batches: %zu experts copied from the cache, %.2f MiB\n", stats_copy.hits, stats_copy.bytes/1024.0/1024.0);
+         }
+-- 
+2.53.0
+

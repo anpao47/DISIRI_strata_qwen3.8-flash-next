@@ -1,0 +1,157 @@
+# STRATA-DISIRI: Model-Independent Dynamic MoE Inference Stack
+
+A model-independent, Strata-inspired heterogeneous MoE inference stack built on top of `llama.cpp` + userspace **ROCm 7.13 HIP (`gfx1201`)** for **DISIRI** (AMD Radeon AI PRO R9700 32 GiB + Ryzen 9 9950X AVX-512 + 64 GiB DDR5 + PCIe 5.0 x16).
+
+Unlike upstream Strata—which compiles bespoke per-model C++/CUDA/HIP "shape" engines—this stack works with **any** MoE architecture supported by GGUF (`qwen4exp`, `qwen35moe`, `deepseek`, `glm`, `minimax`, `ling`, `hy4`, etc.).
+
+## Components
+
+1. **Userspace ROCm 7.13 HIP SDK (`.venv/`)**
+   - Installed from AMD TheRock `gfx120X-all` prerelease wheels (`rocm[libraries,devel]==7.13.0rc2`) with zero `sudo` or host OS ROCm packages.
+   - Built `llama.cpp` (`build-hip/`) with `-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1201 -DGGML_NATIVE=ON -DGGML_HIP_GRAPHS=ON`.
+
+2. **Custom `strata-disiri` Engine Extensions (`llama.cpp` branch `strata-disiri`, HEAD `cd861cf`)**
+   - **EPF1 Pre-Warm & Disjoint VRAM/RAM (`6c1bcfc`):** `LLAMA_MOE_CACHE_PROFILE=<path.epf1>` pre-warms hot experts at startup (~19 GiB/s) and seeds ClassLRU; `LLAMA_MOE_CACHE_DISJOINT=1` reclaims VRAM-resident pages from host page cache via strict interior-aligned `madvise(MADV_DONTNEED)`.
+   - **Cross-Model Shared MTP Borrowing (`16f1561`):** `llama_model_borrow_shared_tensors(dft, tgt)` lets lightweight shared MTP drafts (`mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`) borrow `token_embd.weight` & `output.weight` from the target model (eliminating ~838 MiB duplicate weights, upgrading MTP to Q8_0, and guarding dense-MTP `kpool` allocation).
+   - **Zero-Sync Decode Pipeline (`46ec8c2`):** Dual-half pinned `ROCm_Host` staging ring in `ggml_backend_sched` eliminates all per-layer `host_read_pending` sync stalls during decode (15,885 syncs → 22 total, 0 during decode), paired with pinned `ids` DtoH and `ggml_backend_event_t` sync in `llama_moe_cache::copy()`.
+   - **Double-Buffered Async Prefill Prefetch (`4c074fa`):** Skips blocking router-`ids` sync on large prefill batches (`n_tokens * n_used >= 4 * n_expert`) and overlaps next-tensor VRAM DtoD + Host PCIe 5.0 HtoD DMA on dedicated non-blocking secondary HIP streams (`dtod_be` + `copy_be`) into a 1- or 2-slot VRAM staging buffer while `compute_be` executes MoE GEMMs.
+   - **Dual-Band Per-Expert Mixed-Precision GGUF (`cd861cf`):** Pure-GGUF loader (`ffn_{gate,up,down}_exps_cold.weight`, `ffn_exp_perm`, `ffn_exp_map_{hot,cold}`) and zero-sync GPU/CPU split dispatch in `build_moe_ffn`.
+
+3. **Tooling (`tools/` & `scripts/`)**
+   - `tools/profile_experts.py`: Parses `MCT1` traces, computes Zipfian VRAM hit-rate curves, and exports `EPF1` profiles.
+   - `tools/pack_dual_band.py`: Streaming pure-GGUF v3 packer splitting MoE experts hottest-first into permanent high-precision VRAM hot bands + low-precision CPU cold bands.
+   - `tools/mixed_quant_packer.py`: Header-only GGUF analyzer + entropy-guided `llama-quantize --tensor-type` recipe generator.
+   - `tools/bench_server.py`: Standardized prompt/decode/RSS/VRAM/greedy-SHA256 benchmark harness.
+   - `scripts/launch_strata_disiri.sh`: Production server launcher for DISIRI (defaults to `mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`, `--parallel 1`, `CACHE_MIB=22272`, `OMP_PROC_BIND=close`).
+
+## Measured Benchmarks on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X + 64 GiB DDR5)
+
+> **Hardware Note (Phase 0 + EXPO I):** Enabling BIOS **EXPO I** raised DISIRI's peak AVX-512 DDR5 read bandwidth from **51.11 GB/s → 74.66 GB/s (+46.1%)**.
+
+### 1. 125B `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S` + MTP (ChatML 962 & 7,722 ctx, 512-tok greedy decode)
+| Configuration | 962 Prefill | 7,722 Prefill | Decode @ 962 | Decode @ 7,722 | Host RSS | VRAM |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A (`DISJOINT=1`, `21504 MiB`, Q4_K_M MTP, pre-EXPO) | 656.9 t/s | 978.4 t/s | 58.82 t/s | 64.27 t/s | 35.8 GiB | 31,907 MiB |
+| Control B (`PINNED 46.8G`, `21504 MiB`, Q4_K_M MTP, pre-EXPO) | 786.8 t/s | 1,123.8 t/s | 60.76 t/s | 64.96 t/s | 52.8 GiB | 31,912 MiB |
+| Tier 1 Control (`--parallel 1`, `22528 MiB`, `bind=close`) | 664.7 t/s | 986.9 t/s | 64.40 t/s | 64.20 t/s | 34.6 GiB | 32,234 MiB |
+| Phase 2A (`shared-Q8_0` MTP, `22272 MiB`) | 654.8 t/s | 982.9 t/s | 62.21 t/s | 67.60 t/s | 34.4 GiB | 32,315 MiB |
+| Phase 2B (`+pinned ring & evsync`, `22272 MiB`) | 666.1 t/s | 990.4 t/s | 64.99 t/s | 70.81 t/s | 34.6 GiB | 32,312 MiB |
+| Phase 2C Decode Mode (`22272 MiB`, pre-EXPO) | 677.6 t/s | 1,025.7 t/s | 65.30 t/s | 71.38 t/s | 34.5 GiB | 32,530 MiB |
+| Phase 2C Prefill Mode (`21504 MiB`, pre-EXPO) | 865.8 t/s | 1,268.8 t/s | 59.53 t/s | 66.98 t/s | 35.2 GiB | 32,469 MiB |
+| **Final + BIOS EXPO I Decode Mode (`22272 MiB`, 1-slot)** | **703.4 t/s** | **1,056.2 t/s** | **66.88 t/s** | **72.10 t/s** | **34.5 GiB** | **32,528 MiB** |
+| **Final + BIOS EXPO I Prefill Mode (`21504 MiB`, 2-slot)** | **906.2 t/s** | **1,291.3 t/s** | **61.05 t/s** | **69.21 t/s** | **35.2 GiB** | **32,468 MiB** |
+
+### 2. Phase 2D Dual-Band Per-Expert Mixed-Precision Prototype (`Qwen4-35B-A3B`, Unseen 2K Text)
+| Variant | Size | Hot VRAM | PPL | Mean KLD vs Q4_K_XL | Median KLD | 962 Prefill |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference `UD-Q4_K_XL` | 23.02 GiB | 23.02 GiB | 5.9697 | 0.0000 | 0.0000 | — |
+| Uniform `GSQ-RCO-IQ3_S` | 15.47 GiB | 15.47 GiB | 6.0369 | 0.0847 | 0.0474 | — |
+| **Dual-Band `40% Q4_K_XL (VRAM) + 60% IQ3_S (CPU)`** | **18.39 GiB** | **7.94 GiB** | **6.0254** | **0.0560 (-33.9%)** | **0.0320 (-32.4%)** | **1,973.2 t/s** |
+
+For the complete phase-by-phase breakdown and analysis, see [`handoff/results/FINAL_REPORT.md`](handoff/results/FINAL_REPORT.md).
+
+## Quick Start
+
+```bash
+# Serve 125B Qwen3.8-Flash-Next IQ3_S + shared Q8_0 MTP (decode-optimized: ~71.4 t/s decode)
+/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
+
+# Prefill-optimized 2-slot double-buffer mode (~1,269 t/s 7.7K prefill)
+CACHE_MIB=21504 /home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
+```
+
+To restore the previous Qwen4-35B-A3B Vulkan service:
+```bash
+systemctl --user start disiri-llama-server.service
+```
+
+
+# STRATA-DISIRI Next-Stage Optimization Handoff Package (Track B1 + Track B2)
+
+**Target Machine:** DISIRI — AMD Ryzen 9 9950X (16c/32t, dual-CCD Zen 5, AVX-512/VNNI/BF16) · AMD Radeon AI PRO R9700 (`gfx1201`, 32,624 MiB GDDR6 @ 640 GB/s, PCIe 5.0 x16 @ 32.0 GT/s) · 64 GiB DDR5-6000 **EXPO I** (`74.66 GB/s` AVX-512 read, 59.2 GiB usable) · WD_BLACK SN770 500 GB NVMe (`100 GiB` free on `/`)  
+**Codebase Anchor:** `/home/asens/Projects/STRATA/llama.cpp` on branch `strata-disiri` (commit `cd861cf`, 5 clean commits over `master` `218c576`)  
+**Userspace ROCm SDK:** `/home/asens/Projects/STRATA/.venv` (`rocm[libraries,devel]==7.13.0rc2`, `gfx120X-all`, no system ROCm required)  
+**Build Helper:** `/home/asens/Projects/STRATA/handoff/phase2_build.sh incremental`
+
+---
+
+## Immutable Starting Control Baseline (Post-EXPO I, Commit `cd861cf`)
+
+Measured on ChatML unseen prompts (`tools/bench_server.py`, `ROCm0`, `-c 16384`, `-b 2048 -ub 2048`, `--parallel 1`, `-t 16`, `OMP_PROC_BIND=close OMP_PLACES=cores`, `--moe-cache-cpu-share 0.95`, `--spec-type draft-mtp --spec-draft-n-max 4 --spec-draft-p-min 0.0`, `mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`, `LLAMA_MOE_CACHE_PROFILE=profiles/qwen38_iq3s.epf1`, `LLAMA_MOE_CACHE_DISJOINT=1`):
+
+| Control Arm | 962-tok Prefill | 7,722-tok Prefill | Decode @ 962 ctx | Decode @ 7,722 ctx | VRAM Hit % | Host RSS | Peak VRAM | Greedy SHA-256 (962 / 7,722) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| **Control D (`22272 MiB`, 1-slot decode mode)** | 703.43 t/s | 1,056.21 t/s | **66.88 t/s** | **72.10 t/s** | 90.13% | **34.50 GiB** | 32,528 MiB | `e93e061b8b56d038` / `e9ca984c07b3c09d` |
+| **Control P (`21504 MiB`, 2-slot prefill mode)** | **906.22 t/s** | **1,291.32 t/s** | 61.05 t/s | 69.21 t/s | 90.02% | **35.22 GiB** | 32,468 MiB | `600bbd9ab9c32aec` / `eba847c33e3c9101` |
+
+**Measured Hardware Ceilings on DISIRI:**
+- **PCIe 5.0 x16 HtoD DMA:** `51.40 GB/s` (pinned 512M) · `43.20 GB/s` (pageable 512M) · `36.19 GB/s` (pageable 2M spans)
+- **Scattered 512-expert dual-stream microbenchmark (45% VRAM hit / 55% Host miss):**
+  - Interleaved DtoD + Pageable HtoD (old upstream): `11.55 ms/tensor` (`6,651 ms` / 576 tensors)
+  - Dual-Stream DtoD + Pageable HtoD (current Phase 2C): `8.89 ms/tensor` (`5,123 ms` / 576 tensors; observed in server: `8.73 ms/tensor`)
+  - Dual-Stream DtoD + **Pinned** HtoD: **`5.83 ms/tensor`** (`3,358 ms` / 576 tensors → matches GPU compute `3,088 ms`!)
+  - Single Contiguous **Pinned** HtoD (`180 MiB` cold tensor): **`3.50 ms/tensor`** (`~2,016 ms` / 576 tensors → **100% compute-bound @ ~2,000+ tok/s!**)
+
+**Target:** Push 125B `Qwen3.8-Flash-Next` 7.7K prefill from **`1,291 t/s` → `1,600–1,900 t/s` (Track B1)** and **`1,800–2,200+ t/s` + lower KLD (Track B2)** while preserving `~35 GiB` Host RSS and `>= 70 t/s` decode!
+
+---
+
+## Execution Order
+
+Execute strictly in order: **B1 (Universal GGUF Prefill Engine)** → **B2 (Production Contiguous Dual-Band Packing & Selective Cold-Band Pinning)**.
+
+---
+
+## Track B1: Universal Prefill Boost (`1,291 → ~1,600–1,900 t/s`) Without Repacking
+
+### Root Cause Diagnosed on Commit `cd861cf`
+1. **Hidden Linux Pinning Default (`ggml/src/ggml-cuda/ggml-cuda.cu:173–182`):**
+   - `ggml_cuda_register_host_enabled()` defaults `GGML_CUDA_REGISTER_HOST` to **`0`** on Linux (`#if defined(_WIN32) && !defined(GGML_USE_HIP) ... def = 1; #else def = 0;`).
+   - Consequently, `ggml_backend_register_host_buffer` (`hipHostRegister`) is currently **silently disabled** unless `GGML_CUDA_REGISTER_HOST=1` is exported!
+2. **Whole-Tensor Pinning vs. Disjoint Mode (`src/llama-moe-cache.cpp:811, 1369`):**
+   - In `LLAMA_MOE_CACHE_DISJOINT=1` mode, `allow_pin` is `false` because pinning an entire 512-expert tensor (`46.84 GiB`) would also lock the `21.60 GiB` of VRAM-prewarmed experts in RAM (pushing RSS from `35 GiB` → `53 GiB`).
+   - Meanwhile, our `54.8%` host-resident cold experts (`25.24 GiB`) stay **unpinned**, forcing `copy_all_experts_separated()` (`src/llama-moe-cache.cpp:2045`) to issue ~276 tiny (~675 KiB) **pageable** `hipMemcpyHtoDAsync` calls per tensor (`8.73 ms/tensor` vs `5.83 ms/tensor` pinned, and blocking the worker thread synchronously!).
+
+### B1 Implementation Steps
+
+#### Step B1-0 — Baseline Pinning Smoke Check (5 min, zero C++ edits)
+Before writing C++, verify whether ROCm 7.13 `hipHostRegister` (`cudaHostRegisterPortable | cudaHostRegisterReadOnly` at `ggml-cuda.cu:3965`) works cleanly on DISIRI's `mmap`'d GGUF when `GGML_CUDA_REGISTER_HOST=1` is set:
+```bash
+GGML_CUDA_REGISTER_HOST=1 LLAMA_MOE_CACHE_DISJOINT=0 LLAMA_MOE_CACHE_PIN_MIB=48000 \
+  /home/asens/Projects/STRATA/handoff_b1_b2/bench_b1_b2.sh --label b1_0_fullpin_probe --cache-mib 21504
+```
+- **Check server log for:** `pin: pinned 47962.50 MiB of mmap'd weights in place` (or `failed to register ...` if `cudaHostRegisterReadOnly` is rejected by `amdgpu`/KFD on read-only `mmap`!).
+- **Important ROCm/KFD Gotcha:** If `hipHostRegister(..., hipHostRegisterReadOnly)` fails on Linux `amdgpu`, check `ggml/src/ggml-cuda/ggml-cuda.cu:3965`: retry without `cudaHostRegisterReadOnly` (`hipHostRegisterDefault` or `hipHostRegisterPortable`) — verify in a 3-second test! Also check `ulimit -l` (currently `8192` KiB, though ROCm KFD/HMM typically does not use `RLIMIT_MEMLOCK` for `hipHostRegister`; verify empirically!).
+
+#### Step B1-1 — Selective Cold-Span Pinning in `DISJOINT=1` Mode (`src/llama-moe-cache.cpp`)
+- **Goal:** Keep `LLAMA_MOE_CACHE_DISJOINT=1` Host RSS at **`~35 GiB`** while pinning **ONLY the non-VRAM-cached (cold) expert byte ranges** (`~25.24 GiB`, fitting easily in DISIRI's 59.2 GiB RAM!).
+- **Files & Anchors:**
+  - `src/llama-moe-cache.cpp:811` (`moe_cache_pins`) — Add a `pin_ranges(reg, std::vector<std::pair<void*, size_t>> ranges)` method that registers strict page-aligned **interior** sub-ranges of cold expert runs (coalescing consecutive cold experts `[e0..e1]` per tensor, aligning `lo` UP and `hi` DOWN to `4096 B` page boundaries so we NEVER pin or fault in a VRAM-prewarmed expert page!).
+  - `src/llama-moe-cache.cpp:1369–1375` — When `disjoint` is true AND `vram_prewarmed_bytes > 0` AND `LLAMA_MOE_CACHE_PIN_COLD` (default `1` when `GGML_CUDA_REGISTER_HOST=1` or explicitly enabled), compute the complement of the VRAM-prewarmed slots per layer (`slots[e] >= g.n_slots`), build coalesced interior-page-aligned cold spans, and register them via `pins.pin_ranges(...)`!
+  - **Safety Gate:** Verify Host RSS stays **`<= 37 GiB`** (NOT 53 GiB!) and `MADV_DONTNEED` VRAM pages stay evicted (check `VmRSS` in `bench_b1_b2.sh`).
+  - **Guardrail:** If registering ~35,000 small scattered `hipHostRegister` ranges hits a KFD VMA/mapping limit or slows startup >3s, **STOP** and immediately pivot to Step B1-2 (pinned host gather-staging) and Track B2 (where there are only `48 × 3 = 144` contiguous `*_exps_cold` tensors to pin!).
+
+#### Step B1-2 — Span Coalescing & Pinned Staging Benchmark in `copy_all_experts_separated` (`src/llama-moe-cache.cpp:2045`)
+- **Problem:** Even when pinned, ~276 separate 675 KiB `hipMemcpyHtoDAsync` calls pay ~10 µs dispatch overhead each (`~2.8 ms/tensor`).
+- **Evaluate Two Options (A/B benchmark both, keep only winners):**
+  1. **Gap-Bridging / Run Coalescing:** If two cold miss spans are separated by only `1` hot expert (`675 KiB`) AND that page is already resident (non-disjoint or pinned), check if bridging 1-expert gaps cuts HtoD call count by 50% (only when safe without SSD page faults in disjoint mode!).
+  2. **Async Multi-Threaded Gather into Dual Pinned Host Bounce Buffers (`2 × 256 MiB` `ROCm_Host`) vs. Direct Pinned Spans:** Note our earlier microbenchmark showed CPU memcpy from DDR5 at 51 GB/s capped at 19.9 GB/s; **re-test now under EXPO I (`74.66 GB/s` DDR5!)** — at 74.7 GB/s DDR5, parallel AVX-512 gather + 1 single contiguous `51.4 GB/s` pinned HtoD + 1 tiny HIP scatter kernel could reach **~30–35 GB/s** even on completely unpinned `DISJOINT=1` mmap!
+- **Validation:** Run `handoff_b1_b2/bench_b1_b2.sh --label b1_final --cache-mib 21504` and `--cache-mib 22272`. Keep & commit on `strata-disiri` ONLY if prefill improves cleanly without regressing decode (`>= 71 t/s` @ 22272) or breaking greedy SHA-256 parity.
+
+---
+
+## Track B2: Production Contiguous Dual-Band Mixed-Precision + Contiguous Cold Pinning (`~1,800–2,200+ t/s` Prefill + Lower KLD)
+
+### Why B2 Solves Both Prefill Speed AND Model Quality Simultaneously
+Phase 2D already merged pure-GGUF Dual-Band loading (`src/llama-arch.{h,cpp}`, `src/llama-model.h`, `src/models/qwen4exp.cpp`, `src/llama-graph.cpp:2598,2773`) and the streaming packer (`tools/pack_dual_band.py`), proving **−33.9% Mean KL Divergence** on `Qwen4-35B-A3B`.
+
+Now applying Dual-Band to a **125B+ model** unlocks TWO huge architectural advantages over scattered dynamic caching:
+1. **Zero Scatter During Prefill:** Every layer has only **ONE** contiguous `blk.<il>.ffn_{gate,up,down}_exps_cold.weight` tensor in RAM (`~180 MiB` each, **144 tensors total** instead of ~40,000 scattered spans!).
+2. **1-Call Contiguous Pinned `51.4 GB/s` DMA + Async Double-Buffer:**
+   - Pinning ONLY `*_exps_cold` (`144` tensors totaling `~25 GiB`) takes `< 200 ms` at startup, keeps Host RSS at **`~35 GiB`**, and lets Phase 2C's `prefill_prefetch_state` upload each cold tensor in **ONE single contiguous `51.4 GB/s` `hipMemcpyHtoDAsync`** (`~3.5 ms/tensor`) while `compute_be` runs hot+cold MoE GEMMs (`~5.4 ms/tensor`) — **100% compute-bound prefill (`~1,800–2,200+ tok/s`)!**
+
+### B2 Implementation Steps
+
+#### Step B2-1 — Wire Dual-Band Cold Tensors into Phase 2C Async Prefetch & Selective Pinning (`llama.cpp`)
+- **Files & Anchors:**
+  - `src/llama-context.cpp:623` (`prefill_prefetch_state::init`) — Currently collects `ffn_gate_exps`, `ffn_up_exps`, `ffn_down_exps` (host weights). Extend `maybe_add(...)` to ALSO collect `l.ffn_gate_exps_cold`, `l.ffn_up_exps_cold`, `l.ffn_down_exps_cold` in forward layer order when they are host-resident (`ggm

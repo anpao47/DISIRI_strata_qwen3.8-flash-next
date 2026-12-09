@@ -1,0 +1,31 @@
+{
+  "label": "b2_3_125b_dualband_pinned",
+  "load_s": 4.57,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1083.79,
+      "predicted_n": 512,
+      "decode_tps": 58.64,
+      "draft_n": 661,
+      "draft_accepted": 345,
+      "rss_mib": 53595.4,
+      "vram_mib": 31944.2,
+      "output_sha256": "84eb9bc515888c8c",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1389.33,
+      "predicted_n": 512,
+      "decode_tps": 64.07,
+      "draft_n": 566,
+      "draft_accepted": 369,
+      "rss_mib": 53752.5,
+      "vram_mib": 32244.9,
+      "output_sha256": "21f0a0c4f46ca9c5",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}
+  [log] 0.02.550.726 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 26416.85 MiB across 144 contiguous cold expert tensors in 815.4 ms

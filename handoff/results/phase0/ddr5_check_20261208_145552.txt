@@ -1,0 +1,57 @@
+============================================================
+PHASE 0: DISIRI DDR5 SPEED & MEMORY BANDWIDTH VERIFICATION
+Date: 2026-12-08T14:55:52-05:00
+============================================================
+
+--- 1. MEMORY & DIMM INFO (non-root checks) ---
+               total        used        free      shared  buff/cache   available
+Mem:            59Gi       3.9Gi        54Gi        62Mi       1.5Gi        55Gi
+Swap:          8.0Gi       396Ki       8.0Gi
+       description: System memory
+       size: 62GiB
+
+--- 2. DMIDECODE (requires sudo; skipped if non-interactive) ---
+[INFO] Run interactively with sudo to inspect BIOS DIMM EXPO speed:
+       sudo dmidecode -t memory | grep -E 'Size:|Speed:|Configured Memory Speed:|Part Number:|Locator:'
+
+--- 3. GPU VRAM & PCIE LINK CHECK ---
+Device: /sys/class/drm/card1/device
+  VRAM Total: 32624 MiB
+  VRAM Used:  57 MiB
+  PCIe Link:  32.0 GT/s PCIe x16 (Max: 32.0 GT/s PCIe x16)
+Device: /sys/class/drm/card2/device
+  VRAM Total: 2048 MiB
+  VRAM Used:  452 MiB
+  PCIe Link:  16.0 GT/s PCIe x16 (Max: 16.0 GT/s PCIe x16)
+
+--- 4. CPU TOPOLOGY (CCD / L3 CACHE) ---
+Model name:                              AMD Ryzen 9 9950X 16-Core Processor
+Thread(s) per core:                      2
+Core(s) per socket:                      16
+L3 cache:                                64 MiB (2 instances)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-31
+
+--- 5. MULTI-THREADED DDR5 READ BANDWIDTH BENCHMARK (1 GiB array, AVX-512) ---
+Default OS thread placement:
+  threads= 4  best_read_bw =  42.02 GB/s  (sink=34225522.2)
+  threads= 8  best_read_bw =  49.48 GB/s  (sink=34225522.2)
+  threads=12  best_read_bw =  49.05 GB/s  (sink=34225522.2)
+  threads=14  best_read_bw =  49.13 GB/s  (sink=34225522.2)
+  threads=16  best_read_bw =  48.82 GB/s  (sink=34225522.2)
+  threads=24  best_read_bw =  49.79 GB/s  (sink=34225522.2)
+  threads=32  best_read_bw =  41.11 GB/s  (sink=34225522.2)
+OMP_PROC_BIND=close OMP_PLACES=cores:
+  threads= 8  best_read_bw =  49.71 GB/s  (sink=34225522.2)
+  threads=12  best_read_bw =  49.44 GB/s  (sink=34225522.2)
+  threads=14  best_read_bw =  49.12 GB/s  (sink=34225522.2)
+  threads=16  best_read_bw =  50.72 GB/s  (sink=34225522.2)
+OMP_PROC_BIND=spread OMP_PLACES=cores:
+  threads= 8  best_read_bw =  48.52 GB/s  (sink=34225522.2)
+  threads=12  best_read_bw =  48.82 GB/s  (sink=34225522.2)
+  threads=14  best_read_bw =  49.54 GB/s  (sink=34225522.2)
+  threads=16  best_read_bw =  49.14 GB/s  (sink=34225522.2)
+
+--- INTERPRETATION GUIDE ---
+  ~55-65 GB/s peak read  -> Likely JEDEC DDR5-4800 (enable EXPO in BIOS for +15-25% CPU MoE gain!)
+  ~72-85 GB/s peak read  -> Healthy dual-channel DDR5-6000 EXPO on Ryzen 9 9950X

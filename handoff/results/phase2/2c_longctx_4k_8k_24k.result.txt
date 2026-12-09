@@ -1,0 +1,48 @@
+{
+  "label": "2c_longctx_4k_8k_24k",
+  "load_s": 3.24,
+  "runs": [
+    {
+      "prompt_n": 3874,
+      "prompt_tps": 933.54,
+      "predicted_n": 32,
+      "decode_tps": 46.73,
+      "draft_n": 43,
+      "draft_accepted": 20,
+      "rss_mib": 33083.9,
+      "vram_mib": 32590.9,
+      "output_sha256": "b7bba683a3c03f22",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 37 times, which is clearly a spam/padding pattern. The actual request is a"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1241.82,
+      "predicted_n": 32,
+      "decode_tps": 50.26,
+      "draft_n": 43,
+      "draft_accepted": 20,
+      "rss_mib": 33290.1,
+      "vram_mib": 32591.4,
+      "output_sha256": "7170c9ae5c4e6b69",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    },
+    {
+      "prompt_n": 23342,
+      "prompt_tps": 1173.22,
+      "predicted_n": 32,
+      "decode_tps": 58.74,
+      "draft_n": 34,
+      "draft_accepted": 22,
+      "rss_mib": 33591.2,
+      "vram_mib": 32541.9,
+      "output_sha256": "962cfe5aa929a336",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 223 times, which is clearly a test of whether I'll just repeat the same an"
+    }
+  ]
+}
+  [log] 0.02.557.954 I llama_moe_cache: pre-warmed 10680 / 10680 slots (20.36 GiB, 512 experts/layer) from '/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1' in 1015.6 ms, disjoint MADV_DONTNEED reclaimed 20.24 GiB host page cache
+  [log] 0.02.558.076 I impl: disjoint VRAM/RAM mode active (skipping whole-tensor host pin to keep VRAM experts out of RAM)
+  [log] 0.02.558.109 I impl: 46.84 GiB of mmap'd host experts (effective RAM working set 26.48 GiB, disjoint), 56.32 GiB of memory available, direct I/O off
+  [log] 0.35.332.931 I llama_moe_cache: ubatch <= 8: hits = 41594, misses = 9016 (8543 on the CPU), hit rate = 82.19%, uploaded = 917.58 MiB
+  [log] 0.35.332.936 I llama_moe_cache: ubatch <= 8 copy() timing (1680 calls, 948.0 ms total): dtoh+sync=889.4 ms (529.4 us/call), plan=5.0 ms (3.0 us/call), upload=51.5 ms (30.6 us/call), slotmap=2.1 ms (1.3 us/call)
+  [log] 0.35.332.937 I llama_moe_cache: large batches: 576720 experts copied from the cache, 375199.37 MiB

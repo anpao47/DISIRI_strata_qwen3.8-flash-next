@@ -1,0 +1,25 @@
+# Local environments, builds, and nested upstream llama.cpp checkout
+# (Our 10 custom strata-disiri commits are tracked cleanly under patches/llama.cpp/)
+/.venv/
+/build-hip/
+/llama.cpp/
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Model weights, raw router traces, logits dumps, and temporary scratch folders
+*.gguf
+*.gguf_file
+*.bin
+*.mct1
+tmp*/
+handoff*/tmp*/
+
+# Verbose per-run server/perplexity logs (benchmark summaries live in *.result.txt, *.json, and *.md)
+*.server.log
+*.log
+
+# OS / editor noise
+.DS_Store
+*.swp

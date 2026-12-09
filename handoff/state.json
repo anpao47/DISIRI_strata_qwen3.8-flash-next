@@ -1,0 +1,199 @@
+{
+  "created_at": "2026-12-08T14:17:00-05:00",
+  "updated_at": "2026-12-08T16:33:00-05:00",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t, dual-CCD Zen 5, AVX-512/VNNI/BF16)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, 640 GB/s, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "disk_free_gib": 100.0
+  },
+  "software": {
+    "rocm_venv": "/home/asens/Projects/STRATA/.venv",
+    "rocm_version": "7.13.0rc2 (gfx120X-all TheRock prerelease)",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_commit": "cd861cf",
+    "llama_cpp_upstream_base": "218c576",
+    "build_hip_dir": "/home/asens/Projects/STRATA/build-hip",
+    "stopped_service": "disiri-llama-server.service (systemctl --user)"
+  },
+  "prototype_model": {
+    "name": "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S",
+    "shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "shard2_ple": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+    "mtp_shared_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "epf1_profile": "/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1",
+    "calib_trace": "/home/asens/Projects/STRATA/profiles/qwen38_iq3s_calib.mct1"
+  },
+  "control_baseline": {
+    "disjoint_cs95": {
+      "prefill_962_tps": 656.86,
+      "prefill_7722_tps": 978.44,
+      "decode_962_tps": 58.82,
+      "decode_7722_tps": 64.27,
+      "vram_hit_pct": 89.60,
+      "host_rss_gib": 35.8,
+      "vram_mib": 31907.0
+    },
+    "pinned_cs95": {
+      "prefill_962_tps": 786.81,
+      "prefill_7722_tps": 1123.81,
+      "decode_962_tps": 60.76,
+      "decode_7722_tps": 64.96,
+      "vram_hit_pct": 89.60,
+      "host_rss_gib": 52.8,
+      "vram_mib": 31911.9
+    }
+  },
+  "phase0_ddr5_check": {
+    "pre_expo_peak_read_bw_gbs": 51.11,
+    "post_expo1_peak_read_bw_gbs": 74.66,
+    "post_expo1_peak_config": "threads=16 OMP_PROC_BIND=spread OMP_PLACES=cores",
+    "post_expo1_t16_default_bw_gbs": 74.08,
+    "dmidecode_available": false,
+    "bios_expo_enabled": "EXPO I",
+    "pcie_link": "32.0 GT/s PCIe x16 (PCIe 5.0 x16)"
+  },
+  "tier1_control_baseline": {
+    "flags": "--parallel 1 --moe-cache-mib 22528 --moe-cache-cpu-share 0.95 -t 16 --spec-draft-n-max 4 --spec-draft-p-min 0.0 (no backend-sampling, no -cmoed, OMP_PROC_BIND=close OMP_PLACES=cores, LLAMA_MOE_CACHE_DISJOINT=1)",
+    "binary": "/home/asens/Projects/STRATA/build-hip/bin/llama-server",
+    "prefill_962_tps": 664.65,
+    "prefill_7722_tps": 986.91,
+    "decode_962_tps": 64.40,
+    "decode_7722_tps": 64.20,
+    "vram_hit_pct": 90.19,
+    "host_rss_gib": 34.56,
+    "vram_mib": 32233.5,
+    "draft_accepted_962": "358/611",
+    "draft_accepted_7722": "363/587",
+    "output_sha256_962": "1b76adea16cf42bd",
+    "output_sha256_7722": "6a35e06962a2328a"
+  },
+  "phase2_results": {
+    "phase2a_shared_mtp_q8_0": {
+      "commit": "16f1561",
+      "prefill_962_tps": 654.82,
+      "prefill_7722_tps": 982.91,
+      "decode_962_tps": 62.21,
+      "decode_7722_tps": 67.60,
+      "draft_accepted_962": "355/622 (57.1%)",
+      "draft_accepted_7722": "372/551 (67.5%)",
+      "vram_mib": 32315.3,
+      "host_rss_gib": 34.40
+    },
+    "phase2b_pinned_ring_evsync": {
+      "commit": "46ec8c2",
+      "prefill_962_tps": 666.11,
+      "prefill_7722_tps": 990.38,
+      "decode_962_tps": 64.99,
+      "decode_7722_tps": 70.81,
+      "decode_7722_1024tok_tps": 70.85,
+      "host_read_sync_before": "15885 syncs (2742.5 ms)",
+      "host_read_sync_after": "22 syncs (28.7 ms, 0 during decode)",
+      "vram_mib": 32311.9,
+      "host_rss_gib": 34.55,
+      "output_sha256_962": "e93e061b8b56d038",
+      "output_sha256_7722": "e9ca984c07b3c09d"
+    },
+    "phase2c_decode_mode_1slot_22272": {
+      "commit": "4c074fa",
+      "prefill_962_tps": 677.64,
+      "prefill_7722_tps": 1025.65,
+      "decode_962_tps": 65.30,
+      "decode_7722_tps": 71.38,
+      "vram_mib": 32529.8,
+      "host_rss_gib": 34.49,
+      "output_sha256_962": "e93e061b8b56d038",
+      "output_sha256_7722": "e9ca984c07b3c09d"
+    },
+    "phase2c_prefill_mode_2slot_21504": {
+      "commit": "4c074fa",
+      "prefill_962_tps": 865.80,
+      "prefill_7722_tps": 1268.84,
+      "prefill_23342_tps": 1173.22,
+      "decode_962_tps": 59.53,
+      "decode_7722_tps": 66.98,
+      "vram_mib": 32469.4,
+      "host_rss_gib": 35.22
+    },
+    "post_expo1_decode_mode_22272": {
+      "commit": "cd861cf",
+      "bios": "EXPO I (74.66 GB/s peak DDR5 read)",
+      "prefill_962_tps": 703.43,
+      "prefill_7722_tps": 1056.21,
+      "decode_962_tps": 66.88,
+      "decode_7722_tps": 72.10,
+      "vram_mib": 32528.2,
+      "host_rss_gib": 34.50,
+      "output_sha256_962": "e93e061b8b56d038",
+      "output_sha256_7722": "e9ca984c07b3c09d"
+    },
+    "post_expo1_prefill_mode_21504": {
+      "commit": "cd861cf",
+      "bios": "EXPO I (74.66 GB/s peak DDR5 read)",
+      "prefill_962_tps": 906.22,
+      "prefill_7722_tps": 1291.32,
+      "decode_962_tps": 61.05,
+      "decode_7722_tps": 69.21,
+      "vram_mib": 32468.2,
+      "host_rss_gib": 35.22,
+      "output_sha256_962": "600bbd9ab9c32aec",
+      "output_sha256_7722": "eba847c33e3c9101"
+    },
+    "phase2d_dual_band_qwen4_35b": {
+      "commit": "cd861cf",
+      "packer": "/home/asens/Projects/STRATA/tools/pack_dual_band.py",
+      "profile": "/home/asens/Projects/STRATA/profiles/qwen4_35b.epf1",
+      "reference_q4kxl_ppl": 5.9697,
+      "uniform_iq3s_ppl": 6.0369,
+      "uniform_iq3s_mean_kld": 0.084732,
+      "uniform_iq3s_median_kld": 0.047371,
+      "dualband_40pct_ppl": 6.0254,
+      "dualband_40pct_mean_kld": 0.055991,
+      "dualband_40pct_median_kld": 0.032043,
+      "kld_reduction_pct": -33.9,
+      "dualband_prefill_962_tps": 1973.24,
+      "dualband_decode_962_tps_nomtp": 43.57,
+      "dualband_vram_mib": 11911.8
+    }
+  },
+  "ordered_phases": [
+    {
+      "id": "phase0",
+      "title": "DDR5 Speed & Memory Bandwidth Verification",
+      "script": "/home/asens/Projects/STRATA/handoff/phase0_ddr5_check.sh",
+      "status": "done"
+    },
+    {
+      "id": "phase1",
+      "title": "Tier 1 Immediate Wins Sweep (VRAM reclaim, MTP/sampling, 9950X threads, PLE warm, MMQ)",
+      "script": "/home/asens/Projects/STRATA/handoff/phase1_tier1_sweep.sh",
+      "status": "done"
+    },
+    {
+      "id": "phase2a",
+      "title": "Cross-Model Weight Borrowing for mtp-shared-Q8_0.gguf",
+      "commit": "16f1561",
+      "status": "done"
+    },
+    {
+      "id": "phase2b",
+      "title": "Pinned ids Ring Buffer, Event Sync & Verify GPU/CPU Overlap",
+      "commit": "46ec8c2",
+      "status": "done"
+    },
+    {
+      "id": "phase2c",
+      "title": "Double-Buffered Async Layer L+1 PCIe Prefill Prefetch",
+      "commit": "4c074fa",
+      "status": "done"
+    },
+    {
+      "id": "phase2d",
+      "title": "Dual-Band Per-Expert Mixed-Precision GGUF Prototype",
+      "commit": "cd861cf",
+      "status": "done"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "label": "c2_125b_db45_fused_n3",
+  "load_s": 14.38,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1194.42,
+      "predicted_n": 512,
+      "decode_tps": 63.44,
+      "draft_n": 526,
+      "draft_accepted": 335,
+      "rss_mib": 28268.1,
+      "vram_mib": 32387.1,
+      "output_sha256": "cff78ea96a8f9a48",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs for running 125B+ parameter MoE models with specific hardware constra"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1521.08,
+      "predicted_n": 512,
+      "decode_tps": 64.4,
+      "draft_n": 498,
+      "draft_accepted": 345,
+      "rss_mib": 28429.2,
+      "vram_mib": 32607.2,
+      "output_sha256": "7f0e676e9b2178ac",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}
+  [log] 0.12.199.736 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 26416.85 MiB across 96 contiguous cold expert tensors in 500.5 ms

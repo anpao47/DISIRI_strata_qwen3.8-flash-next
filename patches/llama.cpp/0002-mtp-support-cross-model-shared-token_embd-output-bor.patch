@@ -1,0 +1,158 @@
+From 16f15612f94de3098ad8eb96acd1eb0bc7453085 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Tue, 8 Dec 2026 14:44:41 -0500
+Subject: [PATCH 02/10] mtp: support cross-model shared token_embd/output
+ borrowing and guard dense-MTP kpool
+
+---
+ common/speculative.cpp  |  4 ++++
+ include/llama.h         |  4 ++++
+ src/llama-model.cpp     | 30 ++++++++++++++++++++++++++++++
+ src/models/qwen4exp.cpp | 23 +++++++++++++++++------
+ 4 files changed, 55 insertions(+), 6 deletions(-)
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index db54aef..4834a99 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -3268,6 +3268,10 @@ common_speculative_init_result::common_speculative_init_result(
+ 
+         pimpl->model.reset(model_dft);
+ 
++        if (spec_mtp && model_tgt != nullptr) {
++            llama_model_borrow_shared_tensors(model_dft, model_tgt);
++        }
++
+         llama_context * ctx_dft = llama_init_from_model(model_dft, cparams);
+         if (ctx_dft == nullptr) {
+             LOG_ERR("%s: failed to create MTP context\n", __func__);
+diff --git a/include/llama.h b/include/llama.h
+index 893602b..d79d3b8 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -709,6 +709,10 @@ extern "C" {
+     // returns the number of extracted layers from target model
+     LLAMA_API uint32_t        llama_model_target_layer_ids_n(const struct llama_model * model);
+ 
++    // Borrow missing shared input/output tensors (token_embd.weight, output.weight)
++    // from a compatible target model (non-owning; tgt must outlive dft).
++    LLAMA_API bool            llama_model_borrow_shared_tensors(struct llama_model * dft, const struct llama_model * tgt);
++
+     //
+     // Adapters
+     //
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index fc63dce..6f37261 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -4322,6 +4322,36 @@ uint32_t llama_model_target_layer_ids_n(const struct llama_model * model) {
+     return (uint32_t) model->target_layer_ids.size();
+ }
+ 
++bool llama_model_borrow_shared_tensors(struct llama_model * dft, const struct llama_model * tgt) {
++    if (dft == nullptr || tgt == nullptr) {
++        return false;
++    }
++
++    auto compatible_2d = [&](const ggml_tensor * t) {
++        return t != nullptr &&
++               t->ne[0] == (int64_t) dft->hparams.n_embd &&
++               t->ne[1] == (int64_t) dft->vocab.n_tokens();
++    };
++
++    if (dft->tok_embd == nullptr && tgt->tok_embd != nullptr) {
++        GGML_ASSERT(compatible_2d(tgt->tok_embd) && "target token_embd.weight shape mismatch for cross-model borrowing");
++        dft->tok_embd = tgt->tok_embd;
++        LLAMA_LOG_INFO("%s: borrowed '%s' (%lldx%lld, %s) from target model\n",
++                __func__, tgt->tok_embd->name, (long long) tgt->tok_embd->ne[0], (long long) tgt->tok_embd->ne[1],
++                ggml_type_name(tgt->tok_embd->type));
++    }
++
++    if (dft->output == nullptr && tgt->output != nullptr) {
++        GGML_ASSERT(compatible_2d(tgt->output) && "target output.weight shape mismatch for cross-model borrowing");
++        dft->output = tgt->output;
++        LLAMA_LOG_INFO("%s: borrowed '%s' (%lldx%lld, %s) from target model\n",
++                __func__, tgt->output->name, (long long) tgt->output->ne[0], (long long) tgt->output->ne[1],
++                ggml_type_name(tgt->output->type));
++    }
++
++    return dft->tok_embd != nullptr && dft->output != nullptr;
++}
++
+ // read rows [row0, row0 + n_rows) of a 2D tensor as F32
+ static void llama_tensor_rows_to_f32(const ggml_tensor * tensor, int64_t row0, int64_t n_rows, float * out) {
+     const size_t   nelements = (size_t) n_rows * tensor->ne[0];
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 83c00b2..a9e2b90 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -183,7 +183,7 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+     const int trunk_flags = nf.trunk;
+     const int mtp_flags   = nf.mtp;
+ 
+-    tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), { n_embd, n_vocab }, 0);
++    tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), { n_embd, n_vocab }, trunk_flags);
+ 
+     // there is no output_norm: the final hyper-connection mixer carries it
+     // the gammas load as [n_embd, hc] so the grouped norm multiplies them without a graph reshape
+@@ -192,7 +192,7 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+     hc_head_up   = create_tensor(tn(LLM_TENSOR_HC_HEAD_UP,   "weight"), { hc_lr, hc_dim }, trunk_flags);
+ 
+     output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_NOT_REQUIRED);
+-    if (output == NULL) {
++    if (output == NULL && tok_embd != NULL) {
+         output = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), { n_embd, n_vocab }, TENSOR_DUPLICATED);
+     }
+ 
+@@ -215,7 +215,7 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+         }
+ 
+         per_layer_tok_embd = create_tensor(tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "weight"),
+-                                           { hparams.ple_head_dim, ple_rows }, TENSOR_READ_LAZY);
++                                           { hparams.ple_head_dim, ple_rows }, trunk_flags | TENSOR_READ_LAZY);
+         // an FP8 table keeps its checkpoint bytes, so its per-tensor scale is applied after the gather
+         per_layer_tok_embd_s = create_tensor(tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "scale"), { 1 }, TENSOR_NOT_REQUIRED);
+         if (per_layer_tok_embd_s && per_layer_tok_embd_s->type != GGML_TYPE_F32) {
+@@ -611,9 +611,19 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+ 
+     inp->h = build_inp_embd_state(inp.get(), hparams.n_embd_out());
+ 
++    ggml_tensor * tok_embd_w = model.tok_embd;
++    if (tok_embd_w == nullptr && cparams.ctx_other != nullptr) {
++        tok_embd_w = llama_get_model(cparams.ctx_other)->tok_embd;
++    }
++    ggml_tensor * output_w = model.output;
++    if (output_w == nullptr && cparams.ctx_other != nullptr) {
++        output_w = llama_get_model(cparams.ctx_other)->output;
++    }
++
+     ggml_tensor * tok_embd;
+     if (ubatch.token) {
+-        tok_embd = ggml_get_rows(ctx0, model.tok_embd, inp->tokens);
++        GGML_ASSERT(tok_embd_w != nullptr && "qwen4exp MTP requires token_embd.weight (own or borrowed from target model)");
++        tok_embd = ggml_get_rows(ctx0, tok_embd_w, inp->tokens);
+     } else {
+         tok_embd = inp->embd;
+     }
+@@ -630,7 +640,7 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     ggml_build_forward_expand(gf, inp_hyb->get_recr()->s_copy);
+ 
+     llm_graph_input_kpool * inp_kpool = nullptr;
+-    if (mctx_hyb->get_idx() && hparams.indexer_kpool > 0) {
++    if (mctx_hyb->get_idx() && hparams.indexer_kpool > 0 && hparams.dsv4_compress_ratios[il] > 0) {
+         GGML_ASSERT(mctx_hyb->get_idx()->get_n_kv() == mctx_hyb->get_attn()->get_n_kv() &&
+                 "the indexer cache must track the attention cache cell for cell");
+         inp_kpool = build_inp_kpool(mctx_hyb);
+@@ -677,7 +687,8 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    cur = build_lora_mm(model.output, cur);
++    GGML_ASSERT(output_w != nullptr && "qwen4exp MTP requires output.weight (own or borrowed from target model)");
++    cur = build_lora_mm(output_w, cur);
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
+-- 
+2.53.0
+

@@ -1,0 +1,1 @@
+  [log] 0.03.003.037 I llama_context: LLAMA_PIN_COLD_EXPERTS pinned 26416.85 MiB across 144 contiguous cold expert tensors in 428.6 ms

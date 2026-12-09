@@ -1,0 +1,35 @@
+{
+  "label": "b1_0_fullpin_probe",
+  "load_s": 3.72,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 976.01,
+      "predicted_n": 512,
+      "decode_tps": 62.2,
+      "draft_n": 681,
+      "draft_accepted": 340,
+      "rss_mib": 53599.8,
+      "vram_mib": 32136.2,
+      "output_sha256": "600bbd9ab9c32aec",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs for running 125B+ parameter MoE models with specific hardware constra"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1382.59,
+      "predicted_n": 512,
+      "decode_tps": 70.05,
+      "draft_n": 577,
+      "draft_accepted": 365,
+      "rss_mib": 53737.4,
+      "vram_mib": 32416.0,
+      "output_sha256": "eba847c33e3c9101",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding pattern. The actual request is a"
+    }
+  ]
+}
+  [log] 0.02.404.036 I llama_moe_cache: pre-warmed 10937 / 10937 slots (20.85 GiB, 512 experts/layer) from '/home/asens/Projects/STRATA/profiles/qwen38_iq3s.epf1' in 854.9 ms
+  [log] 0.03.008.535 I pin: pinned 47962.50 MiB of mmap'd weights in place, -lm mmap does not pin them
+  [log] 0.28.955.951 I llama_moe_cache: ubatch <= 8: hits = 463836, misses = 51400 (48806 on the CPU), hit rate = 90.02%, uploaded = 4990.75 MiB
+  [log] 0.28.955.957 I llama_moe_cache: ubatch <= 8 copy() timing (16560 calls, 10517.4 ms total): dtoh+sync=10452.4 ms (631.2 us/call), plan=35.4 ms (2.1 us/call), upload=12.1 ms (0.7 us/call), slotmap=17.4 ms (1.1 us/call)
+  [log] 0.28.955.957 I llama_moe_cache: large batches: 196866 experts copied from the cache, 128073.78 MiB

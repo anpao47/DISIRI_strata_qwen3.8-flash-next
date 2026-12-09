@@ -1,0 +1,311 @@
+From 8681044c1b67ea656c82a0cbb22560610941fc57 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Tue, 8 Dec 2026 18:20:54 -0500
+Subject: [PATCH 06/10] moe: wire dual-band cold tensors into async prefill
+ prefetch and add LLAMA_PIN_COLD_EXPERTS
+
+---
+ ggml/src/ggml-cuda/ggml-cuda.cu |   3 +-
+ src/llama-context.cpp           | 176 +++++++++++++++++++++++++++++---
+ src/llama-context.h             |   6 +-
+ 3 files changed, 171 insertions(+), 14 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index c94ed7c..4db3e6f 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -175,7 +175,8 @@ static bool ggml_cuda_register_host_enabled() {
+     const int def = 1;
+ #else
+     // pinning the mmap'd model hung or slowed some Linux systems (#6149), and the open kernel modules cannot pin read-only memory
+-    const int def = 0;
++    const char * pin_cold = getenv("LLAMA_PIN_COLD_EXPERTS");
++    const int def = (pin_cold != nullptr && atoi(pin_cold) != 0) ? 1 : 0;
+ #endif
+     static const bool enabled = ggml_cuda_env_int("GGML_CUDA_REGISTER_HOST", def) != 0 && !ggml_cuda_pinned_memory_disabled();
+     return enabled;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index ebf119d..847e92c 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -139,6 +139,134 @@ static const llm_fused_op_probe llm_fused_op_flash_attn_kv_rows_probe = {
+     /*.n_tokens_per_seq =*/ 1,
+ };
+ 
++struct llama_context::cold_expert_pins_state {
++    struct entry {
++        size_t size;
++        size_t refs;
++        void (*unpin)(void *);
++    };
++
++    struct table_t {
++        std::mutex mutex;
++        std::map<std::pair<ggml_backend_reg_t, void *>, entry> entries;
++        size_t total_bytes = 0;
++    };
++
++    static table_t & table() {
++        static table_t t;
++        return t;
++    }
++
++    std::vector<std::pair<ggml_backend_reg_t, void *>> handles;
++
++    bool init(const llama_model & model, const std::vector<ggml_backend_t> & backends) {
++        // Collect all host-resident dual-band cold expert tensors (144 contiguous tensors on 125B)
++        std::vector<const ggml_tensor *> cold_tensors;
++        for (const auto & l : model.layers) {
++            for (const ggml_tensor * t : { l.ffn_gate_exps_cold, l.ffn_up_exps_cold, l.ffn_down_exps_cold }) {
++                if (t != nullptr && t->data != nullptr && t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
++                    cold_tensors.push_back(t);
++                }
++            }
++        }
++        if (cold_tensors.empty()) {
++            return false;
++        }
++
++        ggml_backend_reg_t reg = nullptr;
++        bool (*pin_fn)(void *, size_t) = nullptr;
++        void (*unpin_fn)(void *)       = nullptr;
++        for (ggml_backend_t be : backends) {
++            ggml_backend_dev_t dev = ggml_backend_get_device(be);
++            if (dev == nullptr || ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) {
++                continue;
++            }
++            ggml_backend_reg_t r = ggml_backend_dev_backend_reg(dev);
++            auto * pf = (bool (*)(void *, size_t)) ggml_backend_reg_get_proc_address(r, "ggml_backend_register_host_buffer");
++            auto * uf = (void (*)(void *))         ggml_backend_reg_get_proc_address(r, "ggml_backend_unregister_host_buffer");
++            if (pf != nullptr && uf != nullptr) {
++                reg      = r;
++                pin_fn   = pf;
++                unpin_fn = uf;
++                break;
++            }
++        }
++        if (reg == nullptr) {
++            return false;
++        }
++
++        table_t & tab = table();
++        std::lock_guard<std::mutex> lock(tab.mutex);
++
++        size_t ram_free  = 0;
++        size_t ram_total = 0;
++        ggml_backend_dev_memory(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU), &ram_free, &ram_total);
++        const size_t margin   = 4ull * 1024 * 1024 * 1024;
++        size_t rem_free       = ram_free > margin ? ram_free - margin : 0;
++        if (const char * env_pin_mib = getenv("LLAMA_MOE_CACHE_PIN_MIB"); env_pin_mib != nullptr && *env_pin_mib != '\0') {
++            const long long req_mib = std::strtoll(env_pin_mib, nullptr, 10);
++            const size_t cap = req_mib > 0 ? (size_t) req_mib * 1024ull * 1024ull : 0;
++            rem_free = std::min(rem_free, cap > tab.total_bytes ? cap - tab.total_bytes : 0);
++        }
++
++        const int64_t t0 = ggml_time_us();
++        size_t n_pinned = 0;
++        size_t n_reused = 0;
++        size_t n_req    = 0;
++        size_t c_pinned = 0;
++        for (const ggml_tensor * t : cold_tensors) {
++            const size_t sz = ggml_nbytes(t);
++            n_req += sz;
++            const auto key = std::make_pair(reg, t->data);
++            const auto it  = tab.entries.find(key);
++            if (it != tab.entries.end()) {
++                it->second.refs++;
++                handles.push_back(key);
++                n_reused += sz;
++                c_pinned++;
++                continue;
++            }
++            if (sz > rem_free - n_pinned || !pin_fn(t->data, sz)) {
++                break;
++            }
++            tab.entries.emplace(key, entry{ sz, 1, unpin_fn });
++            handles.push_back(key);
++            n_pinned += sz;
++            c_pinned++;
++        }
++        tab.total_bytes += n_pinned;
++        const double ms = (ggml_time_us() - t0) / 1000.0;
++
++        if (n_pinned + n_reused == n_req) {
++            LLAMA_LOG_INFO("llama_context: LLAMA_PIN_COLD_EXPERTS pinned %.2f MiB across %zu contiguous cold expert tensors in %.1f ms\n",
++                (n_pinned + n_reused) / 1024.0 / 1024.0, c_pinned, ms);
++        } else if (c_pinned > 0) {
++            LLAMA_LOG_WARN("llama_context: LLAMA_PIN_COLD_EXPERTS pinned %.2f / %.2f MiB (%zu / %zu cold tensors) in %.1f ms\n",
++                (n_pinned + n_reused) / 1024.0 / 1024.0, n_req / 1024.0 / 1024.0, c_pinned, cold_tensors.size(), ms);
++        } else {
++            LLAMA_LOG_WARN("llama_context: LLAMA_PIN_COLD_EXPERTS=1 failed to register %.2f MiB (%zu cold tensors); check GGML_CUDA_REGISTER_HOST\n",
++                n_req / 1024.0 / 1024.0, cold_tensors.size());
++        }
++        return !handles.empty();
++    }
++
++    ~cold_expert_pins_state() {
++        if (handles.empty()) {
++            return;
++        }
++        table_t & tab = table();
++        std::lock_guard<std::mutex> lock(tab.mutex);
++        for (const auto & key : handles) {
++            const auto it = tab.entries.find(key);
++            if (it != tab.entries.end() && --it->second.refs == 0) {
++                it->second.unpin(key.second);
++                tab.total_bytes -= it->second.size;
++                tab.entries.erase(it);
++            }
++        }
++    }
++};
++
+ static const llm_fused_op_probe llm_fused_op_dsv4_hc_pre_probe = {
+     /*.op               =*/ LLM_FUSED_OP_DSV4_HC_PRE,
+     /*.name             =*/ "fused DeepSeek V4 HC pre",
+@@ -600,6 +728,16 @@ llama_context::llama_context(
+             moe_cache = std::make_unique<llama_moe_cache>(model, model.no_alloc(), backend_ptrs, backend_buft, cparams.moe_cache_size, cparams.moe_cache_cpu_share);
+         }
+ 
++        if (!model.no_alloc()) {
++            const char * env_pin_cold = getenv("LLAMA_PIN_COLD_EXPERTS");
++            if (env_pin_cold != nullptr && atoi(env_pin_cold) != 0) {
++                auto cp = std::make_unique<cold_expert_pins_state>();
++                if (cp->init(model, backend_ptrs)) {
++                    cold_expert_pins = std::move(cp);
++                }
++            }
++        }
++
+         sched_reserve();
+ 
+         if (!cparams.flash_attn) {
+@@ -651,8 +789,9 @@ struct llama_context::prefill_prefetch_state {
+     const ggml_tensor * job_src     = nullptr;
+     int                 job_slot    = 0;
+     bool                job_wait_ev = false;
+-    const ggml_tensor * ready_src   = nullptr;
+-    int                 ready_slot  = 0;
++    const ggml_tensor * ready_src      = nullptr;
++    int                 ready_slot     = 0;
++    bool                ready_has_dtod = false;
+ 
+     // stats
+     size_t n_prefetched = 0;
+@@ -694,6 +833,9 @@ struct llama_context::prefill_prefetch_state {
+                 maybe_add(l.ffn_up_exps);
+                 maybe_add(l.ffn_down_exps);
+             }
++            maybe_add(l.ffn_gate_exps_cold);
++            maybe_add(l.ffn_up_exps_cold);
++            maybe_add(l.ffn_down_exps_cold);
+         }
+         if (ordered.size() < 2) {
+             return false;
+@@ -820,20 +962,22 @@ struct llama_context::prefill_prefetch_state {
+             stage_t->buffer = stage_buf[slot].get();
+             stage_t->data   = ggml_backend_buffer_get_base(stage_buf[slot].get());
+ 
+-            if (moe_cache != nullptr) {
++            const bool is_cached = moe_cache != nullptr && moe_cache->get_experts(src) != nullptr;
++            if (is_cached) {
+                 moe_cache->copy_all_experts_separated(dtod_be.get(), copy_be.get(), src, stage_t);
++                ggml_backend_event_record(ev_dtod_ready[slot].get(), dtod_be.get());
+             } else {
+                 ggml_backend_tensor_set_async(copy_be.get(), stage_t, src->data, 0, ggml_nbytes(src));
+             }
+-            ggml_backend_event_record(ev_dtod_ready[slot].get(), dtod_be.get());
+             ggml_backend_event_record(ev_htod_ready[slot].get(), copy_be.get());
+             t_worker_copy_us += ggml_time_us() - tc0;
+ 
+             {
+                 std::lock_guard<std::mutex> lk(mtx);
+-                ready_src  = src;
+-                ready_slot = slot;
+-                has_job    = false;
++                ready_src      = src;
++                ready_slot     = slot;
++                ready_has_dtod = is_cached;
++                has_job        = false;
+             }
+             cv_done.notify_one();
+         }
+@@ -852,7 +996,8 @@ struct llama_context::prefill_prefetch_state {
+         if (!worker.joinable()) {
+             return false;
+         }
+-        int slot = 0;
++        int  slot     = 0;
++        bool has_dtod = false;
+         {
+             const int64_t tm0 = ggml_time_us();
+             std::unique_lock<std::mutex> lk(mtx);
+@@ -863,11 +1008,14 @@ struct llama_context::prefill_prefetch_state {
+                 return false;
+             }
+             slot      = ready_slot;
++            has_dtod  = ready_has_dtod;
+             ready_src = nullptr;
+         }
+ 
+-        // Wait on compute_be for both DtoD and HtoD streams to finish populating stage_buf[slot]
+-        ggml_backend_event_wait(compute_be, ev_dtod_ready[slot].get());
++        // Wait on compute_be for HtoD (and DtoD when dynamic MoE cache is active) to finish populating stage_buf[slot]
++        if (has_dtod) {
++            ggml_backend_event_wait(compute_be, ev_dtod_ready[slot].get());
++        }
+         ggml_backend_event_wait(compute_be, ev_htod_ready[slot].get());
+ 
+         ggml_reset(main_ctx.get());
+@@ -915,6 +1063,7 @@ llama_context::~llama_context() {
+     // wait for any pending asynchronous copies into the output buffers before they are freed
+     synchronize();
+     prefill_prefetch.reset();
++    cold_expert_pins.reset();
+ 
+     // when training, ggml_opt allocates extra buffers through the scheduler, so the sizes no longer match the expectation
+     if (!model.no_alloc() && !opt_ctx) {
+@@ -3537,7 +3686,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+         const bool consumed = pf->consume_if_ready(backend, src, dst);
+         if (!consumed) {
+             pf->n_direct++;
+-            if (lctx->moe_cache) {
++            if (lctx->moe_cache && lctx->moe_cache->get_experts(src) != nullptr) {
+                 lctx->moe_cache->copy_all_experts_separated(backend, backend, src, dst);
+             } else {
+                 ggml_backend_tensor_set_async(backend, dst, src->data, 0, ggml_nbytes(src));
+@@ -3560,7 +3709,10 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+         for (int64_t i1 = 0; i1 < ids->ne[1]; i1++) {
+             for (int64_t i0 = 0; i0 < ids->ne[0]; i0++) {
+                 const int32_t id = st.ids_data[i1*ids->nb[1]/sizeof(int32_t) + i0*ids->nb[0]/sizeof(int32_t)];
+-                GGML_ASSERT(id >= 0 && id < n_expert);
++                if (id < 0) {
++                    continue;
++                }
++                GGML_ASSERT(id < n_expert);
+                 st.used[id] = true;
+             }
+         }
+diff --git a/src/llama-context.h b/src/llama-context.h
+index a820b07..175b24d 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -433,10 +433,14 @@ private:
+ 
+     copy_experts_info copy_experts;
+ 
+-    // double-buffered async expert prefill prefetcher (Phase 2C)
++    // double-buffered async expert prefill prefetcher (Phase 2C / Track B2)
+     struct prefill_prefetch_state;
+     std::unique_ptr<prefill_prefetch_state> prefill_prefetch;
+ 
++    // selective host pinning for dual-band contiguous *_exps_cold tensors (Track B2)
++    struct cold_expert_pins_state;
++    std::unique_ptr<cold_expert_pins_state> cold_expert_pins;
++
+     // graph reallocations during inference where the backend assignments did not change, split by whether the
+     // graph size is the same as the previously scheduled one (unexpected) or different
+     int32_t n_reallocs_same = 0;
+-- 
+2.53.0
+
