@@ -1,0 +1,42 @@
+{
+  "label": "k5_speed64k_final_ceb3ff2",
+  "load_s": 29.39,
+  "runs": [
+    {
+      "prompt_n": 1794,
+      "prompt_tps": 1504.48,
+      "predicted_n": 512,
+      "decode_tps": 70.64,
+      "draft_n": 598,
+      "draft_accepted": 310,
+      "rss_mib": 33882.2,
+      "vram_mib": 31847.8,
+      "output_sha256": "15d994c182bc93e8",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    },
+    {
+      "prompt_n": 14627,
+      "prompt_tps": 1453.28,
+      "predicted_n": 512,
+      "decode_tps": 70.88,
+      "draft_n": 551,
+      "draft_accepted": 327,
+      "rss_mib": 34053.9,
+      "vram_mib": 31935.2,
+      "output_sha256": "bf3267332ac41ea1",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 140 times, which is clearly a spam/padding attempt. The actual request is "
+    },
+    {
+      "prompt_n": 60932,
+      "prompt_tps": 1228.67,
+      "predicted_n": 512,
+      "decode_tps": 62.02,
+      "draft_n": 510,
+      "draft_accepted": 341,
+      "rss_mib": 34112.7,
+      "vram_mib": 31934.9,
+      "output_sha256": "b77d60e067e6c4e0",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 581 times, which is clearly a stress test or spam pattern. The actual requ"
+    }
+  ]
+}

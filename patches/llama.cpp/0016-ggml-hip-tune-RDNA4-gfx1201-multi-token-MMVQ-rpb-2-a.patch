@@ -1,7 +1,7 @@
 From 18708ebfc6ed957864c75bc5b79d75a74abbf51f Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 18:27:48 -0500
-Subject: [PATCH 16/20] ggml-hip: tune RDNA4 (gfx1201) multi-token MMVQ rpb=2
+Subject: [PATCH 16/25] ggml-hip: tune RDNA4 (gfx1201) multi-token MMVQ rpb=2
  and MMVQ_MOE max_batch=8
 
 On RDNA4 (gfx1201, Radeon AI PRO R9700):

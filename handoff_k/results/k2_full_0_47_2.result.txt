@@ -1,0 +1,30 @@
+{
+  "label": "k2_full_0_47_2",
+  "load_s": 30.71,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1263.07,
+      "predicted_n": 512,
+      "decode_tps": 86.62,
+      "draft_n": 486,
+      "draft_accepted": 348,
+      "rss_mib": 33870.4,
+      "vram_mib": 31813.2,
+      "output_sha256": "bc6093ffe42f3ea4",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1525.98,
+      "predicted_n": 512,
+      "decode_tps": 73.99,
+      "draft_n": 522,
+      "draft_accepted": 335,
+      "rss_mib": 34033.7,
+      "vram_mib": 31882.9,
+      "output_sha256": "717a265fd6265407",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is a"
+    }
+  ]
+}

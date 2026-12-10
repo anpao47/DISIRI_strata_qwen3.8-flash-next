@@ -1,0 +1,18 @@
+{
+  "label": "k5_speed64k_warm_256g",
+  "load_s": 32.66,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1274.16,
+      "predicted_n": 256,
+      "decode_tps": 89.72,
+      "draft_n": 232,
+      "draft_accepted": 177,
+      "rss_mib": 33850.9,
+      "vram_mib": 31811.5,
+      "output_sha256": "fcd9dbd0916b4fa5",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    }
+  ]
+}

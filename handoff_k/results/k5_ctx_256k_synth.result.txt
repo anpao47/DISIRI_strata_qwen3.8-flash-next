@@ -1,0 +1,54 @@
+{
+  "label": "k5_ctx_256k_synth",
+  "load_s": 30.78,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1274.72,
+      "predicted_n": 512,
+      "decode_tps": 74.17,
+      "draft_n": 557,
+      "draft_accepted": 325,
+      "rss_mib": 33929.6,
+      "vram_mib": 31491.5,
+      "output_sha256": "3edd08de34b380a1",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1324.9,
+      "predicted_n": 512,
+      "decode_tps": 68.31,
+      "draft_n": 574,
+      "draft_accepted": 319,
+      "rss_mib": 34091.3,
+      "vram_mib": 31588.2,
+      "output_sha256": "f07cc4174012d3a6",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is a"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1157.11,
+      "predicted_n": 512,
+      "decode_tps": 59.18,
+      "draft_n": 503,
+      "draft_accepted": 343,
+      "rss_mib": 34137.5,
+      "vram_mib": 31587.9,
+      "output_sha256": "fe30c601be2d4ac9",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: they want a technical analysis"
+    },
+    {
+      "prompt_n": 210928,
+      "prompt_tps": 707.97,
+      "predicted_n": 512,
+      "decode_tps": 29.72,
+      "draft_n": 512,
+      "draft_accepted": 339,
+      "rss_mib": 34251.3,
+      "vram_mib": 32013.9,
+      "output_sha256": "586d7af683f9e195",
+      "output_preview": "<think>\\nThe user has presented an extremely repetitive prompt (2000 identical sections) asking for an analysis of tradeo"
+    }
+  ]
+}

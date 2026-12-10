@@ -1,0 +1,62 @@
+{
+  "phase1_park_slot0": {
+    "slot_id": 0,
+    "prompt_n": 43149,
+    "cache_n": 0,
+    "predicted_n": 64,
+    "prompt_per_second": 1248.33,
+    "predicted_per_second": 69.17,
+    "draft_n": 56,
+    "draft_n_accepted": 44,
+    "wall_s": 35.488
+  },
+  "phase1_fresh_slot1": {
+    "slot_id": 1,
+    "prompt_n": 4237,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 1294.95,
+    "predicted_per_second": 79.74,
+    "draft_n": 501,
+    "draft_n_accepted": 344,
+    "wall_s": 9.785
+  },
+  "phase1_reuse_slot0": {
+    "slot_id": 0,
+    "prompt_n": 19,
+    "cache_n": 43145,
+    "predicted_n": 128,
+    "prompt_per_second": 74.61,
+    "predicted_per_second": 65.49,
+    "draft_n": 120,
+    "draft_n_accepted": 86,
+    "wall_s": 2.229
+  },
+  "phase2_concurrent_slot0": {
+    "slot_id": 0,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 846.84,
+    "predicted_per_second": 45.15,
+    "draft_n": 592,
+    "draft_n_accepted": 313,
+    "wall_s": 16.583
+  },
+  "phase2_concurrent_slot1": {
+    "slot_id": 1,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 817.63,
+    "predicted_per_second": 54.67,
+    "draft_n": 548,
+    "draft_n_accepted": 328,
+    "wall_s": 16.099
+  },
+  "phase2_wall_s": 16.585,
+  "phase2_aggregate_wall_tps": 61.74,
+  "phase2_sum_slot_decode_tps": 99.82,
+  "vram_used_mib": 32073.9,
+  "server_rss_gib": 35.22
+}

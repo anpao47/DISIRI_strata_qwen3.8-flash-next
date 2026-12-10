@@ -1,0 +1,431 @@
+========================================================================
+ROCPROFV3 ANALYSIS: 1x64K Single-User Decode (5e179da)
+CSV: /home/asens/.gemini/antigravity/brain/7a76160c-dfff-4ddd-affa-27e84749c70a/scratch/k0_prof_1x64k/k0_prof_1x64k_kernel_trace.csv
+========================================================================
+Total kernel dispatches in trace: 143421
+Detected complete 48-layer target passes (via 36x gated_delta_net_cuda): 40
+Steady-state decode verify steps: 36 / 40
+Clean full cycles (draft+process+target): 35 / 35
+  Full cycle wall time  : med= 40.38 ms, mean= 40.86 ms
+  Draft+Process+Host    : med=  5.31 ms, mean=  5.48 ms
+  Target 48L verify     : med= 34.98 ms, mean= 35.38 ms
+
+Per-Cycle Time Budget (avg over 35 cycles, wall=40.86 ms):
+  GPU active kernel time  :  24.28 ms ( 59.4%)
+  Inter-kernel gap <35us  :  12.32 ms ( 30.1%)
+  Stall/sync gap >=35us   :   4.25 ms ( 10.4%)
+
+Top 28 GPU Kernels per cycle (sorted by Act_us + SmallGap_us):
+  Kernel                                                    Cnt   Act_us Avg_us  SGap_us  BGap_us
+  mul_mat_vec_q<Q6_K, 4, false, false, false>             206.9   4914.0  23.75    630.8      0.0
+  mul_mat_vec_q<Q8_0, 4, false, false, false>             282.8   3724.5  13.17    855.8      0.0
+  mul_mat_vec_f<float, float, 4, 256, false, false, >     256.5   1737.2   6.77    780.9      0.0
+  quantize_q8_1<float>                                    478.0    636.7   1.33   1628.1      2.0
+  mul_mat_vec_q_moe<IQ3_XXS, 2, false>                     28.0   2108.4  75.30     91.3      0.0
+  mul_mat_vec_q_moe<Q5_0, 2, false>                        33.0   1951.1  59.12    112.9      0.0
+  k_bin_bcast<op_add, float, float, float>                140.0    243.9   1.74   1350.4   1516.0
+  __amd_rocclr_copyBuffer                                  94.3    201.8   2.14   1153.2   2684.6
+  mul_mat_vec_q_moe<IQ4_XS, 2, false>                      17.0   1240.2  72.95     55.6      0.0
+  mul_mat_vec_q<Q6_K, 1, false, false, false>               6.0    992.4 165.40     18.2      0.0
+  mul_mat_vec_q<Q8_0, 1, false, false, false>              39.0    641.9  16.46    117.9      0.0
+  mul_mat_vec_q_moe<IQ4_NL, 2, false>                      13.0    625.0  48.08     42.7      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>   36.0    540.3  15.01    111.7      0.0
+  rms_norm_f32<float, 1024, 1, true, true, false, f>      114.0    207.8   1.82    347.8      8.2
+  k_get_rows_float<float, float>                          117.0    165.9   1.42    366.5      0.0
+  dsv4_hc_post<false, true, float>                        102.0    224.7   2.20    307.4     39.0
+  topk_moe_cuda<512, false>                                51.0    352.9   6.92    171.4      0.0
+  dsv4_hc_pre<true, float>                                106.0    197.9   1.87    321.5      0.0
+  scale_f32<float>                                        121.0    136.0   1.12    365.8      0.0
+  k_get_rows_float<int, int>                               96.0    168.8   1.76    289.3      0.0
+  unary_gated_op_kernel<op_silu, float>                    99.0    128.6   1.30    318.6      0.0
+  unary_op_kernel<op_silu, float>                         108.0    108.6   1.01    324.2      0.0
+  __amd_rocclr_copyBufferRectAligned                       72.7     92.5   1.27    222.9      0.0
+  mul_mat_vec_q<IQ4_NL, 1, false, false, false>             6.0    283.1  47.19     17.9      0.0
+  moe_weighted_reduction_f32                               51.0    134.6   2.64    157.8      0.0
+  k_bin_bcast<op_mul, float, float, float>                 54.0     91.4   1.69    171.8      0.0
+  ssm_conv_state_f32<128ul, 4ul>                           36.0    140.7   3.91    111.0      0.0
+  mul_mat_f<__hip_bfloat162, 32, 4, 7>                     23.3    169.7   7.28     71.7      0.0
+
+48-Layer Target Per-Layer CPU Stall Table (sum of stalls >=35us = 2.36 ms/verify-step):
+   Layer Type  Wall_us  GPU_Act  Stall_us  Med_Stl  P90_Stl
+  blk.00  GDN   1189.5    530.6     371.9    365.5    644.4
+  blk.01  GDN    722.6    421.3      98.1     93.8    201.5
+  blk.02  GDN    815.1    451.5     132.5    123.0    252.4
+  blk.03  QSA    784.8    472.3      10.8      0.0      0.0
+  blk.04  GDN    648.4    414.4      23.0      0.0     81.6
+  blk.05  GDN    655.4    417.7      27.8      0.0     76.5
+  blk.06  GDN    709.0    418.4      86.6     44.3    218.0
+  blk.07  QSA    845.1    461.5     100.7     90.9    208.3
+  blk.08  GDN    614.0    391.7       4.9      0.0      0.0
+  blk.09  GDN    624.4    402.8       2.5      0.0      0.0
+  blk.10  GDN    621.4    395.1       9.7      0.0     44.8
+  blk.11  QSA    782.0    462.3      17.8      0.0     71.0
+  blk.12  GDN    678.4    423.6      42.7      0.0    172.9
+  blk.13  GDN    650.9    416.0      19.5      0.0     92.4
+  blk.14  GDN    654.5    409.9      32.3      0.0    104.1
+  blk.15  QSA    767.1    461.2       0.0      0.0      0.0
+  blk.16  GDN    634.2    412.8       3.4      0.0      0.0
+  blk.17  GDN    663.3    418.5      30.8      0.0    111.9
+  blk.18  GDN    717.8    423.2      87.6     43.0    269.3
+  blk.19  QSA    789.0    474.4      14.5      0.0     59.0
+  blk.20  GDN    642.8    422.9       2.5      0.0      0.0
+  blk.21  GDN    661.3    411.4      39.1      0.0    121.4
+  blk.22  GDN    750.9    423.2     124.6     63.1    317.7
+  blk.23  QSA    772.3    457.9      13.8      0.0      0.0
+  blk.24  GDN    647.3    420.0      13.9      0.0     50.6
+  blk.25  GDN    646.7    417.1      13.3      0.0      0.0
+  blk.26  GDN    668.8    421.1      34.4      0.0    151.9
+  blk.27  QSA    824.0    467.0      66.6      0.0    160.9
+  blk.28  GDN    718.8    412.3     103.2     68.8    242.7
+  blk.29  GDN    691.9    415.9      68.7      0.0    173.0
+  blk.30  GDN    647.8    409.2      23.5      0.0     58.7
+  blk.31  QSA    771.5    463.5       7.9      0.0      0.0
+  blk.32  GDN    627.3    403.4       8.5      0.0      0.0
+  blk.33  GDN    664.7    417.1      37.2      0.0    108.2
+  blk.34  GDN    684.6    410.9      66.8      0.0    179.9
+  blk.35  QSA    778.7    457.8      23.9      0.0     82.7
+  blk.36  GDN    679.6    419.7      43.0      0.0      0.0
+  blk.37  GDN    666.1    418.6      38.3      0.0    127.9
+  blk.38  GDN    726.7    423.1      99.3     44.4    297.6
+  blk.39  QSA    767.7    465.1       0.0      0.0      0.0
+  blk.40  GDN    633.3    411.6       5.5      0.0      0.0
+  blk.41  GDN    641.8    416.4      10.6      0.0     43.1
+  blk.42  GDN    649.2    415.1      24.4      0.0     75.9
+  blk.43  QSA    765.3    460.2       4.2      0.0      0.0
+  blk.44  GDN    626.5    402.5       8.7      0.0      0.0
+  blk.45  GDN    648.8    417.0      18.3      0.0     69.2
+  blk.46  GDN    660.0    417.9      30.9      0.0    102.8
+  blk.47  QSA   2147.2   1447.4     311.4    268.5    417.4
+
+  TOP 14 CPU-STALLING LAYERS (ranked by mean GPU stall waiting on CPU cold_out):
+    # 1: blk.00 (GDN) mean_stall= 371.9 us (med= 365.5, p90= 644.4) | wall=1189.5 us | gpu_act= 530.6 us
+    # 2: blk.47 (QSA) mean_stall= 311.4 us (med= 268.5, p90= 417.4) | wall=2147.2 us | gpu_act=1447.4 us
+    # 3: blk.02 (GDN) mean_stall= 132.5 us (med= 123.0, p90= 252.4) | wall= 815.1 us | gpu_act= 451.5 us
+    # 4: blk.22 (GDN) mean_stall= 124.6 us (med=  63.1, p90= 317.7) | wall= 750.9 us | gpu_act= 423.2 us
+    # 5: blk.28 (GDN) mean_stall= 103.2 us (med=  68.8, p90= 242.7) | wall= 718.8 us | gpu_act= 412.3 us
+    # 6: blk.07 (QSA) mean_stall= 100.7 us (med=  90.9, p90= 208.3) | wall= 845.1 us | gpu_act= 461.5 us
+    # 7: blk.38 (GDN) mean_stall=  99.3 us (med=  44.4, p90= 297.6) | wall= 726.7 us | gpu_act= 423.1 us
+    # 8: blk.01 (GDN) mean_stall=  98.1 us (med=  93.8, p90= 201.5) | wall= 722.6 us | gpu_act= 421.3 us
+    # 9: blk.18 (GDN) mean_stall=  87.6 us (med=  43.0, p90= 269.3) | wall= 717.8 us | gpu_act= 423.2 us
+    #10: blk.06 (GDN) mean_stall=  86.6 us (med=  44.3, p90= 218.0) | wall= 709.0 us | gpu_act= 418.4 us
+    #11: blk.29 (GDN) mean_stall=  68.7 us (med=   0.0, p90= 173.0) | wall= 691.9 us | gpu_act= 415.9 us
+    #12: blk.34 (GDN) mean_stall=  66.8 us (med=   0.0, p90= 179.9) | wall= 684.6 us | gpu_act= 410.9 us
+    #13: blk.27 (QSA) mean_stall=  66.6 us (med=   0.0, p90= 160.9) | wall= 824.0 us | gpu_act= 467.0 us
+    #14: blk.36 (GDN) mean_stall=  43.0 us (med=   0.0, p90=   0.0) | wall= 679.6 us | gpu_act= 419.7 us
+
+  Representative Kernel Sequence: blk.00 (GDN, 84 dispatches):
+     0: gap=   0.0us dur=   2.2us grid=( 10240, 1) dsv4_hc_pre<true, float>
+     1: gap=   2.9us dur=   1.3us grid=(  2560, 4) quantize_q8_1<float>
+     2: gap=   3.0us dur=  43.2us grid=(163840, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+     3: gap=   3.6us dur=   1.4us grid=(   256,32) k_get_rows_float<float, float>
+     4: gap=   3.0us dur=   1.4us grid=(   256,96) k_get_rows_float<float, float>
+     5: gap=   3.1us dur=   1.2us grid=(   256, 2) k_get_rows_float<float, float>
+     6: gap=   3.1us dur=   3.9us grid=(   128,80) ssm_conv_state_f32<128ul, 4ul>
+     7: gap=   3.1us dur=   3.0us grid=( 12288, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+     8: gap=   3.0us dur=   2.7us grid=( 12288, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+     9: gap=   3.0us dur=  14.9us grid=(  1536, 4) gated_delta_net_cuda<128, false, false, true, 4, true>
+    10: gap=   3.1us dur=   1.6us grid=(  1536, 4) rms_norm_f32<float, 32, 1, true, true, false, fal>
+    11: gap=   3.0us dur=  30.3us grid=( 98304, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    12: gap=   3.1us dur=   1.4us grid=( 24576, 1) unary_gated_op_kernel<op_sigmoid, float>
+    13: gap=   2.9us dur=   1.3us grid=(  6144, 4) quantize_q8_1<float>
+    14: gap=   3.1us dur=  31.0us grid=( 40960, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    15: gap=   3.0us dur=   6.2us grid=(  1024, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    16: gap=   3.0us dur=   2.3us grid=( 40960, 1) dsv4_hc_post<false, true, float>
+    17: gap=   2.9us dur=   1.8us grid=(  4096, 4) rms_norm_f32<float, 1024, 1, true, true, false, f>
+    18: gap=   3.0us dur=   1.4us grid=( 10240, 4) quantize_q8_1<float>
+    19: gap=   3.0us dur=  14.2us grid=(  5120, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    20: gap=   3.0us dur=   1.1us grid=(  1280, 1) scale_f32<float>
+    21: gap=   2.9us dur=   0.9us grid=(  1280, 1) unary_op_kernel<op_silu, float>
+    22: gap=   3.0us dur=   1.2us grid=(   512, 4) quantize_q8_1<float>
+    23: gap=   2.9us dur=   8.4us grid=(163840, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    24: gap=   3.1us dur=   1.8us grid=( 10240, 1) dsv4_hc_pre<true, float>
+    25: gap=   3.1us dur=  18.5us grid=(131072, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    26: gap=   3.4us dur=   6.8us grid=(    32, 8) topk_moe_cuda<512, false>
+    27: gap=   3.0us dur=   1.3us grid=(    16,16) __amd_rocclr_copyBufferRectAligned
+    28: gap=   3.0us dur=   1.8us grid=( 10240, 1) k_get_rows_float<int, int>
+    29: gap=   3.0us dur=   1.4us grid=( 10240, 1) k_get_rows_float<int, int>
+    30: gap=  20.3us dur=   1.7us grid=(   512, 1) __amd_rocclr_copyBuffer
+    31: gap=   6.7us dur=   1.3us grid=(  2560, 1) quantize_q8_1<float>
+    32: gap=   3.1us dur=  70.5us grid=( 20480,40) mul_mat_vec_q_moe<IQ3_XXS, 2, false>
+    33: gap=   3.2us dur=   1.4us grid=( 25600, 1) unary_gated_op_kernel<op_silu, float>
+    34: gap=   3.8us dur=   1.4us grid=(  1024,10) quantize_q8_1<float>
+    35: gap=   5.0us dur=  56.0us grid=( 40960,40) mul_mat_vec_q_moe<Q5_0, 2, false>
+    36: gap=   3.2us dur=   4.8us grid=( 10240, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    37: gap=   3.3us dur=   4.6us grid=( 10240, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    38: gap=   4.1us dur=   1.2us grid=(  2560, 1) unary_gated_op_kernel<op_silu, float>
+    39: gap=   3.1us dur=   1.2us grid=(  1024, 4) quantize_q8_1<float>
+    40: gap=   3.3us dur=   5.0us grid=( 40960, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    41: gap=   3.8us dur=   2.5us grid=(   256, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    42: gap=   3.8us dur=   1.1us grid=(   256, 1) unary_op_kernel<op_sigmoid, float>
+    43: gap=   4.0us dur=   1.9us grid=(  1280, 4) k_bin_bcast<op_mul, float, float, float>
+    44: gap= 281.5us dur=   2.6us grid=(   512, 1) __amd_rocclr_copyBuffer
+    45: gap=  12.7us dur=   2.2us grid=( 51200, 1) k_bin_bcast<op_add, float, float, float>
+    46: gap=   3.1us dur=   2.6us grid=(  1024,10) moe_weighted_reduction_f32
+    47: gap=   3.0us dur=   2.2us grid=(  2304,40) k_get_rows_float<float, float>
+    48: gap=   2.9us dur=   1.2us grid=(  2560, 4) quantize_q8_1<float>
+    49: gap=   3.0us dur=  15.3us grid=( 40960, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    50: gap=   3.2us dur=   1.6us grid=(  1280, 4) k_bin_bcast<op_repeat, float, float, float>
+    51: gap=   3.0us dur=  49.9us grid=(163840, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    52: gap=   3.0us dur=   1.9us grid=(  4096, 4) rms_norm_f32<float, 1024, 1, true, true, false, f>
+    53: gap=   2.9us dur=   1.4us grid=(  5120, 1) k_bin_bcast<op_add, float, float, float>
+    54: gap=   3.1us dur=   6.8us grid=(  1024, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    55: gap=   3.1us dur=   2.4us grid=( 40960, 1) dsv4_hc_post<false, true, float>
+    56: gap=   3.0us dur=   1.6us grid=(  4096, 4) rms_norm_f32<float, 1024, 1, true, true, false, f>
+    57: gap=   3.0us dur=   1.5us grid=( 20480, 1) k_bin_bcast<op_mul, float, float, float>
+    58: gap=   3.3us dur=   1.4us grid=(  8192, 1) reduce_rows_f32<false>
+    59: gap=   3.0us dur=   1.2us grid=(   256, 1) scale_f32<float>
+    60: gap=   3.1us dur=   1.1us grid=(   256, 1) unary_op_kernel<op_sgn, float>
+    61: gap=   3.1us dur=   1.1us grid=(   256, 1) unary_op_kernel<op_abs, float>
+    62: gap=   3.5us dur=   1.3us grid=(   256, 1) op_clamp_kernel<float>
+    63: gap=   3.1us dur=   1.4us grid=(   256, 1) unary_op_kernel<op_sqrt, float>
+    64: gap=   3.0us dur=   1.3us grid=(     8, 1) k_bin_bcast<op_mul, float, float, float>
+    65: gap=   3.0us dur=   1.2us grid=(   256, 1) unary_op_kernel<op_sigmoid, float>
+    66: gap=   2.9us dur=   1.5us grid=(  1280, 4) k_bin_bcast<op_mul, float, float, float>
+    67: gap=   2.9us dur=   1.7us grid=(  4096, 4) rms_norm_f32<float, 1024, 1, true, true, false, f>
+    68: gap=   3.0us dur=   2.6us grid=(133120, 1) concat_cont<unsigned int, 1>
+    69: gap=   3.0us dur=   1.4us grid=( 16384, 1) __amd_rocclr_copyBuffer
+    70: gap=   3.1us dur=   2.8us grid=( 10240, 8) cpy_scalar_transpose<float>
+    71: gap=   3.2us dur=   7.8us grid=(     4,40960) im2col_kernel<float, true>
+    72: gap=   3.0us dur=   4.7us grid=(    32,10240) mul_mat_vec_f<float, float, 4, 32, false, false, f>
+    73: gap=   3.1us dur=   2.4us grid=( 40960, 1) cpy_scalar<&(void cpy_1_scalar<float, float>(ch>
+    74: gap=   3.1us dur=   1.2us grid=( 40960, 1) unary_op_kernel<op_silu, float>
+    75: gap=   3.0us dur=   1.6us grid=( 20480, 1) k_bin_bcast<op_add, float, float, float>
+    76: gap=   2.9us dur=   1.5us grid=( 20480, 1) k_bin_bcast<op_add, float, float, float>
+    77: gap=   2.9us dur=   1.7us grid=(  4096, 4) rms_norm_f32<float, 1024, 1, true, true, false, f>
+    78: gap=   3.0us dur=   1.5us grid=( 10240, 4) quantize_q8_1<float>
+    79: gap=   3.0us dur=  14.4us grid=(  5120, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    80: gap=   3.0us dur=   1.1us grid=(  1280, 1) scale_f32<float>
+    81: gap=   2.9us dur=   0.9us grid=(  1280, 1) unary_op_kernel<op_silu, float>
+    82: gap=   3.0us dur=   1.2us grid=(   512, 4) quantize_q8_1<float>
+    83: gap=   3.0us dur=   8.4us grid=(163840, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+
+  Representative Kernel Sequence: blk.03 (QSA, 84 dispatches):
+     0: gap=   0.0us dur=   1.8us grid=( 10240, 1) dsv4_hc_pre<true, float>
+     1: gap=   3.1us dur=   6.9us grid=(   128, 7) mul_mat_f<__hip_bfloat162, 32, 4, 7>
+     2: gap=   3.0us dur=   1.0us grid=(   512, 1) fill_kernel<float>
+     3: gap=   3.2us dur=   1.4us grid=(  1024, 1) concat_cont<unsigned int, 0>
+     4: gap=   3.0us dur=   1.9us grid=(   256, 1) _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EX
+     5: gap=   3.0us dur=   1.6us grid=(  2048, 1) k_get_rows<32, 1, &(dequantize_q8_0(void const*>
+     6: gap=   3.0us dur=   1.4us grid=(    32,16) __amd_rocclr_copyBufferRectAligned
+     7: gap=   3.1us dur=   1.4us grid=(    64, 2) k_bin_bcast<op_add, float, float, float>
+     8: gap=   3.0us dur=   1.5us grid=(    64, 2) k_bin_bcast<op_add, float, float, float>
+     9: gap=   3.0us dur=   1.5us grid=(    64, 2) k_bin_bcast<op_add, float, float, float>
+    10: gap=   3.0us dur=   1.2us grid=(   256, 1) scale_f32<float>
+    11: gap=   3.0us dur=   1.5us grid=(    64, 1) rms_norm_f32<float, 32, 1, true, true, false, fal>
+    12: gap=   3.0us dur=   1.9us grid=(     2,256) rope_multi<true, false, float, float>
+    13: gap=   3.0us dur=   1.7us grid=(   256, 1) _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EX
+    14: gap=   3.0us dur=   1.2us grid=(  2560, 4) quantize_q8_1<float>
+    15: gap=   3.0us dur=  48.5us grid=(196608, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    16: gap=   3.0us dur=   3.1us grid=(  1536, 4) rms_norm_mul_rope_f32<64, false, float, true>
+    17: gap=   3.1us dur=   1.6us grid=(   768, 4) fwht_cuda<256, float>
+    18: gap=   2.9us dur=   4.4us grid=(  8192, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    19: gap=   3.0us dur=   1.2us grid=(   256, 4) fwht_cuda<64, float>
+    20: gap=   2.9us dur=   4.5us grid=(  8192, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    21: gap=   2.9us dur=   2.7us grid=(   128, 4) rms_norm_mul_rope_f32<64, false, float, true>
+    22: gap=   3.0us dur=   1.2us grid=(    64, 4) fwht_cuda<256, float>
+    23: gap=   3.0us dur=   1.7us grid=(   256, 1) _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EX
+    24: gap=   3.0us dur=   1.6us grid=(   256, 1) _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EX
+    25: gap=   3.0us dur=   0.9us grid=(   768, 1) fill_kernel<__half>
+    26: gap=   3.1us dur=   7.7us grid=(   512, 7) mul_mat_f<__hip_bfloat162, 32, 4, 7>
+    27: gap=   3.0us dur=   2.2us grid=(   256, 4) rms_norm_mul_rope_f32<64, false, float, true>
+    28: gap=   3.0us dur=   1.5us grid=( 49152, 1) k_get_rows<32, 1, &(dequantize_q8_0(void const*>
+    29: gap=   3.0us dur=   0.8us grid=(   256, 1) fill_kernel<float>
+    30: gap=   3.0us dur=   2.9us grid=(    96,32) lightning_indexer_kernel_vec<8, 64, 128l, 4l, F32>
+    31: gap=   3.2us dur=   8.8us grid=(  1024, 1) k_argsort_f32_i32<(ggml_sort_order)1>
+    32: gap=   3.0us dur=   1.3us grid=(    48,16) __amd_rocclr_copyBufferRectAligned
+    33: gap=   3.0us dur=   3.2us grid=(  2048, 1) top_k_mask_kernel<__half>
+    34: gap=   3.2us dur=   2.1us grid=(  6144, 1) dequantize_block_q8_0_f16<false, false>
+    35: gap=   3.0us dur=   1.8us grid=(  6144, 1) dequantize_block_q8_0_f16<false, false>
+    36: gap=   3.1us dur=  13.6us grid=(    32,168) flash_attn_tile<256, 256, 4, 4, false, false, F16, F>
+    37: gap=   3.1us dur=   5.1us grid=(  1024,24) flash_attn_combine_results<256>
+    38: gap=   2.9us dur=   1.1us grid=(  3072, 4) fwht_cuda<64, float>
+    39: gap=   3.2us dur=   2.2us grid=( 24576, 1) cpy_scalar<&(void cpy_1_scalar<float, float>(ch>
+    40: gap=   3.2us dur=   1.4us grid=( 24576, 1) unary_gated_op_kernel<op_sigmoid, float>
+    41: gap=   2.9us dur=   1.4us grid=(  6144, 4) quantize_q8_1<float>
+    42: gap=   2.9us dur=  35.3us grid=( 40960, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    43: gap=   3.0us dur=   6.4us grid=(  1024, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    44: gap=   2.9us dur=   2.2us grid=( 40960, 1) dsv4_hc_post<false, true, float>
+    45: gap=   3.0us dur=   1.8us grid=(  4096, 4) rms_norm_f32<float, 1024, 1, true, true, false, f>
+    46: gap=   3.0us dur=   1.5us grid=( 10240, 4) quantize_q8_1<float>
+    47: gap=   3.0us dur=  14.9us grid=(  5120, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    48: gap=   3.0us dur=   1.1us grid=(  1280, 1) scale_f32<float>
+    49: gap=   3.0us dur=   1.1us grid=(  1280, 1) unary_op_kernel<op_silu, float>
+    50: gap=   3.0us dur=   1.2us grid=(   512, 4) quantize_q8_1<float>
+    51: gap=   2.9us dur=   8.2us grid=(163840, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    52: gap=   2.9us dur=   1.9us grid=( 10240, 1) dsv4_hc_pre<true, float>
+    53: gap=   3.0us dur=  18.0us grid=(131072, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    54: gap=   3.4us dur=   7.0us grid=(    32, 8) topk_moe_cuda<512, false>
+    55: gap=   3.1us dur=   1.1us grid=(    16,16) __amd_rocclr_copyBufferRectAligned
+    56: gap=   3.0us dur=   1.6us grid=( 10240, 1) k_get_rows_float<int, int>
+    57: gap=   3.0us dur=   1.4us grid=( 10240, 1) k_get_rows_float<int, int>
+    58: gap=  20.6us dur=   1.8us grid=(   512, 1) __amd_rocclr_copyBuffer
+    59: gap=   6.9us dur=   1.5us grid=(  2560, 1) quantize_q8_1<float>
+    60: gap=   3.2us dur=  77.8us grid=( 20480,40) mul_mat_vec_q_moe<IQ3_XXS, 2, false>
+    61: gap=   2.8us dur=   1.4us grid=( 25600, 1) unary_gated_op_kernel<op_silu, float>
+    62: gap=   3.1us dur=   1.4us grid=(  1024,10) quantize_q8_1<float>
+    63: gap=   3.1us dur=  60.9us grid=( 40960,40) mul_mat_vec_q_moe<Q5_0, 2, false>
+    64: gap=   3.0us dur=   4.8us grid=( 10240, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    65: gap=   2.9us dur=   4.9us grid=( 10240, 1) mul_mat_vec_q<Q6_K, 4, false, false, false>
+    66: gap=   3.1us dur=   1.0us grid=(  2560, 1) unary_gated_op_kernel<op_silu, float>
+    67: gap=   3.0us dur=   1.2us grid=(  1024, 4) quantize_q8_1<float>
+    68: gap=   3.1us dur=   5.1us grid=( 40960, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    69: gap=   2.9us dur=   2.5us grid=(   256, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    70: gap=   3.0us dur=   1.1us grid=(   256, 1) unary_op_kernel<op_sigmoid, float>
+    71: gap=   3.5us dur=   1.5us grid=(  1280, 4) k_bin_bcast<op_mul, float, float, float>
+    72: gap=  29.9us dur=   2.6us grid=( 51200, 1) k_bin_bcast<op_add, float, float, float>
+    73: gap=   3.0us dur=   2.6us grid=(  1024,10) moe_weighted_reduction_f32
+    74: gap=   2.9us dur=   1.3us grid=(  5120, 1) k_bin_bcast<op_add, float, float, float>
+    75: gap=   3.0us dur=   6.2us grid=(  1024, 1) mul_mat_vec_f<float, float, 4, 256, false, false, >
+    76: gap=   3.0us dur=   2.3us grid=( 40960, 1) dsv4_hc_post<false, true, float>
+    77: gap=   2.9us dur=   1.8us grid=(  4096, 4) rms_norm_f32<float, 1024, 1, true, true, false, f>
+    78: gap=   3.0us dur=   1.5us grid=( 10240, 4) quantize_q8_1<float>
+    79: gap=   3.0us dur=  14.3us grid=(  5120, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+    80: gap=   3.1us dur=   1.0us grid=(  1280, 1) scale_f32<float>
+    81: gap=   3.0us dur=   1.0us grid=(  1280, 1) unary_op_kernel<op_silu, float>
+    82: gap=   2.8us dur=   1.2us grid=(   512, 4) quantize_q8_1<float>
+    83: gap=   3.1us dur=   8.5us grid=(163840, 1) mul_mat_vec_q<Q8_0, 4, false, false, false>
+
+  Draft+Process Phase Dispatches (277 kernels, wall=5.47 ms):
+    [  5] gap= 1022.3us dur=   2.6us grid=(   1024, 1) __amd_rocclr_copyBuffer
+    [ 14] gap=    3.0us dur=   1.2us grid=(  20480, 1) concat_cont<unsigned int, 0>
+    [ 24] gap=    2.9us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [ 47] gap=    3.0us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [ 73] gap=    3.0us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [ 75] gap=    3.0us dur= 327.9us grid=(3145728, 8) mul_mat_vec_q<Q6_K, 1, false, false, false>
+    [ 76] gap=    3.0us dur=   2.6us grid=(   9216, 8) mul_mat_vec_q<Q6_K, 1, false, false, false>
+    [ 77] gap=    3.0us dur=   2.6us grid=(  98816, 1) concat_cont<unsigned int, 0>
+    [ 90] gap=   21.3us dur=   2.4us grid=(    512, 1) __amd_rocclr_copyBuffer
+    [ 92] gap=   76.8us dur=   2.5us grid=(   1024, 1) __amd_rocclr_copyBuffer
+    [101] gap=    2.9us dur=   1.4us grid=(  20480, 1) concat_cont<unsigned int, 0>
+    [111] gap=    3.1us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [134] gap=    3.2us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [160] gap=    3.0us dur=   1.9us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [162] gap=    3.0us dur= 328.2us grid=(3145728, 8) mul_mat_vec_q<Q6_K, 1, false, false, false>
+    [163] gap=    3.0us dur=   2.6us grid=(   9216, 8) mul_mat_vec_q<Q6_K, 1, false, false, false>
+    [164] gap=    3.0us dur=   2.5us grid=(  98816, 1) concat_cont<unsigned int, 0>
+    [177] gap=   21.4us dur=   2.6us grid=(    512, 1) __amd_rocclr_copyBuffer
+    [179] gap=   46.5us dur=   2.7us grid=(   1024, 1) __amd_rocclr_copyBuffer
+    [188] gap=    3.0us dur=   1.3us grid=(  20480, 1) concat_cont<unsigned int, 0>
+    [198] gap=    3.0us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [221] gap=    3.0us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [247] gap=    2.9us dur=   1.8us grid=(   2560, 1) dsv4_hc_pre<true, float>
+    [249] gap=    3.2us dur= 328.5us grid=(3145728, 8) mul_mat_vec_q<Q6_K, 1, false, false, false>
+    [250] gap=    3.0us dur=   2.6us grid=(   9216, 8) mul_mat_vec_q<Q6_K, 1, false, false, false>
+    [251] gap=    3.0us dur=   2.5us grid=(  98816, 1) concat_cont<unsigned int, 0>
+    [264] gap=   20.9us dur=   2.4us grid=(    512, 1) __amd_rocclr_copyBuffer
+    [266] gap=  737.2us dur=  11.6us grid=(    512, 1) __amd_rocclr_copyBuffer
+
+========================================================================
+ROCPROFV3 ANALYSIS: 2x64K Dual-Slot Simultaneous Decode (5e179da)
+CSV: /home/asens/.gemini/antigravity/brain/7a76160c-dfff-4ddd-affa-27e84749c70a/scratch/k0_prof_2x64k/k0_prof_2x64k_kernel_trace.csv
+========================================================================
+Total kernel dispatches in trace: 162899
+Detected complete 48-layer target passes (via 36x gated_delta_net_cuda): 41
+Steady-state decode verify steps: 37 / 41
+Clean full cycles (draft+process+target): 36 / 36
+  Full cycle wall time  : med= 59.03 ms, mean= 59.59 ms
+  Draft+Process+Host    : med=  7.65 ms, mean=  8.01 ms
+  Target 48L verify     : med= 51.21 ms, mean= 51.58 ms
+
+Per-Cycle Time Budget (avg over 36 cycles, wall=59.59 ms):
+  GPU active kernel time  :  31.84 ms ( 53.4%)
+  Inter-kernel gap <35us  :  12.10 ms ( 20.3%)
+  Stall/sync gap >=35us   :  15.65 ms ( 26.3%)
+
+Top 28 GPU Kernels per cycle (sorted by Act_us + SmallGap_us):
+  Kernel                                                    Cnt   Act_us Avg_us  SGap_us  BGap_us
+  mul_mat_q_few_wmma<Q6_K, true>                          207.1   5776.1  27.89    653.6      0.0
+  mul_mat_vec_q<Q8_0, 8, false, false, false>             283.0   4021.6  14.21    868.3      0.0
+  mul_mat_vec_q_moe<IQ3_XXS, 2, false>                     27.2   3624.1 133.13     86.7      0.0
+  mul_mat_vec_q_moe<Q5_0, 2, false>                        32.1   3342.2 104.17    113.1      0.0
+  mul_mat_vec_f<float, float, 8, 256, false, false, >     256.7   2032.2   7.92    776.4      0.0
+  quantize_q8_1<float>                                    419.7    669.7   1.60   1464.4      0.0
+  mul_mat_vec_q_moe<IQ4_XS, 2, false>                      16.5   2044.7 123.71     52.8      0.0
+  mul_mat_vec_q_moe<IQ4_NL, 2, false>                      18.5   1358.4  73.54     59.7      0.0
+  __amd_rocclr_copyBuffer                                  98.7    208.3   2.11   1176.3   6678.5
+  gated_delta_net_cuda<128, false, false, true, 4, true>   36.0    977.9  27.16    111.7      0.0
+  mul_mat_vec_q<Q6_K, 2, false, false, false>               5.8    990.0 169.71     18.3      0.0
+  quantize_mmq_few_q8_1<float, (mmq_q8_1_ds_layout)0, true, >  207.1    289.6   1.40    653.8      0.0
+  mul_mat_vec_q<Q8_0, 2, false, false, false>              43.8    590.8  13.51    127.7      0.0
+  dsv4_hc_post<false, true, float>                        102.0    336.4   3.30    310.2      0.0
+  k_bin_bcast<op_add, float, float, float>                140.0    305.7   2.18    308.4   8750.6
+  rms_norm_f32<float, 1024, 1, true, true, false, f>      114.0    226.1   1.98    387.2     56.7
+  topk_moe_cuda<512, false>                                51.0    360.2   7.06    194.5      0.0
+  k_get_rows_float<float, float>                          118.9    181.2   1.52    364.3      0.0
+  dsv4_hc_pre<true, float>                                106.0    220.5   2.08    324.6      0.0
+  scale_f32<float>                                        121.0    143.4   1.19    368.2      0.0
+  unary_gated_op_kernel<op_silu, float>                   100.6    147.1   1.46    333.3      0.0
+  k_get_rows_float<int, int>                               96.0    176.6   1.84    290.3      0.0
+  unary_op_kernel<op_silu, float>                         108.0    114.4   1.06    327.3      0.0
+  top_k_radix_select<256, 8>                               23.7    320.8  13.56     68.8      0.0
+  mul_mat_vec_q_moe<IQ2_S, 2, false>                        2.9    365.6 125.36      9.3      0.0
+  moe_weighted_reduction_f32                               51.0    138.0   2.71    198.8      0.0
+  flash_attn_tile<256, 256, 4, 4, false, false, F16, F>    11.7    282.1  24.18     36.0      0.0
+  __amd_rocclr_copyBufferRectAligned                       71.3     92.2   1.29    218.5      0.0
+
+48-Layer Target Per-Layer CPU Stall Table (sum of stalls >=35us = 11.57 ms/verify-step):
+   Layer Type  Wall_us  GPU_Act  Stall_us  Med_Stl  P90_Stl
+  blk.00  GDN   2482.5    665.1    1534.7   1597.2   1936.1
+  blk.01  GDN   1171.9    551.6     416.7    435.7    565.4
+  blk.02  GDN   1391.5    568.4     598.2    602.7    776.2
+  blk.03  QSA   1192.5    636.5     261.5     84.0    228.6
+  blk.04  GDN    964.8    554.1     204.9    203.6    326.4
+  blk.05  GDN    911.2    563.4     143.1    102.7    280.6
+  blk.06  GDN   1044.4    564.4     275.2    241.4    446.5
+  blk.07  QSA   1236.4    619.4     321.5    306.3    508.9
+  blk.08  GDN    869.1    534.3     130.2    122.9    197.5
+  blk.09  GDN    861.9    553.6     104.7     87.0    154.3
+  blk.10  GDN    926.2    536.1     185.5    162.3    256.3
+  blk.11  QSA   1061.1    619.5     144.2    102.8    253.0
+  blk.12  GDN   1011.1    578.0     228.5    194.5    443.4
+  blk.13  GDN    992.0    560.4     226.3    224.6    347.1
+  blk.14  GDN    982.8    562.4     215.3    193.5    320.0
+  blk.15  QSA   1000.4    617.4      87.7     81.4     92.1
+  blk.16  GDN    868.9    569.3      96.7     81.3    150.5
+  blk.17  GDN    988.4    572.6     211.0    152.5    362.9
+  blk.18  GDN   1169.8    570.1     395.5    348.9    657.4
+  blk.19  QSA   1042.8    646.5     101.4     80.6    146.2
+  blk.20  GDN    901.7    584.5     116.0     81.6    190.1
+  blk.21  GDN    992.8    554.5     235.0    209.4    347.2
+  blk.22  GDN   1279.4    564.4     509.7    495.2    613.2
+  blk.23  QSA   1015.2    618.5     102.0     81.4    159.0
+  blk.24  GDN    892.6    585.3     104.5     83.3    153.0
+  blk.25  GDN    929.5    581.6     145.3    108.2    251.8
+  blk.26  GDN   1065.3    574.8     286.1    273.9    485.7
+  blk.27  QSA   1161.4    621.0     246.3    244.8    445.6
+  blk.28  GDN   1068.9    566.3     298.7    261.9    514.2
+  blk.29  GDN   1131.8    562.9     364.5    341.8    501.3
+  blk.30  GDN    918.6    556.6     159.1     99.5    323.4
+  blk.31  QSA    999.5    621.8      84.9     81.4     91.4
+  blk.32  GDN    838.2    550.5      87.5     81.7     91.5
+  blk.33  GDN    918.7    572.6     144.0     88.0    263.3
+  blk.34  GDN   1079.1    539.8     335.1    304.0    562.3
+  blk.35  QSA   1066.4    607.1     165.5    118.1    272.3
+  blk.36  GDN    874.4    579.2      94.6     80.8    145.9
+  blk.37  GDN    976.2    557.3     215.9    186.8    345.8
+  blk.38  GDN   1171.6    569.9     397.7    353.8    665.3
+  blk.39  QSA   1015.6    639.5      83.9     81.1     83.3
+  blk.40  GDN    863.9    575.0      89.5     81.2     91.3
+  blk.41  GDN    897.6    582.8     114.2     81.9    153.6
+  blk.42  GDN    927.3    562.1     164.0     98.1    312.0
+  blk.43  QSA   1016.8    618.8     105.5     82.7    154.6
+  blk.44  GDN    872.2    556.7     114.7     82.7    197.6
+  blk.45  GDN    870.0    580.6      89.3     81.8     92.9
+  blk.46  GDN    911.0    590.6     120.3     96.8    209.7
+  blk.47  QSA   2753.6   1646.6     711.8    601.3    739.1
+
+  TOP 14 CPU-STALLING LAYERS (ranked by mean GPU stall waiting on CPU cold_out):
+    # 1: blk.00 (GDN) mean_stall=1534.7 us (med=1597.2, p90=1936.1) | wall=2482.5 us | gpu_act= 665.1 us
+    # 2: blk.47 (QSA) mean_stall= 711.8 us (med= 601.3, p90= 739.1) | wall=2753.6 us | gpu_act=1646.6 us
+    # 3: blk.02 (GDN) mean_stall= 598.2 us (med= 602.7, p90= 776.2) | wall=1391.5 us | gpu_act= 568.4 us
+    # 4: blk.22 (GDN) mean_stall= 509.7 us (med= 495.2, p90= 613.2) | wall=1279.4 us | gpu_act= 564.4 us
+    # 5: blk.01 (GDN) mean_stall= 416.7 us (med= 435.7, p90= 565.4) | wall=1171.9 us | gpu_act= 551.6 us
+    # 6: blk.38 (GDN) mean_stall= 397.7 us (med= 353.8, p90= 665.3) | wall=1171.6 us | gpu_act= 569.9 us
+    # 7: blk.18 (GDN) mean_stall= 395.5 us (med= 348.9, p90= 657.4) | wall=1169.8 us | gpu_act= 570.1 us
+    # 8: blk.29 (GDN) mean_stall= 364.5 us (med= 341.8, p90= 501.3) | wall=1131.8 us | gpu_act= 562.9 us
+    # 9: blk.34 (GDN) mean_stall= 335.1 us (med= 304.0, p90= 562.3) | wall=1079.1 us | gpu_act= 539.8 us
+    #10: blk.07 (QSA) mean_stall= 321.5 us (med= 306.3, p90= 508.9) | wall=1236.4 us | gpu_act= 619.4 us
+    #11: blk.28 (GDN) mean_stall= 298.7 us (med= 261.9, p90= 514.2) | wall=1068.9 us | gpu_act= 566.3 us
+    #12: blk.26 (GDN) mean_stall= 286.1 us (med= 273.9, p90= 485.7) | wall=1065.3 us | gpu_act= 574.8 us
+    #13: blk.06 (GDN) mean_stall= 275.2 us (med= 241.4, p90= 446.5) | wall=1044.4 us | gpu_act= 564.4 us
+    #14: blk.03 (QSA) mean_stall= 261.5 us (med=  84.0, p90= 228.6) | wall=1192.5 us | gpu_act= 636.5 us

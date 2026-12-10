@@ -1,0 +1,116 @@
+{
+  "url": "http://127.0.0.1:8096",
+  "all_passed": true,
+  "passed_count": 6,
+  "total_count": 6,
+  "results": [
+    {
+      "task": "1_python_coding",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "got=[(1, 7), (10, 12)]",
+      "timings": {
+        "prompt_n": 121,
+        "prompt_ms": 1646.8,
+        "prompt_tps": 73.48,
+        "cache_n": 0,
+        "predicted_n": 232,
+        "predicted_tps": 71.76,
+        "wall_s": 4.869
+      },
+      "content_preview": "```python\ndef merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    if not intervals:\n        return []\n\n    intervals.sort()\n    merged = [intervals[0]]\n\n    for start, end in intervals[1:]:\n  "
+    },
+    {
+      "task": "2_hip_debugging",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "len=886",
+      "timings": {
+        "prompt_n": 91,
+        "prompt_ms": 457.4,
+        "prompt_tps": 198.94,
+        "cache_n": 42,
+        "predicted_n": 768,
+        "predicted_tps": 76.39,
+        "wall_s": 10.517
+      },
+      "content_preview": "The root cause is that the MMQ kernel is reading past the end of the staging buffer because the buffer was sized with `ggml_nbytes(t)` instead of the padded size required by the kernel.\n\n- `ggml_nbytes(t)` returns the lo"
+    },
+    {
+      "task": "3_math_reasoning",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "contains_21480=True",
+      "timings": {
+        "prompt_n": 104,
+        "prompt_ms": 455.4,
+        "prompt_tps": 228.36,
+        "cache_n": 42,
+        "predicted_n": 363,
+        "predicted_tps": 69.79,
+        "wall_s": 5.663
+      },
+      "content_preview": "Total used:\n\n- Dense weights: 4270 MiB\n- MTP: 2647 MiB\n- KV+compute: 1800 MiB\n- Prefetch staging: 3 \u00d7 553 = 1659 MiB\n- Safety margin: 768 MiB\n\nTotal = 4270 + 2647 + 1800 + 1659 + 768 = 11144 MiB\n\nRemaining for hot MoE ex"
+    },
+    {
+      "task": "4_strict_json",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "keys=['hot_pct', 'kld_reduction_pct', 'model', 'verified']",
+      "timings": {
+        "prompt_n": 75,
+        "prompt_ms": 461.2,
+        "prompt_tps": 162.61,
+        "cache_n": 42,
+        "predicted_n": 246,
+        "predicted_tps": 78.19,
+        "wall_s": 3.614
+      },
+      "content_preview": "{\"model\":\"mixed-precision\",\"hot_pct\":35,\"kld_reduction_pct\":74.9,\"verified\":true}"
+    },
+    {
+      "task": "5_tool_calling",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "fn=get_gpu_metrics args={'host': 'DISIRI', 'metrics': ['vram', 'temp']}",
+      "timings": {
+        "prompt_n": 364,
+        "prompt_ms": 882.9,
+        "prompt_tps": 412.28,
+        "cache_n": 0,
+        "predicted_n": 94,
+        "predicted_tps": 73.41,
+        "wall_s": 2.17
+      },
+      "content_preview": ""
+    },
+    {
+      "task": "6_multiturn_kv_reuse",
+      "passed": true,
+      "loop_free": true,
+      "has_reasoning_content": true,
+      "unclosed_think_in_content": false,
+      "detail": "recalled=True cache_n=851 prompt_n=41",
+      "timings": {
+        "prompt_n": 41,
+        "prompt_ms": 478.7,
+        "prompt_tps": 85.66,
+        "cache_n": 851,
+        "predicted_n": 107,
+        "predicted_tps": 68.67,
+        "wall_s": 2.024
+      },
+      "content_preview": "STRATA-9700-OMEGA\n8096"
+    }
+  ]
+}

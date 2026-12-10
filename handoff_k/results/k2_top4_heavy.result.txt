@@ -1,0 +1,30 @@
+{
+  "label": "k2_top4_heavy",
+  "load_s": 30.59,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1260.87,
+      "predicted_n": 512,
+      "decode_tps": 78.15,
+      "draft_n": 534,
+      "draft_accepted": 332,
+      "rss_mib": 33872.8,
+      "vram_mib": 32195.4,
+      "output_sha256": "0bcd4dda74574486",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1524.32,
+      "predicted_n": 512,
+      "decode_tps": 75.33,
+      "draft_n": 528,
+      "draft_accepted": 334,
+      "rss_mib": 34036.8,
+      "vram_mib": 32264.9,
+      "output_sha256": "e71d409f9a546256",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    }
+  ]
+}

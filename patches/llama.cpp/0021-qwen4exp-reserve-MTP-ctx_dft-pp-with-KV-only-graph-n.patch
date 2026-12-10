@@ -1,0 +1,66 @@
+From 70d04f8fff6323ca16b4812904ccba4b21002af1 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 22:32:37 -0500
+Subject: [PATCH 21/25] qwen4exp: reserve MTP ctx_dft pp with KV-only graph
+ (n_outputs=0)
+
+---
+ src/llama-context.cpp   | 14 ++++++++++++--
+ src/models/qwen4exp.cpp |  2 +-
+ 2 files changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 936b7f5..b5f7bfb 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1419,7 +1419,13 @@ void llama_context::sched_reserve() {
+     int n_inputs_tg        = -1;
+     int n_input_tensors_tg = -1;
+ 
+-    const uint32_t n_outputs_pp = std::min(n_tokens, cparams.n_outputs_max);
++    const bool mtp_kv_only_pp =
++            model.arch == LLM_ARCH_QWEN4EXP &&
++            ctx_type_to_graph_type(cparams.ctx_type) == LLM_GRAPH_TYPE_DECODER_MTP &&
++            (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked) &&
++            !cparams.embeddings &&
++            !cparams.training;
++    const uint32_t n_outputs_pp = mtp_kv_only_pp ? 0 : std::min(n_tokens, cparams.n_outputs_max);
+ 
+     // reserve pp (prompt processing) graph first so that buffers are only allocated once
+     {
+@@ -1464,6 +1470,7 @@ void llama_context::sched_reserve() {
+         n_nodes_tg         = ggml_graph_n_nodes(gf);
+         n_inputs_tg        = get_gf_res_reserve()->inputs.size();
+         n_input_tensors_tg = this->n_input_tensors;
++        graph_has_logits   = graph_has_logits || (get_gf_res_reserve()->get_logits() != nullptr);
+     }
+ 
+     // reserve again with pp graph to avoid ggml-alloc reallocations during inference
+@@ -3778,7 +3785,10 @@ static void ubatch_prepare_reserve(
+ ggml_cgraph * llama_context::graph_reserve(
+         uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only, size_t * sizes) {
+     LLAMA_LOG_DEBUG("%s: reserving a graph for ubatch with n_tokens = %4u, n_seqs = %2u, n_outputs = %4u\n", __func__, n_tokens, n_seqs, n_outputs);
+-    GGML_ASSERT(n_outputs >= 1);
++    GGML_ASSERT(n_outputs >= 1 ||
++            (ctx_type_to_graph_type(cparams.ctx_type) == LLM_GRAPH_TYPE_DECODER_MTP &&
++             (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked) &&
++             !cparams.embeddings && !cparams.training));
+ 
+     if (n_tokens % n_seqs != 0) {
+         n_tokens = ((n_tokens + (n_seqs - 1)) / n_seqs) * n_seqs; // round to next multiple of n_seqs
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 49fa340..2bed8c8 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -679,7 +679,7 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     const auto * mctx_attn = inp_attn ? inp_attn->mctx : nullptr;
+     const bool kv_only =
+             n_outputs == 0 &&
+-            cparams.embeddings_nextn_masked &&
++            (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked) &&
+             !cparams.embeddings &&
+             !cparams.training &&
+             inp_kpool == nullptr &&
+-- 
+2.53.0
+

@@ -1,0 +1,42 @@
+From ceb3ff21c13a188df891fc3ee307c72e9e8476d0 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 23:18:39 -0500
+Subject: [PATCH 25/25] qwen4exp: support KV Hadamard rotation in MTP kv_only
+ fast path (fixes 160K/256K ctx_dft bloat)
+
+---
+ src/models/qwen4exp.cpp | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index b1f16bd..179560f 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -685,9 +685,7 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+             inp_attn != nullptr &&
+             mctx_attn != nullptr &&
+             layer.wk != nullptr &&
+-            layer.wv != nullptr &&
+-            !inp_attn->self_k_rot[il] &&
+-            !inp_attn->self_v_rot[il];
++            layer.wv != nullptr;
+ 
+     ggml_tensor * inp_out_ids = kv_only ? nullptr : build_inp_out_ids();
+ 
+@@ -725,6 +723,13 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+         Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
+         Kcur = build_rope(Kcur, inp_pos, il);
+ 
++        if (inp_attn->self_k_rot[il]) {
++            Kcur = llama_mul_mat_hadamard(ctx0, Kcur, inp_attn->self_k_rot[il]);
++        }
++        if (inp_attn->self_v_rot[il]) {
++            Vcur = llama_mul_mat_hadamard(ctx0, Vcur, inp_attn->self_v_rot[il]);
++        }
++
+         if (ggml_tensor * scale = mctx_attn->get_k_scale(il)) {
+             Kcur = ggml_div(ctx0, Kcur, scale);
+         }
+-- 
+2.53.0
+

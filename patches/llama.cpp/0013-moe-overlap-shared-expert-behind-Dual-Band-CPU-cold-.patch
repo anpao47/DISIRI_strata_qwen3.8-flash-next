@@ -1,7 +1,7 @@
 From 20a6a319c7126b33dfad4b7b25541b67dfd90ede Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 15:19:04 -0500
-Subject: [PATCH 13/20] moe: overlap shared expert behind Dual-Band CPU cold
+Subject: [PATCH 13/25] moe: overlap shared expert behind Dual-Band CPU cold
  band + fused multi-bank HIP cache_fill & L2-hot cache_book
 
 ---

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track J Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, KV-only MTP process + dual-graph ctx_dft + zero-VRAM Q6_K shortlist=98304, RDNA4 HIP IQ3/IQ2 fast-neg + 4-slot src1_q8_1 cache, Zen 5 AVX-512 ny=2..8):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, 79.82/75.92/64.72 t/s synth (84.37 @ 256g), 72.69 t/s prod (6/6, peak 80.10), 78.63 t/s coding (peak 82.33), 29,719 MiB VRAM, 33.3-36.0 GiB RSS (cache-ram 3072)
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, ~30,500 MiB VRAM
-#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, ~31,340 MiB VRAM
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, 1,226/1,468/1,235/835 t/s pp, 78.4/72.0/65.5/40.3 t/s tg @ up to 153K, ~31,950 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, 663 t/s pp / 32.2 t/s tg @ 211K, 230K needle recall PASS, ~32,144 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, 98.75 t/s (512g after 42K park) / 112.97 t/s (256g) combined 2-slot decode, 31,422 MiB VRAM, 33.7 GiB RSS
+# Track K Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, KV-only MTP + rotated-KV fast path + shortlist=98304, RDNA4 MMVQ/MMQ fast-neg + qwen4exp micro-op fusions + selective full-layer GPU warm):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, warm=0:341,47:341,2:341, 73.04 t/s prod (6/6), 78.51 t/s coding (86.14 peak), 31,885 MiB VRAM, 36.0 GiB RSS (cache-ram 3072)
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, ~30,450 MiB VRAM
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, ~31,290 MiB VRAM
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, 1,271/1,303/1,161/821 t/s pp, 79.8/76.5/63.9/40.3 t/s tg @ 153K, 31,341 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, 65.98 t/s prod (6/6), 233K needle PASS @ 31,998 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, warm=0:341, 99.82 t/s (512g) / 104.08 t/s (256g) combined 2-slot decode, 32,076 MiB VRAM, 35.3 GiB RSS
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -44,9 +44,10 @@ PROF_DRAFT_KV_TYPE=""
 PROF_UBATCH=2048
 PROF_DRAFT_UBATCH=256
 PROF_CACHE_RAM=2048
+PROF_STATIC_WARM_SPEC=""
 case "$PROFILE" in
   speed-64k)
-    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072 ;;
+    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_STATIC_WARM_SPEC="0:341,47:341,2:341" ;;
   ctx-96k)
     PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048 ;;
   ctx-128k)
@@ -56,7 +57,7 @@ case "$PROFILE" in
   ctx-256k)
     PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0 ;;
   dual-2x64k)
-    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_CACHE_RAM=2048 ;;
+    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_CACHE_RAM=2048; PROF_STATIC_WARM_SPEC="0:341" ;;
   *)
     echo "ERROR: unknown PROFILE='$PROFILE' (expected speed-64k, ctx-96k, ctx-128k, ctx-160k, ctx-256k, or dual-2x64k)" >&2
     exit 1 ;;
@@ -104,6 +105,10 @@ LOG_VERBOSITY="${LOG_VERBOSITY:-4}"
 export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
 export LLAMA_MTP_VOCAB_SHORTLIST="${LLAMA_MTP_VOCAB_SHORTLIST:-98304}"
+STATIC_WARM_SPEC="${STATIC_WARM_SPEC-${LLAMA_DUAL_BAND_STATIC_WARM_SPEC-$PROF_STATIC_WARM_SPEC}}"
+if [[ "$DUAL_BAND" == "1" && "$HYBRID_CACHE_MIB" == "0" && -n "$STATIC_WARM_SPEC" ]]; then
+  export LLAMA_DUAL_BAND_STATIC_WARM_SPEC="$STATIC_WARM_SPEC"
+fi
 
 MOE_ARGS=()
 if [[ "$DUAL_BAND" == "1" ]]; then

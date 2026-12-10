@@ -1,0 +1,18 @@
+{
+  "label": "k1_test_tokembd_gpu",
+  "load_s": 31.85,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1274.66,
+      "predicted_n": 128,
+      "decode_tps": 79.08,
+      "draft_n": 124,
+      "draft_accepted": 85,
+      "rss_mib": 33515.7,
+      "vram_mib": 29977.5,
+      "output_sha256": "797de169868d8cbe",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    }
+  ]
+}
