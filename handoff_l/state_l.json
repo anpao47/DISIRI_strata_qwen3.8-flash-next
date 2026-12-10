@@ -1,0 +1,104 @@
+{
+  "created_at": "2026-12-10T01:25:00-05:00",
+  "updated_at": "2026-12-10T01:25:00-05:00",
+  "track": "L",
+  "status": "ready",
+  "title": "Pushing 92-96+ t/s Single-User Decode, 125-140+ t/s 2x64K Multi-Agent, Producer-Fused Q8_1 & Launch-Gap Elimination, Stall-Guided Hot/Warm Rebalancing, and Speculative Decoding v2",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 91.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "8817063",
+    "project_base_tag": "track-k-85tps-single-split-mtp",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "ceb3ff2",
+    "llama_cpp_base_tag": "strata-disiri-track-k",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 25
+  },
+  "track_k_baselines": {
+    "speed_64k": {
+      "static_warm_spec": "0:341,47:341,2:341",
+      "splits": 137,
+      "pp_tps": [1273.50, 1536.52, 1302.80],
+      "tg_512g_tps": [87.18, 74.78, 64.44],
+      "tg_256g_tps": 89.72,
+      "eval_prod_6task_avg_tg_tps": 73.04,
+      "coding_3prompt_avg_tg_tps": 78.51,
+      "coding_3prompt_peak_tg_tps": 86.14,
+      "peak_vram_mib": 31885.3,
+      "host_rss_gib": 36.02
+    },
+    "dual_2x64k": {
+      "static_warm_spec": "0:341",
+      "splits": 143,
+      "concurrent_512g_sum_decode_tps": 99.82,
+      "concurrent_256g_sum_decode_tps": 104.08,
+      "single_slot_fresh_tg_tps": 79.74,
+      "parked_43k_retention": "43145/43149 (99.99%)",
+      "peak_vram_mib": 32075.8,
+      "host_rss_gib": 35.25
+    },
+    "ctx_160k": {
+      "pp_tps": [1270.97, 1303.27, 1160.85, 820.59],
+      "tg_tps": [79.77, 76.50, 63.92, 40.33],
+      "peak_vram_mib": 31341.2,
+      "host_rss_gib": 33.35
+    },
+    "ctx_256k": {
+      "pp_tps": [1274.72, 1324.90, 1157.11, 707.97],
+      "tg_tps": [74.17, 68.31, 59.18, 29.72],
+      "needle_233k_pass": true,
+      "needle_233k_peak_vram_mib": 31998.3,
+      "eval_prod_6task_avg_tg_tps": 65.98,
+      "host_rss_gib": 33.34
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
+      "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
+      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "l0",
+      "title": "Confirm clean host, inspect 9950X CCD topology, verify Track K baselines, and capture fresh post-Track-K rocprofv3 trace on ceb3ff2",
+      "status": "pending"
+    },
+    {
+      "id": "l1",
+      "title": "Eliminate HIP launch gaps: producer-fused quantize_q8_1 into q8_1_cache, fused dual-band hot/cold ID gather, and RDNA4 dense mmvq<4>/mmvf tuning",
+      "status": "pending"
+    },
+    {
+      "id": "l2",
+      "title": "Implement zero-repack stall-guided hot-band demotion (LLAMA_DUAL_BAND_HOT_DEMOTE_SPEC) + 6-7 layer speed-64k & 3-4 layer dual-2x64k zero-split rebalancing",
+      "status": "pending"
+    },
+    {
+      "id": "l3",
+      "title": "Speculative decoding v2: tune RDNA4 n=5 MMVQ / re-sweep draft_max=4, tune shortlist & optional IQ4_NL draft lm_head, and evaluate MTP+N-gram hybrid",
+      "status": "pending"
+    },
+    {
+      "id": "l4",
+      "title": "Accelerate dual-2x64k (125-140+ t/s): dual-CCD 9950X expert scheduling in CPU mul_mat_id and head-to-head L2 static warm vs HIP in-graph hybrid cache",
+      "status": "pending"
+    },
+    {
+      "id": "l5",
+      "title": "Validate all 4 profiles, deploy services/scripts, sync patches, pass 3-gate verify + 14/14 moe-cache + live smoke test, write FINAL_REPORT_L.md, tag & push",
+      "status": "pending"
+    }
+  ]
+}
