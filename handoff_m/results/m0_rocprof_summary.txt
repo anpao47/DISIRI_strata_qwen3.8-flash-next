@@ -1,0 +1,619 @@
+============================================================================
+ROCPROFV3 ANALYSIS: speed-64k Single-User Decode (29375f2, warm=0:341,47:341,2:341,1:341, dmax=4+q4_0)
+CSV: /home/asens/.gemini/antigravity/brain/2f7e8ec4-bf1d-4d96-aad2-0c070d7a0f48/scratch/m0_traces/m0_speed64k/m0_speed64k_kernel_trace.csv
+============================================================================
+Total kernel dispatches in trace: 139142
+Total gated_delta_net dispatches: 1764
+Detected complete 48-layer target passes (36x GDN): 48
+Steady-state decode cycles analyzed: 43 / 46 (skipped first 3)
+  Full cycle wall time  : med=  42.07 ms, mean=  42.49 ms, min=  39.43 ms
+
+Per-Cycle Time Budget (avg over 43 cycles, wall=42.49 ms, dispatches=2793.2/cycle):
+  GPU active kernel time  :  25.29 ms ( 59.5%)
+  Inter-kernel gap <35us  :   9.86 ms ( 23.2%)
+  Stall/sync gap >=35us   :   7.34 ms ( 17.3%)
+
+Top 35 GPU Kernels per cycle (sorted by Act_us + SmallGap_us):
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  mul_mat_vec_q<()14, 5, false, false, false>                     213.0   5041.2   23.67    661.0      0.0
+  mul_mat_vec_q<()8, 5, false, false, false>                      288.0   3368.0   11.70    881.3      0.0
+  mul_mat_vec_f<float, float, 5, 256, false, false, float>        264.0   1870.9    7.09    811.3      0.0
+  mul_mat_vec_q_moe<()18, 2, false>                                29.0   2358.7   81.33     93.3      0.0
+  mul_mat_vec_q_moe<()6, 2, false>                                 33.0   2128.7   64.51    113.6      0.0
+  mul_mat_vec_q_moe<()23, 2, false>                                18.0   1379.5   76.64     58.3      0.0
+  __amd_rocclr_copyBuffer                                          97.3    238.1    2.45   1141.1   2355.6
+  mul_mat_vec_q<()14, 1, false, false, false>                       7.8   1292.9  165.47     23.7      0.0
+  mul_mat_vec_q<()8, 1, false, false, false>                       50.8    833.8   16.40    154.2      0.0
+  k_bin_bcast<&(op_add(float, float)), float, float, float, floa  140.9    264.0    1.87    619.1   4965.4
+  mul_mat_vec_q_moe<()20, 2, false>                                16.0    764.0   47.75     54.0      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>           36.0    597.1   16.58    111.5      0.0
+  rms_norm_f32<float, 1024, 1, true, true, false, false, float>   117.6    267.6    2.28    361.6      7.2
+  dsv4_hc_post<false, true, float>                                103.8    253.5    2.44    310.6      0.0
+  topk_moe_cuda<512, false>                                        51.9    361.4    6.96    179.0      0.0
+  dsv4_hc_pre<true, float>                                        108.7    218.7    2.01    321.4      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                 103.9    171.2    1.65    343.0      0.0
+  scale_silu_f32_kernel                                           109.7    163.8    1.49    334.5      0.0
+  quantize_q8_1<float>                                             54.8     87.9    1.60    336.1      0.0
+  mul_mat_vec_q<()20, 1, false, false, false>                       7.8    364.8   46.68     23.4      0.0
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, (   12.0    322.2   26.85     37.8      0.0
+  mul_mat_vec_q_moe<()22, 2, false>                                 5.0    303.6   60.72     15.8      0.0
+  __amd_rocclr_copyBufferRectAligned                               73.0     92.3    1.26    224.8      0.0
+  moe_weighted_reduction_f32                                       51.9    137.7    2.65    163.4      0.0
+  k_bin_bcast<&(op_mul(float, float)), float, float, float, floa   54.9     86.6    1.58    182.3      0.0
+  top_k_radix_select<256, 8>                                       15.6    222.4   14.23     46.4      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                   36.0    152.3    4.23    111.3      0.0
+  unary_gated_op_kernel<&(op_sigmoid(float)), float>               52.9     96.8    1.83    164.8      0.0
+  mul_mat_f<__hip_bfloat162, 32, 5, 7>                             24.0    175.0    7.29     73.9      0.0
+  k_get_rows_multi_i32_scalar                                      48.0     98.0    2.04    149.5      0.0
+  rms_norm_f32<float, 32, 1, true, true, false, false, float>      48.0     89.2    1.86    147.9      0.0
+  unary_op_kernel<&(op_sigmoid(float)), float>                     52.9     60.5    1.14    174.6      0.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL2   48.0     79.4    1.66    145.3      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                    36.0     99.6    2.77    108.4      0.0
+  k_get_rows_multi_copy<HIP_vector_type<int, 4u> >                 36.0     64.1    1.78    112.1      0.0
+
+QSA Attention & KV Kernel Breakdown per cycle:
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, (   12.0    322.2   26.85     37.8
+  k_argsort_f32_i32<(ggml_sort_order)1>                            12.0    120.6   10.05     37.1
+  flash_attn_stream_k_fixup_general<256, 8, 4>                     12.0     82.0    6.84     37.3
+  dequantize_block_q8_0_f16<false, false>                          24.0     56.4    2.35     72.9
+  top_k_mask_kernel<__half>                                        12.0     40.6    3.39     37.5
+  flash_attn_tile<256, 256, 1, 4, false, false, ()1, ()1, false,    3.9     38.5    9.86     11.9
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>               12.0     35.7    2.97     37.6
+  fwht_cuda<256, float>                                            24.0     32.6    1.36     72.9
+  fwht_cuda<64, float>                                             24.0     28.8    1.20     72.7
+  flash_attn_combine_results<256>                                   3.9     10.3    2.64     12.0
+  -> QSA subtotal (Act + SGap): 1197.5 us (1.20 ms/cycle)
+
+48-Layer Per-Layer CPU Stall Table (sum of mean stalls >=35us = 5.35 ms/verify-step):
+  Layer   Type  Wall_us  GPU_Act  Stall_us  Med_Stl
+  blk.00  GDN     811.3    596.4       0.0      0.0
+  blk.01  GDN     594.6    462.2       0.0      0.0
+  blk.02  GDN     622.9    480.1       0.0      0.0
+  blk.03  QSA     780.3    488.7      41.8     35.6
+  blk.04  GDN     696.9    414.1     127.4    106.6
+  blk.05  GDN     724.7    411.1     154.5    142.5
+  blk.06  GDN     749.9    410.8     184.3    151.4
+  blk.07  QSA     969.7    469.9     254.5    256.0
+  blk.08  GDN     612.7    388.0      64.1     54.5
+  blk.09  GDN     648.7    399.5      91.3     36.2
+  blk.10  GDN     630.6    388.0      84.1     73.6
+  blk.11  QSA     842.1    473.2     121.4     93.0
+  blk.12  GDN     717.6    419.7     143.0    108.3
+  blk.13  GDN     665.9    410.3      94.4     62.0
+  blk.14  GDN     695.0    405.6     133.0    121.3
+  blk.15  QSA     766.7    484.1      25.2     35.1
+  blk.16  GDN     657.4    407.4      90.4     54.6
+  blk.17  GDN     713.8    413.8     142.5    101.0
+  blk.18  GDN     774.5    418.1     200.4    190.6
+  blk.19  QSA     803.6    492.1      57.8     35.7
+  blk.20  GDN     656.9    415.5      80.3     62.9
+  blk.21  GDN     724.6    404.9     165.9    122.3
+  blk.22  GDN     817.6    414.9     246.8    252.4
+  blk.23  QSA     794.0    476.1      64.0     36.6
+  blk.24  GDN     651.0    417.3      72.3     47.2
+  blk.25  GDN     690.7    411.9     116.1     74.2
+  blk.26  GDN     651.9    419.5      70.0     45.0
+  blk.27  QSA     912.6    481.3     185.8    134.0
+  blk.28  GDN     772.0    409.3     206.7    199.0
+  blk.29  GDN     760.9    409.4     197.9    185.1
+  blk.30  GDN     691.9    393.2     144.8     90.7
+  blk.31  QSA     790.8    481.2      56.6     35.5
+  blk.32  GDN     617.9    395.7      58.4     35.3
+  blk.33  GDN     716.9    407.5     153.9    136.9
+  blk.34  GDN     728.4    401.4     171.4    159.3
+  blk.35  QSA     833.2    475.8     103.6     71.7
+  blk.36  GDN     624.4    413.7      46.0     35.4
+  blk.37  GDN     681.2    418.8     108.9     83.4
+  blk.38  GDN     773.0    418.5     199.6    162.2
+  blk.39  QSA     791.9    490.3      45.0     35.8
+  blk.40  GDN     656.2    415.3      83.5     36.2
+  blk.41  GDN     650.5    418.5      69.3     35.7
+  blk.42  GDN     683.1    413.0     108.8     62.0
+  blk.43  QSA     792.9    482.1      62.5     35.9
+  blk.44  GDN     641.7    408.8      68.6     35.5
+  blk.45  GDN     647.1    422.7      62.4     35.6
+  blk.46  GDN     692.3    427.9      88.8     35.4
+  blk.47  QSA    2102.4   1502.0     297.5    297.0
+
+  TOP 15 STALLING LAYERS:
+    # 1: blk.47 (QSA) mean_stall= 297.5 us (med= 297.0) | wall=2102.4 | act=1502.0
+    # 2: blk.07 (QSA) mean_stall= 254.5 us (med= 256.0) | wall= 969.7 | act= 469.9
+    # 3: blk.22 (GDN) mean_stall= 246.8 us (med= 252.4) | wall= 817.6 | act= 414.9
+    # 4: blk.28 (GDN) mean_stall= 206.7 us (med= 199.0) | wall= 772.0 | act= 409.3
+    # 5: blk.18 (GDN) mean_stall= 200.4 us (med= 190.6) | wall= 774.5 | act= 418.1
+    # 6: blk.38 (GDN) mean_stall= 199.6 us (med= 162.2) | wall= 773.0 | act= 418.5
+    # 7: blk.29 (GDN) mean_stall= 197.9 us (med= 185.1) | wall= 760.9 | act= 409.4
+    # 8: blk.27 (QSA) mean_stall= 185.8 us (med= 134.0) | wall= 912.6 | act= 481.3
+    # 9: blk.06 (GDN) mean_stall= 184.3 us (med= 151.4) | wall= 749.9 | act= 410.8
+    #10: blk.34 (GDN) mean_stall= 171.4 us (med= 159.3) | wall= 728.4 | act= 401.4
+    #11: blk.21 (GDN) mean_stall= 165.9 us (med= 122.3) | wall= 724.6 | act= 404.9
+    #12: blk.05 (GDN) mean_stall= 154.5 us (med= 142.5) | wall= 724.7 | act= 411.1
+    #13: blk.33 (GDN) mean_stall= 153.9 us (med= 136.9) | wall= 716.9 | act= 407.5
+    #14: blk.30 (GDN) mean_stall= 144.8 us (med=  90.7) | wall= 691.9 | act= 393.2
+    #15: blk.12 (GDN) mean_stall= 143.0 us (med= 108.3) | wall= 717.6 | act= 419.7
+
+  BOTTOM 16 LOWEST-STALL LAYERS (repack candidates):
+    # 1: blk.00 (GDN) mean_stall=   0.0 us (med=   0.0) | wall= 811.3 | act= 596.4
+    # 2: blk.01 (GDN) mean_stall=   0.0 us (med=   0.0) | wall= 594.6 | act= 462.2
+    # 3: blk.02 (GDN) mean_stall=   0.0 us (med=   0.0) | wall= 622.9 | act= 480.1
+    # 4: blk.15 (QSA) mean_stall=  25.2 us (med=  35.1) | wall= 766.7 | act= 484.1
+    # 5: blk.03 (QSA) mean_stall=  41.8 us (med=  35.6) | wall= 780.3 | act= 488.7
+    # 6: blk.39 (QSA) mean_stall=  45.0 us (med=  35.8) | wall= 791.9 | act= 490.3
+    # 7: blk.36 (GDN) mean_stall=  46.0 us (med=  35.4) | wall= 624.4 | act= 413.7
+    # 8: blk.31 (QSA) mean_stall=  56.6 us (med=  35.5) | wall= 790.8 | act= 481.2
+    # 9: blk.19 (QSA) mean_stall=  57.8 us (med=  35.7) | wall= 803.6 | act= 492.1
+    #10: blk.32 (GDN) mean_stall=  58.4 us (med=  35.3) | wall= 617.9 | act= 395.7
+    #11: blk.45 (GDN) mean_stall=  62.4 us (med=  35.6) | wall= 647.1 | act= 422.7
+    #12: blk.43 (QSA) mean_stall=  62.5 us (med=  35.9) | wall= 792.9 | act= 482.1
+    #13: blk.23 (QSA) mean_stall=  64.0 us (med=  36.6) | wall= 794.0 | act= 476.1
+    #14: blk.08 (GDN) mean_stall=  64.1 us (med=  54.5) | wall= 612.7 | act= 388.0
+    #15: blk.44 (GDN) mean_stall=  68.6 us (med=  35.5) | wall= 641.7 | act= 408.8
+    #16: blk.41 (GDN) mean_stall=  69.3 us (med=  35.7) | wall= 650.5 | act= 418.5
+
+
+============================================================================
+ROCPROFV3 ANALYSIS: dual-2x64k Concurrent Decode dmax=3 (29375f2, warm=0:341,47:341,22:100, n<=8)
+CSV: /home/asens/.gemini/antigravity/brain/2f7e8ec4-bf1d-4d96-aad2-0c070d7a0f48/scratch/m0_traces/m0_dual2x64k_d3/m0_dual2x64k_d3_kernel_trace.csv
+============================================================================
+Total kernel dispatches in trace: 155594
+Total gated_delta_net dispatches: 1836
+Detected complete 48-layer target passes (36x GDN): 48
+Steady-state decode cycles analyzed: 42 / 45 (skipped first 3)
+  Full cycle wall time  : med=  54.34 ms, mean=  54.80 ms, min=  41.06 ms
+
+Per-Cycle Time Budget (avg over 42 cycles, wall=54.80 ms, dispatches=2966.5/cycle):
+  GPU active kernel time  :  30.80 ms ( 56.2%)
+  Inter-kernel gap <35us  :  10.22 ms ( 18.7%)
+  Stall/sync gap >=35us   :  13.78 ms ( 25.1%)
+
+Top 35 GPU Kernels per cycle (sorted by Act_us + SmallGap_us):
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  mul_mat_q_few_wmma<()14, true>                                  187.6   5205.9   27.74    600.8      0.0
+  mul_mat_vec_q<()8, 8, false, false, false>                      256.3   3633.3   14.18    786.8      0.0
+  mul_mat_vec_q_moe<()18, 2, false>                                29.3   3652.7  124.73     94.0      0.0
+  mul_mat_vec_q_moe<()6, 2, false>                                 32.2   3200.1   99.34    114.6      0.0
+  mul_mat_vec_f<float, float, 8, 256, false, false, float>        232.6   1834.4    7.89    704.9      0.0
+  mul_mat_vec_q_moe<()23, 2, false>                                17.6   1924.7  109.54     56.7      0.0
+  mul_mat_vec_q_moe<()20, 2, false>                                20.8   1391.0   67.00     68.9      0.0
+  __amd_rocclr_copyBuffer                                          95.0    195.2    2.06   1112.9   5174.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>           36.0    936.5   26.01    112.2      0.0
+  mul_mat_vec_q<()14, 2, false, false, false>                       5.1    872.3  169.62     16.0      0.0
+  quantize_mmq_few_q8_1<float, (mmq_q8_1_ds_layout)0, true, fals  187.6    254.3    1.36    596.6      0.0
+  rms_norm_f32<float, 1024, 1, true, true, false, false, float>   113.4    281.1    2.48    384.0     40.4
+  k_bin_bcast<&(op_add(float, float)), float, float, float, floa  140.9    310.3    2.20    331.1   8285.2
+  mul_mat_vec_q<()8, 2, false, false, false>                       38.7    520.1   13.45    112.7      0.0
+  dsv4_hc_post<false, true, float>                                101.7    322.2    3.17    307.3      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                 103.3    211.9    2.05    348.5      0.0
+  dsv4_hc_pre<true, float>                                        105.6    242.0    2.29    313.6      0.0
+  mul_mat_vec_q<()14, 4, false, false, false>                      20.3    489.0   24.11     64.2      0.0
+  topk_moe_cuda<512, false>                                        50.9    357.8    7.04    191.4      0.0
+  scale_silu_f32_kernel                                           106.6    166.8    1.57    329.3      0.0
+  mul_mat_vec_q<()8, 4, false, false, false>                       27.6    372.1   13.47     85.9      0.0
+  flash_attn_tile<256, 256, 4, 4, false, false, ()1, ()1, false,   11.7    391.3   33.40     36.2      0.0
+  quantize_q8_1<float>                                             51.4     88.8    1.73    326.3      0.0
+  mul_mat_vec_q_moe<()22, 2, false>                                 2.9    351.6  120.06      9.6      0.0
+  top_k_radix_select<256, 8>                                       21.7    292.6   13.47     63.8      0.0
+  moe_weighted_reduction_f32                                       50.9    140.1    2.76    194.1      0.0
+  __amd_rocclr_copyBufferRectAligned                               71.5     92.1    1.29    219.5      0.0
+  k_bin_bcast<&(op_mul(float, float)), float, float, float, floa   53.9     98.3    1.82    182.9      0.0
+  unary_gated_op_kernel<&(op_sigmoid(float)), float>               51.9    115.6    2.23    162.1      0.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL2   55.7     94.1    1.69    169.5      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                   36.0    146.5    4.07    111.3      0.0
+  mul_mat_vec_f<float, float, 4, 256, false, false, float>         25.1    177.4    7.05     78.6      0.0
+  k_get_rows_multi_i32_scalar                                      48.0    106.0    2.21    149.5      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                    41.6    118.1    2.84    127.4      0.0
+  rms_norm_f32<float, 32, 1, true, true, false, false, float>      48.0     90.3    1.88    148.3      0.0
+
+QSA Attention & KV Kernel Breakdown per cycle:
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us
+  flash_attn_tile<256, 256, 4, 4, false, false, ()1, ()1, false,   11.7    391.3   33.40     36.2
+  k_argsort_f32_i32<(ggml_sort_order)1>                            12.0    157.7   13.14     37.6
+  flash_attn_combine_results<256>                                  14.9     84.7    5.70     46.0
+  lightning_indexer_kernel_tile<8, 64, 128l, 4l, ()0>              10.6     60.6    5.73     32.9
+  flash_attn_ext_vec<256, 1, ()8, ()8, false, false, false>         3.1     58.0   18.46      9.6
+  top_k_mask_kernel<__half>                                        12.0     44.3    3.69     37.4
+  fwht_cuda<256, float>                                            30.7     44.0    1.43     93.1
+  fwht_cuda<64, float>                                             30.7     37.9    1.23     93.0
+  flash_attn_mask_to_KV_max<4>                                     10.6     18.4    1.74     32.7
+  dequantize_block_q8_0_f16<false, false>                           2.3      6.0    2.65      7.1
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>                1.4      4.6    3.25      4.6
+  flash_attn_mask_to_KV_max<1>                                      2.6      3.3    1.28      7.9
+  -> QSA subtotal (Act + SGap): 1349.1 us (1.35 ms/cycle)
+
+48-Layer Per-Layer CPU Stall Table (sum of mean stalls >=35us = 9.39 ms/verify-step):
+  Layer   Type  Wall_us  GPU_Act  Stall_us  Med_Stl
+  blk.00  GDN    1035.6    812.8       0.0      0.0
+  blk.01  GDN     973.6    534.6     276.5    285.2
+  blk.02  GDN    1116.6    555.9     376.7    388.5
+  blk.03  QSA    1196.0    634.2     301.2     81.3
+  blk.04  GDN     847.5    547.1     135.3     93.0
+  blk.05  GDN     898.7    541.7     190.1    189.0
+  blk.06  GDN     963.1    544.4     250.8    211.4
+  blk.07  QSA    1233.1    606.6     358.5    351.3
+  blk.08  GDN     769.3    510.3      94.0     81.6
+  blk.09  GDN     786.6    519.8     101.3     81.9
+  blk.10  GDN     804.9    511.8     128.5     95.5
+  blk.11  QSA    1048.7    598.7     183.5    173.4
+  blk.12  GDN     846.7    551.3     130.2     91.7
+  blk.13  GDN     895.8    541.2     189.0     97.2
+  blk.14  GDN     889.7    529.1     193.4    181.9
+  blk.15  QSA     952.3    609.2      78.4     81.6
+  blk.16  GDN     805.8    535.7     103.1     81.9
+  blk.17  GDN     910.1    535.1     207.5    187.2
+  blk.18  GDN     997.6    541.1     288.7    265.0
+  blk.19  QSA    1036.6    623.2     146.0     97.2
+  blk.20  GDN     831.9    547.6     118.2     81.7
+  blk.21  GDN     919.1    523.7     228.0    181.8
+  blk.22  GDN     930.1    651.9     102.1     95.3
+  blk.23  QSA     975.5    609.3     101.3     81.4
+  blk.24  GDN     818.6    549.9     101.8     81.5
+  blk.25  GDN     891.6    544.8     180.8    139.8
+  blk.26  GDN     852.9    548.6     138.3     98.5
+  blk.27  QSA    1256.6    585.1     401.6    440.5
+  blk.28  GDN    1034.6    523.7     344.9    354.0
+  blk.29  GDN    1075.2    526.9     379.3    408.8
+  blk.30  GDN     946.8    498.8     279.0    300.5
+  blk.31  QSA     976.8    601.5     109.4     83.7
+  blk.32  GDN     786.3    506.2     114.1     82.1
+  blk.33  GDN     945.3    524.8     253.3    232.9
+  blk.34  GDN     928.2    520.0     240.8    259.5
+  blk.35  QSA    1139.2    585.8     285.1    295.8
+  blk.36  GDN     804.7    545.9      93.7     81.2
+  blk.37  GDN     905.7    537.3     202.4    137.4
+  blk.38  GDN    1040.2    553.5     319.6    310.4
+  blk.39  QSA    1001.3    624.7     112.8     81.6
+  blk.40  GDN     831.8    547.7     119.0     82.5
+  blk.41  GDN     866.9    550.5     151.2     88.8
+  blk.42  GDN     855.0    539.2     150.4    102.7
+  blk.43  QSA    1010.3    612.1     133.6     83.5
+  blk.44  GDN     860.7    529.7     166.3     82.2
+  blk.45  GDN     850.3    555.9     129.4     82.1
+  blk.46  GDN     919.9    558.4     192.5    124.8
+  blk.47  QSA    2530.9   1699.3     508.8    425.0
+
+  TOP 15 STALLING LAYERS:
+    # 1: blk.47 (QSA) mean_stall= 508.8 us (med= 425.0) | wall=2530.9 | act=1699.3
+    # 2: blk.27 (QSA) mean_stall= 401.6 us (med= 440.5) | wall=1256.6 | act= 585.1
+    # 3: blk.29 (GDN) mean_stall= 379.3 us (med= 408.8) | wall=1075.2 | act= 526.9
+    # 4: blk.02 (GDN) mean_stall= 376.7 us (med= 388.5) | wall=1116.6 | act= 555.9
+    # 5: blk.07 (QSA) mean_stall= 358.5 us (med= 351.3) | wall=1233.1 | act= 606.6
+    # 6: blk.28 (GDN) mean_stall= 344.9 us (med= 354.0) | wall=1034.6 | act= 523.7
+    # 7: blk.38 (GDN) mean_stall= 319.6 us (med= 310.4) | wall=1040.2 | act= 553.5
+    # 8: blk.03 (QSA) mean_stall= 301.2 us (med=  81.3) | wall=1196.0 | act= 634.2
+    # 9: blk.18 (GDN) mean_stall= 288.7 us (med= 265.0) | wall= 997.6 | act= 541.1
+    #10: blk.35 (QSA) mean_stall= 285.1 us (med= 295.8) | wall=1139.2 | act= 585.8
+    #11: blk.30 (GDN) mean_stall= 279.0 us (med= 300.5) | wall= 946.8 | act= 498.8
+    #12: blk.01 (GDN) mean_stall= 276.5 us (med= 285.2) | wall= 973.6 | act= 534.6
+    #13: blk.33 (GDN) mean_stall= 253.3 us (med= 232.9) | wall= 945.3 | act= 524.8
+    #14: blk.06 (GDN) mean_stall= 250.8 us (med= 211.4) | wall= 963.1 | act= 544.4
+    #15: blk.34 (GDN) mean_stall= 240.8 us (med= 259.5) | wall= 928.2 | act= 520.0
+
+  BOTTOM 16 LOWEST-STALL LAYERS (repack candidates):
+    # 1: blk.00 (GDN) mean_stall=   0.0 us (med=   0.0) | wall=1035.6 | act= 812.8
+    # 2: blk.15 (QSA) mean_stall=  78.4 us (med=  81.6) | wall= 952.3 | act= 609.2
+    # 3: blk.36 (GDN) mean_stall=  93.7 us (med=  81.2) | wall= 804.7 | act= 545.9
+    # 4: blk.08 (GDN) mean_stall=  94.0 us (med=  81.6) | wall= 769.3 | act= 510.3
+    # 5: blk.09 (GDN) mean_stall= 101.3 us (med=  81.9) | wall= 786.6 | act= 519.8
+    # 6: blk.23 (QSA) mean_stall= 101.3 us (med=  81.4) | wall= 975.5 | act= 609.3
+    # 7: blk.24 (GDN) mean_stall= 101.8 us (med=  81.5) | wall= 818.6 | act= 549.9
+    # 8: blk.22 (GDN) mean_stall= 102.1 us (med=  95.3) | wall= 930.1 | act= 651.9
+    # 9: blk.16 (GDN) mean_stall= 103.1 us (med=  81.9) | wall= 805.8 | act= 535.7
+    #10: blk.31 (QSA) mean_stall= 109.4 us (med=  83.7) | wall= 976.8 | act= 601.5
+    #11: blk.39 (QSA) mean_stall= 112.8 us (med=  81.6) | wall=1001.3 | act= 624.7
+    #12: blk.32 (GDN) mean_stall= 114.1 us (med=  82.1) | wall= 786.3 | act= 506.2
+    #13: blk.20 (GDN) mean_stall= 118.2 us (med=  81.7) | wall= 831.9 | act= 547.6
+    #14: blk.40 (GDN) mean_stall= 119.0 us (med=  82.5) | wall= 831.8 | act= 547.7
+    #15: blk.10 (GDN) mean_stall= 128.5 us (med=  95.5) | wall= 804.9 | act= 511.8
+    #16: blk.45 (GDN) mean_stall= 129.4 us (med=  82.1) | wall= 850.3 | act= 555.9
+
+
+============================================================================
+ROCPROFV3 ANALYSIS: dual-2x64k Concurrent Decode dmax=4 (29375f2, n=10 CLIFF DIAGNOSTIC)
+CSV: /home/asens/.gemini/antigravity/brain/2f7e8ec4-bf1d-4d96-aad2-0c070d7a0f48/scratch/m0_traces/m0_dual2x64k_d4/m0_dual2x64k_d4_kernel_trace.csv
+============================================================================
+Total kernel dispatches in trace: 113242
+Total gated_delta_net dispatches: 1188
+Detected complete 48-layer target passes (36x GDN): 31
+Steady-state decode cycles analyzed: 25 / 28 (skipped first 3)
+  Full cycle wall time  : med= 130.00 ms, mean= 120.68 ms, min=  34.48 ms
+
+Per-Cycle Time Budget (avg over 25 cycles, wall=120.68 ms, dispatches=3438.9/cycle):
+  GPU active kernel time  :  93.38 ms ( 77.4%)
+  Inter-kernel gap <35us  :  11.71 ms (  9.7%)
+  Stall/sync gap >=35us   :  15.58 ms ( 12.9%)
+
+Top 35 GPU Kernels per cycle (sorted by Act_us + SmallGap_us):
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  Cijk_Alik_Bljk_S_B_Bias_HA_S_SAV_UserArgs_MT64x64x16_SN_LDSB0_  190.1  58896.9  309.85    574.9      0.0
+  mul_mat_q_few_wmma<()14, false>                                 187.4   5162.1   27.54    603.7      0.0
+  mul_mat_q<()18, 16, false, (ggml_prec)30, false, false, (mmq_i   26.4   3648.4  138.20     86.4      0.0
+  mul_mat_q<()8, 16, true, (ggml_prec)30, false, false, (mmq_ite   86.2   3454.7   40.08    257.6      0.0
+  mul_mat_q<()6, 16, false, (ggml_prec)30, false, false, (mmq_it   29.0   3139.7  108.12    105.0      0.0
+  mul_mat_q<()8, 16, false, (ggml_prec)30, false, false, (mmq_it  167.2   2502.4   14.97    520.6      0.0
+  mul_mat_q<()23, 16, false, (ggml_prec)30, false, false, (mmq_i   15.8   2033.4  128.37     52.0      0.0
+  __amd_rocclr_copyBuffer                                         102.7    211.9    2.06   1177.3   4280.2
+  quantize_mmq_q8_1<float, (mmq_q8_1_ds_layout)0, false>          299.2    427.6    1.43    932.1      0.0
+  mul_mat_q<()20, 16, false, (ggml_prec)30, false, false, (mmq_i   14.1   1181.4   83.90     49.5      0.0
+  mm_ids_helper<10>                                                89.8    779.8    8.69    444.8     12.1
+  mul_mat_vec_q<()14, 2, false, false, false>                       7.0   1194.8  169.71     21.8      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>           36.0   1038.6   28.85    112.6      0.0
+  mul_mat_vec_q<()8, 2, false, false, false>                       53.0    711.3   13.43    153.3      0.0
+  quantize_mmq_few_q8_1<float, (mmq_q8_1_ds_layout)0, true, fals  187.4    246.9    1.32    597.1      0.0
+  dsv4_hc_post<false, true, float>                                103.7    375.1    3.62    311.6      0.0
+  mul_mat_q<()22, 16, false, (ggml_prec)30, false, false, (mmq_i    2.6    643.2  243.63      8.8      0.0
+  rms_norm_f32<float, 1024, 1, true, true, false, false, float>   117.4    260.3    2.22    389.6     42.1
+  k_bin_bcast<&(op_add(float, float)), float, float, float, floa  141.8    328.8    2.32    319.0  11165.9
+  dsv4_hc_pre<true, float>                                        108.5    240.1    2.21    321.6      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                 106.4    169.8    1.60    363.0      0.0
+  topk_moe_cuda<512, false>                                        51.8    354.2    6.83    162.8      0.0
+  scale_silu_f32_kernel                                           109.5    139.6    1.27    335.1      0.0
+  top_k_radix_select<256, 8>                                       29.4    386.8   13.14     86.0      0.0
+  mul_mat_vec_q<()14, 5, false, false, false>                      17.0    404.8   23.76     54.2      0.0
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, (   11.5    400.9   34.80     36.3      0.0
+  mul_mat_vec_q_moe<()20, 2, false>                                 9.0    408.7   45.61     26.9      0.0
+  mul_mat_vec_q<()8, 5, false, false, false>                       23.0    270.9   11.80     70.9      0.0
+  moe_weighted_reduction_f32                                       51.8    139.8    2.70    194.2      0.0
+  __amd_rocclr_copyBufferRectAligned                               72.5     94.3    1.30    221.5      0.0
+  k_bin_bcast<&(op_mul(float, float)), float, float, float, floa   54.8     99.6    1.82    189.7      0.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL2   57.7     96.0    1.66    173.5      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                   36.0    157.2    4.37    111.4      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                    44.0    123.6    2.81    134.2      0.0
+  unary_gated_op_kernel<&(op_sigmoid(float)), float>               52.8     93.0    1.76    163.7      0.0
+
+QSA Attention & KV Kernel Breakdown per cycle:
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, (   11.5    400.9   34.80     36.3
+  k_argsort_f32_i32<(ggml_sort_order)1>                            12.0    153.9   12.82     37.5
+  flash_attn_stream_k_fixup_general<256, 8, 4>                     11.5     72.7    6.31     36.3
+  flash_attn_ext_vec<256, 1, ()8, ()8, false, false, false>         3.8     71.8   18.69     11.7
+  lightning_indexer_kernel_tile<8, 64, 128l, 4l, ()0>              10.6     59.5    5.64     32.5
+  fwht_cuda<256, float>                                            32.7     45.2    1.38     98.7
+  top_k_mask_kernel<__half>                                        12.0     43.9    3.66     37.6
+  fwht_cuda<64, float>                                             32.7     40.7    1.24     98.0
+  flash_attn_combine_results<256>                                   4.3      9.9    2.30     13.0
+  flash_attn_tile<256, 256, 4, 4, false, false, ()1, ()1, false,    0.5      7.8   16.21      1.5
+  dequantize_block_q8_0_f16<false, false>                           2.9      7.6    2.64      8.9
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>                1.4      4.6    3.18      4.7
+  flash_attn_mask_to_KV_max<1>                                      3.5      4.4    1.25     10.9
+  -> QSA subtotal (Act + SGap): 1350.5 us (1.35 ms/cycle)
+
+48-Layer Per-Layer CPU Stall Table (sum of mean stalls >=35us = 12.24 ms/verify-step):
+  Layer   Type  Wall_us  GPU_Act  Stall_us  Med_Stl
+  blk.00  GDN    2521.8   2261.4       0.0      0.0
+  blk.01  GDN    2501.1   1874.7     436.3    405.5
+  blk.02  GDN    2680.8   1914.8     542.1    422.1
+  blk.03  QSA    2145.8   1703.3     156.8     87.3
+  blk.04  GDN    2262.3   1881.1     188.7    111.6
+  blk.05  GDN    2345.2   1884.8     267.6    256.7
+  blk.06  GDN    2401.4   1882.4     324.6    288.3
+  blk.07  QSA    2405.6   1712.7     406.2    347.3
+  blk.08  GDN    2234.0   1916.9     127.9     88.7
+  blk.09  GDN    2251.1   1937.9     124.2     87.6
+  blk.10  GDN    2274.8   1953.5     133.5     98.0
+  blk.11  QSA    2191.1   1688.7     215.1    196.8
+  blk.12  GDN    2283.3   1902.9     189.5    177.5
+  blk.13  GDN    2282.8   1874.4     215.1    198.1
+  blk.14  GDN    2266.5   1861.8     213.7    151.2
+  blk.15  QSA    2054.8   1685.4      86.4     86.5
+  blk.16  GDN    2171.2   1872.4     109.3     88.1
+  blk.17  GDN    2357.6   1869.6     294.8    288.2
+  blk.18  GDN    2466.0   1896.7     376.4    338.4
+  blk.19  QSA    2193.5   1710.5     196.1    204.5
+  blk.20  GDN    2207.5   1880.3     136.7     87.3
+  blk.21  GDN    2399.1   1851.8     354.0    316.0
+  blk.22  GDN    2375.4   2031.0     132.9     98.4
+  blk.23  QSA    2118.1   1688.9     145.7     87.9
+  blk.24  GDN    2246.7   1878.1     177.5    133.4
+  blk.25  GDN    2300.9   1873.9     235.6    223.8
+  blk.26  GDN    2302.7   1885.4     223.5    178.2
+  blk.27  QSA    2480.2   1684.6     506.1    486.4
+  blk.28  GDN    2481.7   1873.3     417.3    428.6
+  blk.29  GDN    2537.3   1869.1     473.7    464.6
+  blk.30  GDN    2379.1   1845.5     340.3    309.2
+  blk.31  QSA    2126.6   1693.3     148.6    100.1
+  blk.32  GDN    2182.2   1841.1     149.1     88.5
+  blk.33  GDN    2431.2   1862.6     375.8    319.2
+  blk.34  GDN    2391.9   1877.1     320.0    293.8
+  blk.35  QSA    2396.4   1681.9     426.2    419.8
+  blk.36  GDN    2199.8   1863.2     147.3     98.8
+  blk.37  GDN    2444.1   1865.2     386.0    362.8
+  blk.38  GDN    2569.1   1901.0     473.9    513.2
+  blk.39  QSA    2140.1   1699.1     157.3     99.9
+  blk.40  GDN    2264.4   1858.6     216.2    157.3
+  blk.41  GDN    2281.5   1871.5     220.5    141.8
+  blk.42  GDN    2288.7   1880.5     216.3    167.0
+  blk.43  QSA    2148.3   1692.2     171.6     88.5
+  blk.44  GDN    2270.2   1857.6     223.4    166.0
+  blk.45  GDN    2248.5   1886.6     173.1     89.0
+  blk.46  GDN    2296.0   1888.4     215.7    135.5
+  blk.47  QSA    3707.3   2876.5     474.6    434.7
+
+  TOP 15 STALLING LAYERS:
+    # 1: blk.02 (GDN) mean_stall= 542.1 us (med= 422.1) | wall=2680.8 | act=1914.8
+    # 2: blk.27 (QSA) mean_stall= 506.1 us (med= 486.4) | wall=2480.2 | act=1684.6
+    # 3: blk.47 (QSA) mean_stall= 474.6 us (med= 434.7) | wall=3707.3 | act=2876.5
+    # 4: blk.38 (GDN) mean_stall= 473.9 us (med= 513.2) | wall=2569.1 | act=1901.0
+    # 5: blk.29 (GDN) mean_stall= 473.7 us (med= 464.6) | wall=2537.3 | act=1869.1
+    # 6: blk.01 (GDN) mean_stall= 436.3 us (med= 405.5) | wall=2501.1 | act=1874.7
+    # 7: blk.35 (QSA) mean_stall= 426.2 us (med= 419.8) | wall=2396.4 | act=1681.9
+    # 8: blk.28 (GDN) mean_stall= 417.3 us (med= 428.6) | wall=2481.7 | act=1873.3
+    # 9: blk.07 (QSA) mean_stall= 406.2 us (med= 347.3) | wall=2405.6 | act=1712.7
+    #10: blk.37 (GDN) mean_stall= 386.0 us (med= 362.8) | wall=2444.1 | act=1865.2
+    #11: blk.18 (GDN) mean_stall= 376.4 us (med= 338.4) | wall=2466.0 | act=1896.7
+    #12: blk.33 (GDN) mean_stall= 375.8 us (med= 319.2) | wall=2431.2 | act=1862.6
+    #13: blk.21 (GDN) mean_stall= 354.0 us (med= 316.0) | wall=2399.1 | act=1851.8
+    #14: blk.30 (GDN) mean_stall= 340.3 us (med= 309.2) | wall=2379.1 | act=1845.5
+    #15: blk.06 (GDN) mean_stall= 324.6 us (med= 288.3) | wall=2401.4 | act=1882.4
+
+  BOTTOM 16 LOWEST-STALL LAYERS (repack candidates):
+    # 1: blk.00 (GDN) mean_stall=   0.0 us (med=   0.0) | wall=2521.8 | act=2261.4
+    # 2: blk.15 (QSA) mean_stall=  86.4 us (med=  86.5) | wall=2054.8 | act=1685.4
+    # 3: blk.16 (GDN) mean_stall= 109.3 us (med=  88.1) | wall=2171.2 | act=1872.4
+    # 4: blk.09 (GDN) mean_stall= 124.2 us (med=  87.6) | wall=2251.1 | act=1937.9
+    # 5: blk.08 (GDN) mean_stall= 127.9 us (med=  88.7) | wall=2234.0 | act=1916.9
+    # 6: blk.22 (GDN) mean_stall= 132.9 us (med=  98.4) | wall=2375.4 | act=2031.0
+    # 7: blk.10 (GDN) mean_stall= 133.5 us (med=  98.0) | wall=2274.8 | act=1953.5
+    # 8: blk.20 (GDN) mean_stall= 136.7 us (med=  87.3) | wall=2207.5 | act=1880.3
+    # 9: blk.23 (QSA) mean_stall= 145.7 us (med=  87.9) | wall=2118.1 | act=1688.9
+    #10: blk.36 (GDN) mean_stall= 147.3 us (med=  98.8) | wall=2199.8 | act=1863.2
+    #11: blk.31 (QSA) mean_stall= 148.6 us (med= 100.1) | wall=2126.6 | act=1693.3
+    #12: blk.32 (GDN) mean_stall= 149.1 us (med=  88.5) | wall=2182.2 | act=1841.1
+    #13: blk.03 (QSA) mean_stall= 156.8 us (med=  87.3) | wall=2145.8 | act=1703.3
+    #14: blk.39 (QSA) mean_stall= 157.3 us (med=  99.9) | wall=2140.1 | act=1699.1
+    #15: blk.43 (QSA) mean_stall= 171.6 us (med=  88.5) | wall=2148.3 | act=1692.2
+    #16: blk.45 (GDN) mean_stall= 173.1 us (med=  89.0) | wall=2248.5 | act=1886.6
+
+
+============================================================================
+ROCPROFV3 ANALYSIS: ctx-160k Long-Context Decode @ 157K (29375f2, q8_0/q8_0, dmax=4+q4_0)
+CSV: /home/asens/.gemini/antigravity/brain/2f7e8ec4-bf1d-4d96-aad2-0c070d7a0f48/scratch/m0_traces/m0_ctx160k_157k/m0_ctx160k_157k_kernel_trace.csv
+============================================================================
+Total kernel dispatches in trace: 762041
+Total gated_delta_net dispatches: 6408
+Detected complete 48-layer target passes (36x GDN): 24
+Steady-state decode cycles analyzed: 20 / 22 (skipped first 2)
+  Full cycle wall time  : med=  82.69 ms, mean=  83.61 ms, min=  77.52 ms
+
+Per-Cycle Time Budget (avg over 20 cycles, wall=83.61 ms, dispatches=2891.7/cycle):
+  GPU active kernel time  :  61.27 ms ( 73.3%)
+  Inter-kernel gap <35us  :  10.30 ms ( 12.3%)
+  Stall/sync gap >=35us   :  12.04 ms ( 14.4%)
+
+Top 35 GPU Kernels per cycle (sorted by Act_us + SmallGap_us):
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, (   12.0  21391.4 1782.62     37.9      0.0
+  dequantize_block_q8_0_f16<false, false>                          24.0   9146.9  381.12     74.4      0.0
+  mul_mat_vec_q<()14, 5, false, false, false>                     213.0   5008.5   23.51    674.3      0.0
+  flash_attn_ext_vec<256, 1, ()8, ()8, false, false, false>         3.8   4469.1 1176.08     11.9      0.0
+  mul_mat_vec_q<()8, 5, false, false, false>                      287.9   3385.6   11.76    894.4      0.0
+  mul_mat_vec_f<float, float, 5, 256, false, false, float>        264.0   1886.5    7.15    811.8      0.0
+  mul_mat_vec_q_moe<()18, 2, false>                                28.0   2140.7   76.45     91.8      0.0
+  mul_mat_vec_q_moe<()6, 2, false>                                 33.0   1973.6   59.81    119.6      0.0
+  __amd_rocclr_copyBuffer                                          93.7    239.9    2.56   1254.5   4260.4
+  mul_mat_vec_q_moe<()23, 2, false>                                17.0   1231.2   72.42     55.7      0.0
+  mul_mat_vec_q<()14, 1, false, false, false>                       7.6   1255.9  165.25     23.0      0.0
+  k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HI   24.0    926.8   38.62     73.0      0.0
+  mul_mat_vec_q<()8, 1, false, false, false>                       49.5    817.7   16.52    147.8      0.0
+  top_k_radix_select<256, 8>                                       63.2    749.2   11.85    189.2      0.0
+  k_bin_bcast<&(op_add(float, float)), float, float, float, floa  140.8    258.9    1.84    543.1   7768.9
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>               12.0    758.1   63.17     37.4      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>           36.0    595.9   16.55    111.6      0.0
+  mul_mat_vec_q_moe<()20, 2, false>                                13.0    633.1   48.70     45.4      0.0
+  rms_norm_f32<float, 1024, 1, true, true, false, false, float>   117.2    273.9    2.34    356.5     12.8
+  dsv4_hc_post<false, true, float>                                103.6    268.5    2.59    314.5      0.0
+  dsv4_hc_pre<true, float>                                        108.4    230.1    2.12    322.2      0.0
+  topk_moe_cuda<512, false>                                        51.8    363.3    7.01    181.2      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                  99.8    162.2    1.63    341.3      0.0
+  scale_silu_f32_kernel                                           109.4    164.7    1.51    335.2      0.0
+  quantize_q8_1<float>                                             57.6     94.1    1.63    362.8      0.0
+  mul_mat_vec_q<()20, 1, false, false, false>                       7.6    356.4   46.89     22.7      0.0
+  top_k_radix_histogram<256, 8>                                    63.2    150.8    2.39    190.2      0.0
+  moe_weighted_reduction_f32                                       51.8    136.7    2.64    165.0      0.0
+  k_bin_bcast<&(op_mul(float, float)), float, float, float, floa   54.8     93.5    1.71    189.2      0.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL2   57.6     94.4    1.64    175.2      0.0
+  __amd_rocclr_copyBufferRectAligned                               61.0     74.7    1.22    191.1      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                   36.0    153.7    4.27    111.4      0.0
+  unary_gated_op_kernel<&(op_sigmoid(float)), float>               52.8     99.2    1.88    164.5      0.0
+  mul_mat_f<__hip_bfloat162, 32, 5, 7>                             24.0    175.9    7.33     74.1      0.0
+  k_get_rows_multi_i32_scalar                                      48.0     98.7    2.06    150.1      0.0
+
+QSA Attention & KV Kernel Breakdown per cycle:
+  Kernel                                                            Cnt   Act_us  Avg_us  SGap_us
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, (   12.0  21391.4 1782.62     37.9
+  dequantize_block_q8_0_f16<false, false>                          24.0   9146.9  381.12     74.4
+  flash_attn_ext_vec<256, 1, ()8, ()8, false, false, false>         3.8   4469.1 1176.08     11.9
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>               12.0    758.1   63.17     37.4
+  flash_attn_stream_k_fixup_general<256, 8, 4>                     12.0     82.8    6.90     37.6
+  top_k_mask_kernel<__half>                                        12.0     62.3    5.19     37.6
+  fwht_cuda<256, float>                                            32.6     43.9    1.35     99.3
+  fwht_cuda<64, float>                                             32.6     40.6    1.24    102.5
+  flash_attn_combine_results<256>                                   3.8      9.1    2.38     11.8
+  -> QSA subtotal (Act + SGap): 36454.4 us (36.45 ms/cycle)
+
+48-Layer Per-Layer CPU Stall Table (sum of mean stalls >=35us = 9.35 ms/verify-step):
+  Layer   Type  Wall_us  GPU_Act  Stall_us  Med_Stl
+  blk.00  GDN    1579.3    498.3     830.3    765.9
+  blk.01  GDN     768.2    402.0     211.1    224.8
+  blk.02  GDN    1035.2    423.9     436.9    427.1
+  blk.03  QSA    3544.6   3180.2      83.7     36.3
+  blk.04  GDN     726.7    407.9     162.8    148.4
+  blk.05  GDN     768.8    402.0     208.7    168.8
+  blk.06  GDN     841.0    393.6     291.6    299.2
+  blk.07  QSA    3730.3   3151.2     306.3    259.8
+  blk.08  GDN     622.4    384.4      79.8     74.9
+  blk.09  GDN     653.2    391.4     105.1     93.0
+  blk.10  GDN     639.9    382.2      98.9     97.0
+  blk.11  QSA    3582.6   3157.0     154.0    149.4
+  blk.12  GDN     731.2    408.8     167.9    114.4
+  blk.13  GDN     695.8    400.5     135.6    116.7
+  blk.14  GDN     733.1    397.9     180.4    188.5
+  blk.15  QSA    3493.7   3171.4      44.1     36.0
+  blk.16  GDN     656.2    409.1      90.4     94.2
+  blk.17  GDN     747.1    403.1     183.6    230.6
+  blk.18  GDN     814.4    407.2     249.5    291.0
+  blk.19  QSA    3553.3   3174.6     106.6     87.6
+  blk.20  GDN     671.9    408.8     103.1     90.7
+  blk.21  GDN     750.6    392.2     198.6    228.8
+  blk.22  GDN     931.1    400.9     375.4    365.9
+  blk.23  QSA    3529.0   3165.9      84.5     35.8
+  blk.24  GDN     651.6    409.3      81.7     67.5
+  blk.25  GDN     773.7    399.4     219.6    213.6
+  blk.26  GDN     722.4    409.5     157.9    143.4
+  blk.27  QSA    3741.7   3149.6     320.1    278.4
+  blk.28  GDN     876.7    400.5     321.8    349.9
+  blk.29  GDN     849.4    392.6     302.4    270.7
+  blk.30  GDN     796.6    372.9     267.7    262.7
+  blk.31  QSA    3577.8   3165.5     140.6    120.8
+  blk.32  GDN     644.8    385.1     102.2     74.3
+  blk.33  GDN     762.6    396.9     209.2    190.1
+  blk.34  GDN     816.1    390.0     267.1    314.6
+  blk.35  QSA    3620.5   3144.1     204.7    204.0
+  blk.36  GDN     658.8    402.1      95.0     82.7
+  blk.37  GDN     744.1    410.1     173.1    196.7
+  blk.38  GDN     969.4    397.5     415.6    442.1
+  blk.39  QSA    3531.1   3163.7      88.8     41.6
+  blk.40  GDN     660.8    410.0      89.2     35.3
+  blk.41  GDN     700.1    410.3     125.9     78.0
+  blk.42  GDN     690.9    414.1     116.4     97.9
+  blk.43  QSA    3525.4   3158.9      93.5     47.7
+  blk.44  GDN     673.5    404.2     105.0     91.5
+  blk.45  GDN     702.2    413.9     125.3     62.3
+  blk.46  GDN     636.4    427.7      37.2      0.0
+  blk.47  QSA    4915.5   4154.1     397.3    378.6
+
+  TOP 15 STALLING LAYERS:
+    # 1: blk.00 (GDN) mean_stall= 830.3 us (med= 765.9) | wall=1579.3 | act= 498.3
+    # 2: blk.02 (GDN) mean_stall= 436.9 us (med= 427.1) | wall=1035.2 | act= 423.9
+    # 3: blk.38 (GDN) mean_stall= 415.6 us (med= 442.1) | wall= 969.4 | act= 397.5
+    # 4: blk.47 (QSA) mean_stall= 397.3 us (med= 378.6) | wall=4915.5 | act=4154.1
+    # 5: blk.22 (GDN) mean_stall= 375.4 us (med= 365.9) | wall= 931.1 | act= 400.9
+    # 6: blk.28 (GDN) mean_stall= 321.8 us (med= 349.9) | wall= 876.7 | act= 400.5
+    # 7: blk.27 (QSA) mean_stall= 320.1 us (med= 278.4) | wall=3741.7 | act=3149.6
+    # 8: blk.07 (QSA) mean_stall= 306.3 us (med= 259.8) | wall=3730.3 | act=3151.2
+    # 9: blk.29 (GDN) mean_stall= 302.4 us (med= 270.7) | wall= 849.4 | act= 392.6
+    #10: blk.06 (GDN) mean_stall= 291.6 us (med= 299.2) | wall= 841.0 | act= 393.6
+    #11: blk.30 (GDN) mean_stall= 267.7 us (med= 262.7) | wall= 796.6 | act= 372.9
+    #12: blk.34 (GDN) mean_stall= 267.1 us (med= 314.6) | wall= 816.1 | act= 390.0
+    #13: blk.18 (GDN) mean_stall= 249.5 us (med= 291.0) | wall= 814.4 | act= 407.2
+    #14: blk.25 (GDN) mean_stall= 219.6 us (med= 213.6) | wall= 773.7 | act= 399.4
+    #15: blk.01 (GDN) mean_stall= 211.1 us (med= 224.8) | wall= 768.2 | act= 402.0
+
+  BOTTOM 16 LOWEST-STALL LAYERS (repack candidates):
+    # 1: blk.46 (GDN) mean_stall=  37.2 us (med=   0.0) | wall= 636.4 | act= 427.7
+    # 2: blk.15 (QSA) mean_stall=  44.1 us (med=  36.0) | wall=3493.7 | act=3171.4
+    # 3: blk.08 (GDN) mean_stall=  79.8 us (med=  74.9) | wall= 622.4 | act= 384.4
+    # 4: blk.24 (GDN) mean_stall=  81.7 us (med=  67.5) | wall= 651.6 | act= 409.3
+    # 5: blk.03 (QSA) mean_stall=  83.7 us (med=  36.3) | wall=3544.6 | act=3180.2
+    # 6: blk.23 (QSA) mean_stall=  84.5 us (med=  35.8) | wall=3529.0 | act=3165.9
+    # 7: blk.39 (QSA) mean_stall=  88.8 us (med=  41.6) | wall=3531.1 | act=3163.7
+    # 8: blk.40 (GDN) mean_stall=  89.2 us (med=  35.3) | wall= 660.8 | act= 410.0
+    # 9: blk.16 (GDN) mean_stall=  90.4 us (med=  94.2) | wall= 656.2 | act= 409.1
+    #10: blk.43 (QSA) mean_stall=  93.5 us (med=  47.7) | wall=3525.4 | act=3158.9
+    #11: blk.36 (GDN) mean_stall=  95.0 us (med=  82.7) | wall= 658.8 | act= 402.1
+    #12: blk.10 (GDN) mean_stall=  98.9 us (med=  97.0) | wall= 639.9 | act= 382.2
+    #13: blk.32 (GDN) mean_stall= 102.2 us (med=  74.3) | wall= 644.8 | act= 385.1
+    #14: blk.20 (GDN) mean_stall= 103.1 us (med=  90.7) | wall= 671.9 | act= 408.8
+    #15: blk.44 (GDN) mean_stall= 105.0 us (med=  91.5) | wall= 673.5 | act= 404.2
+    #16: blk.09 (GDN) mean_stall= 105.1 us (med=  93.0) | wall= 653.2 | act= 391.4
+

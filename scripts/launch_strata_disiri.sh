@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track L Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, producer-fused Q8_1 cache seeding, multi-GET_ROWS fusion, RDNA4 Q6_K n=5 mmq-few fix, direct-to-GPU static warm, Q4_0 draft lm_head shortlist, dual-CCD MUL_MAT_ID):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, dmax=4+q4_0, 78.13 t/s prod (6/6), 83.25 t/s coding (95.38 peak), 32,158 MiB VRAM, 32.7 GiB RSS (cache-ram 3072)
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, dmax=4+q4_0, ~30,600 MiB VRAM
-#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, dmax=4+q4_0, ~31,450 MiB VRAM
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, dmax=4+q4_0, 1,269/1,303/1,161/812 t/s pp, 92.2/83.5/70.5/42.3 t/s tg @ 157K, 31,526 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, 68.02 t/s prod (6/6), 233K needle PASS @ 31,994 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, 109.81 t/s (512g) / 107.66 t/s (256g) combined 2-slot decode, 32,204 MiB VRAM, 33.4 GiB RSS
+# Track M Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, RDNA4 n=10 MMVF/MMVQ/MoE unlock, fused MoE/GDN/GLU kernels, GPU MTP argmax, RDNA4 sparse FlashAttention + Q4_0 row-sparse dequant):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, dmax=4+q4_0, gargmax=1, 79.19 t/s prod (6/6), 84.64 t/s coding (96.91 peak), 80.12 t/s @ 47K (512g), 32,158 MiB VRAM, 32.6 GiB RSS (cache-ram 3072)
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, dmax=4+q4_0, gargmax=1, ~30,600 MiB VRAM
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, dmax=4+q4_0, gargmax=1, ~31,450 MiB VRAM
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, dmax=4+q4_0, gargmax=1, 1,298/1,338/1,185/824 t/s pp, 94.1/85.2/78.5/67.6 t/s tg @ 157K (+59.7%), 31,525 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, gargmax=1, 69.03 t/s prod (6/6), 38.9 t/s @ 216K, 233K needle PASS @ 40.5 t/s (+38.8%) & 31,998 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, gargmax=1, 112.12 t/s (512g) / 111.21 t/s (256g) combined 2-slot decode, 32,227 MiB VRAM, 33.4 GiB RSS
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -108,6 +108,7 @@ LOG_VERBOSITY="${LOG_VERBOSITY:-4}"
 export OMP_PROC_BIND="${OMP_PROC_BIND:-$PROF_OMP_PROC_BIND}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
 export LLAMA_MTP_VOCAB_SHORTLIST="${LLAMA_MTP_VOCAB_SHORTLIST:-98304}"
+export LLAMA_MTP_GPU_ARGMAX="${LLAMA_MTP_GPU_ARGMAX:-1}"
 DRAFT_LM_HEAD_Q4="${DRAFT_LM_HEAD_Q4-${LLAMA_MTP_DRAFT_LM_HEAD_Q4-$PROF_DRAFT_LM_HEAD_Q4}}"
 if [[ -n "$DRAFT_LM_HEAD_Q4" && "$DRAFT_LM_HEAD_Q4" != "0" ]]; then
   export LLAMA_MTP_DRAFT_LM_HEAD_Q4="$DRAFT_LM_HEAD_Q4"

@@ -1,0 +1,181 @@
+From c3db5336e0034522fab1cb78f3f2c5c3a12a32cb Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 09:46:06 -0500
+Subject: [PATCH 34/34] hip: enable RDNA sparse FlashAttention tile and Q4_0
+ row-sparse dequant
+
+On RDNA (including RDNA 4 / gfx1201), long-context sparse decode (e.g. QSA
+with n_kv_max=2048 at 47K-233K context) previously routed to dense WMMA
+MMA_F16 and dense full-KV Q8_0/Q4_0 -> F16 dequantization, scanning all
+157K-233K KV rows per layer instead of the selected 2,048 rows (~30.5 ms/cycle
+at 157K).
+
+- Enable flash_attn_tile use_sparse device code on RDNA for DKQ/DV in
+  {128, 256} (fattn-tile.cuh).
+- Enable RDNA sparse tile selection in ggml_cuda_flash_attn_ext_tile_shall_use_sparse
+  and ggml_cuda_get_best_fattn_kernel for decode batches (Q->ne[1] <= 16,
+  n_kv >= 16384, n_kv_max <= n_kv/4, no logit softcap) when KV is unquantized
+  or has a row-sparse FP16 converter (fattn.cu).
+- Add dequantize_block_q4_0_f16_rows_cuda to ggml_get_to_fp16_rows_cuda so
+  Q4_0 KV caches (ctx-256k) also dequantize only the selected sparse rows
+  (convert.cu).
+
+Verified:
+- test-backend-ops -b ROCm0 -o FLASH_ATTN_EXT: 4489/4489 PASS
+- Gate 3 quick regression: 100% bit-exact SHAs (96602c52ea0bdc2e/ed16f9891ef8a678)
+- ctx-160k @ 157K: 42.34 -> 67.61 t/s (+59.7%, 0 HIP-Graph failures, 31,525 MiB)
+- ctx-256k @ 216K: 26.93 -> 38.90 t/s (+44.4%, 0 HIP-Graph failures, 31,928 MiB)
+- ctx-256k @ 233K needle recall: PASS at 40.50 t/s (+38.8%, 31,998 MiB, 0 swap)
+---
+ ggml/src/ggml-cuda/convert.cu     | 47 +++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/fattn-tile.cuh |  9 ++++--
+ ggml/src/ggml-cuda/fattn.cu       | 30 ++++++++++++++++++++
+ 3 files changed, 84 insertions(+), 2 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
+index 4d8bb79..032fee7 100644
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -118,6 +118,37 @@ static __global__ void dequantize_block_q4_0(const void * __restrict__ vx, dst_t
+     }
+ }
+ 
++static __global__ void dequantize_block_q4_0_f16_rows(const void * __restrict__ vx, half * __restrict__ yy,
++        const int64_t ne00, const int32_t * __restrict__ rows, const int64_t n_rows) {
++    const int64_t i01 = blockIdx.x < n_rows ? rows[blockIdx.x] : 0;
++    if (i01 < 0) {
++        return; // padding
++    }
++
++    const int64_t nb32_row = ne00 / QK4_0;
++    const int64_t tid = threadIdx.x;
++    const int64_t il  = tid / 8;
++    const int64_t ir  = tid % 8;
++    const int64_t ib_row = 8 * (int64_t) blockIdx.y + ir;
++    if (ib_row >= nb32_row) {
++        return;
++    }
++
++    const block_q4_0 * x = (const block_q4_0 *) vx + i01 * nb32_row + ib_row;
++    half * y = yy + i01 * ne00 + 32 * ib_row + 4 * il;
++
++    const float d  = __half2float(x->d);
++    const float dm = -8.0f * d;
++
++    const uint8_t * q = x->qs + 4 * il;
++
++#pragma unroll
++    for (int l = 0; l < 4; ++l) {
++        y[l +  0] = ggml_cuda_cast<half>(d * (q[l] & 0xF) + dm);
++        y[l + 16] = ggml_cuda_cast<half>(d * (q[l] >>  4) + dm);
++    }
++}
++
+ template<typename dst_t>
+ static __global__ void dequantize_block_q4_1(const void * __restrict__ vx, dst_t * __restrict__ yy, int nb32) {
+ 
+@@ -324,6 +355,19 @@ static void dequantize_row_q4_0_cuda(const void * vx, dst_t * y, const int64_t k
+     dequantize_block_q4_0<<<nb, 32, 0, stream>>>(vx, y, nb32);
+ }
+ 
++// for ne01 contiguous rows of ne00 elements, converts only the rows in rows[0..n_rows) and row 0
++static void dequantize_block_q4_0_f16_rows_cuda(const void * vx, half * y, const int64_t ne00, const int64_t ne01,
++        const int32_t * rows, const int64_t n_rows, cudaStream_t stream) {
++    const int64_t nparts     = (ne00 + 255) / 256;
++    const int64_t nparts_all = (ne00 * ne01 + 255) / 256;
++    if ((n_rows + 1) * nparts >= nparts_all || nparts > 65535 || ne00 % QK4_0 != 0) {
++        dequantize_row_q4_0_cuda(vx, y, ne00 * ne01, stream);
++        return;
++    }
++    const dim3 num_blocks(n_rows + 1, nparts, 1);
++    dequantize_block_q4_0_f16_rows<<<num_blocks, 32, 0, stream>>>(vx, y, ne00, rows, n_rows);
++}
++
+ template<typename dst_t>
+ static void dequantize_row_q4_1_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+     const int nb32 = k / 32;
+@@ -707,6 +751,9 @@ to_fp16_rows_cuda_t ggml_get_to_fp16_rows_cuda(ggml_type type) {
+     if (type == GGML_TYPE_Q8_0 && fp16_available(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {
+         return dequantize_block_q8_0_f16_rows_cuda;
+     }
++    if (type == GGML_TYPE_Q4_0) {
++        return dequantize_block_q4_0_f16_rows_cuda;
++    }
+     return nullptr;
+ }
+ 
+diff --git a/ggml/src/ggml-cuda/fattn-tile.cuh b/ggml/src/ggml-cuda/fattn-tile.cuh
+index 83eb95e..f4a3c58 100644
+--- a/ggml/src/ggml-cuda/fattn-tile.cuh
++++ b/ggml/src/ggml-cuda/fattn-tile.cuh
+@@ -744,12 +744,17 @@ static __global__ void flash_attn_tile(
+ 
+     // Skip unused kernel variants for faster compilation:
+ 
+-#ifndef GCN
++#if !defined(GCN) && !defined(RDNA)
+     if constexpr (use_sparse) {
+         NO_DEVICE_CODE;
+         return;
+     }
+-#endif // GCN
++#elif defined(RDNA)
++    if constexpr (use_sparse && !((DKQ == 128 && DV == 128) || (DKQ == 256 && DV == 256))) {
++        NO_DEVICE_CODE;
++        return;
++    }
++#endif // !defined(GCN) && !defined(RDNA)
+ 
+     static_assert(!use_sparse || (ncols1 == 1 && !bias_indexed && !use_kv_rows), "bad sparse configuration");
+ 
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 9515082..4a06fe7 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -188,6 +188,28 @@ bool ggml_cuda_flash_attn_ext_tile_shall_use_sparse(const int cc, const ggml_ten
+         }
+     }
+ 
++    if (GGML_CUDA_CC_IS_RDNA(cc)) {
++        // On RDNA (including RDNA 4 / gfx1201), sparse tile FlashAttention skips unselected KV positions
++        // and pairs with row-sparse Q8_0/Q4_0 -> F16 dequantization for long-context sparse decode (e.g. QSA).
++        // Keep prefill (Q->ne[1] > 16) on dense WMMA MMA_F16 and short contexts (n_kv < 16384) untouched.
++        float logit_softcap = 0.0f;
++        memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
++        if (logit_softcap != 0.0f || Q->ne[1] > 16 || n_kv < 16384 || n_kv_max > n_kv/4) {
++            return false;
++        }
++        const ggml_tensor * V = dst->src[2];
++        const bool kv_quantized = ggml_is_quantized(K->type) || ggml_is_quantized(V->type);
++        if (kv_quantized && (K->ne[3] != 1 ||
++                (ggml_is_quantized(K->type) && ggml_get_to_fp16_rows_cuda(K->type) == nullptr) ||
++                (ggml_is_quantized(V->type) && ggml_get_to_fp16_rows_cuda(V->type) == nullptr))) {
++            return false;
++        }
++        const int gqa_ratio = Q->ne[2] / K->ne[2];
++        if ((DKQ == 256 && DV == 256) || (DKQ == 128 && DV == 128)) {
++            return gqa_ratio >= 2 && (gqa_ratio % 2 == 0);
++        }
++    }
++
+     return false;
+ }
+ #endif // GGML_USE_HIP
+@@ -857,6 +879,14 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+         }
+     }
+ 
++#ifdef GGML_USE_HIP
++    // On RDNA, prefer the sparse tile kernel over dense WMMA/VEC for long-context sparse decode (e.g. QSA).
++    if (GGML_CUDA_CC_IS_RDNA(cc) && tile_kernel == BEST_FATTN_KERNEL_TILE && gqa_opt_applies &&
++            ggml_cuda_flash_attn_ext_tile_shall_use_sparse(cc, dst, int(K->ne[0]), int(V->ne[0]))) {
++        return BEST_FATTN_KERNEL_TILE;
++    }
++#endif // GGML_USE_HIP
++
+     // AMD WMMA is faster than the tile kernel if the wide tiles with high arithmetic intensity can be utilized.
+     if ((amd_wmma_available(cc) && gqa_opt_applies && Q->ne[0] <= 256) && Q->ne[0] != 40 && Q->ne[0] != 72 &&
+             Q->ne[1] * ncols2 > (Q->ne[0] <= 128 ? 8 : 16)) {
+-- 
+2.53.0
+

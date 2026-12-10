@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproducible bootstrap for the custom strata-disiri llama.cpp checkout (base 5e01c72 / b13119 + 30 patches).
+# Reproducible bootstrap for the custom strata-disiri llama.cpp checkout (base 5e01c72 / b13119 + 34 patches).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

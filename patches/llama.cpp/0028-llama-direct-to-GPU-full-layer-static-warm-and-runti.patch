@@ -1,7 +1,7 @@
 From f2c98f18c6d61212951c3e16e67e99faaba48695 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 02:29:52 -0500
-Subject: [PATCH 28/30] llama: direct-to-GPU full-layer static warm and runtime
+Subject: [PATCH 28/34] llama: direct-to-GPU full-layer static warm and runtime
  hot-band demotion
 
 ---

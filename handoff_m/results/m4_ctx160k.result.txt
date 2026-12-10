@@ -1,0 +1,54 @@
+{
+  "label": "m4_ctx160k",
+  "load_s": 29.65,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1298.18,
+      "predicted_n": 256,
+      "decode_tps": 94.11,
+      "draft_n": 279,
+      "draft_accepted": 185,
+      "rss_mib": 33845.6,
+      "vram_mib": 31271.9,
+      "output_sha256": "6969a1fa3a00f6ee",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1337.88,
+      "predicted_n": 256,
+      "decode_tps": 85.2,
+      "draft_n": 283,
+      "draft_accepted": 183,
+      "rss_mib": 34000.0,
+      "vram_mib": 31323.5,
+      "output_sha256": "bc1e226861dcfc05",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is a"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1184.68,
+      "predicted_n": 256,
+      "decode_tps": 78.45,
+      "draft_n": 309,
+      "draft_accepted": 177,
+      "rss_mib": 34045.2,
+      "vram_mib": 31324.1,
+      "output_sha256": "d811ea143cee9913",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: they want a technical analysis"
+    },
+    {
+      "prompt_n": 156762,
+      "prompt_tps": 824.24,
+      "predicted_n": 256,
+      "decode_tps": 67.61,
+      "draft_n": 311,
+      "draft_accepted": 177,
+      "rss_mib": 34144.3,
+      "vram_mib": 31525.0,
+      "output_sha256": "1b8341c6cbe3442e",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    }
+  ]
+}

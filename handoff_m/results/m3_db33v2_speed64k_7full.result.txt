@@ -1,0 +1,42 @@
+{
+  "label": "m3_db33v2_speed64k_7full",
+  "load_s": 30.76,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1111.72,
+      "predicted_n": 512,
+      "decode_tps": 88.22,
+      "draft_n": 604,
+      "draft_accepted": 359,
+      "rss_mib": 30781.2,
+      "vram_mib": 31925.1,
+      "output_sha256": "bccdbcc13a4b84f1",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1487.52,
+      "predicted_n": 512,
+      "decode_tps": 84.31,
+      "draft_n": 616,
+      "draft_accepted": 357,
+      "rss_mib": 30948.5,
+      "vram_mib": 31984.6,
+      "output_sha256": "ba0cd3a0ee344c05",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1248.95,
+      "predicted_n": 512,
+      "decode_tps": 63.36,
+      "draft_n": 647,
+      "draft_accepted": 348,
+      "rss_mib": 31010.9,
+      "vram_mib": 31984.2,
+      "output_sha256": "88938807c2894900",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: they want a technical analysis"
+    }
+  ]
+}

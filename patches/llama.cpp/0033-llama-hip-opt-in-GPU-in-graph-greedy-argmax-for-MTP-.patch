@@ -1,0 +1,260 @@
+From 73e8be04423f7ef02606e57fd141a0f299647bce Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 09:07:35 -0500
+Subject: [PATCH 33/34] llama/hip: opt-in GPU in-graph greedy argmax for MTP
+ draft (LLAMA_MTP_GPU_ARGMAX=1)
+
+---
+ common/speculative.cpp       | 62 +++++++++++++++++++++++-------------
+ ggml/src/ggml-cuda/argmax.cu |  7 ++--
+ src/llama-context.cpp        | 27 ++++++++++++++--
+ src/llama-graph.cpp          |  1 +
+ src/llama-graph.h            |  1 +
+ src/models/qwen4exp.cpp      | 13 ++++++++
+ 6 files changed, 84 insertions(+), 27 deletions(-)
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 0f6c6be..cdd206a 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1994,6 +1994,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     // target decode in place, and row n_batch_tgt + seq_id for the first token of seq_id, uploaded from pending_h
+     // pending_h stays on the host: process() and accept() fetch it before the next target decode overwrites the rows
+     bool    dev_rows    = false;
++    bool    gpu_argmax  = false;
+     int32_t n_batch_tgt = 0;
+     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
+ 
+@@ -2031,9 +2032,16 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             s.reset(common_sampler_init(llama_get_model(ctx_dft), sparams));
+         }
+ 
++        const char * env_gpu_argmax = std::getenv("LLAMA_MTP_GPU_ARGMAX");
++        if (env_gpu_argmax && env_gpu_argmax[0] != '\0' && std::atoi(env_gpu_argmax) != 0 &&
++                this->params.p_min <= 0.0f && !this->params.probabilistic) {
++            gpu_argmax = true;
++            LOG_INF("%s: MTP GPU in-graph greedy argmax enabled (LLAMA_MTP_GPU_ARGMAX=1, n_seq=%u)\n", __func__, n_seq);
++        }
++
+         // offload draft sampling to the backend
+         backend_chains.assign(n_seq, nullptr);
+-        if (this->params.backend_sampling) {
++        if (!gpu_argmax && this->params.backend_sampling) {
+             for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+                 llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
+                 llama_sampler_chain_add(chain, llama_sampler_init_top_k(10));
+@@ -2351,40 +2359,50 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 }
+ 
+                 auto * smpl = smpls[seq_id].get();
++                llama_token id = LLAMA_TOKEN_NULL;
++                const float * h_row = nullptr;
+ 
+-                const llama_token id_sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
+-                const float * h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
++                if (gpu_argmax && !dparams.at(seq_id).result_q) {
++                    id    = llama_get_sampled_token_ith(ctx_dft, i_last[seq_id]);
++                    h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
++                }
+ 
+-                const auto * cur_p = common_sampler_get_candidates(smpl, true);
++                if (id == LLAMA_TOKEN_NULL) {
++                    const llama_token id_sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
++                    h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
+ 
+-                for (int k = 0; k < std::min(3, (int) cur_p->size); ++k) {
+-                    SPC_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
+-                            seq_id, k, i, cur_p->data[k].id, cur_p->data[k].p,
+-                            common_token_to_piece(ctx_dft, cur_p->data[k].id).c_str());
+-                }
++                    const auto * cur_p = common_sampler_get_candidates(smpl, true);
+ 
+-                // add drafted token for each sequence
+-                const llama_token id = dparams.at(seq_id).result_q ? id_sampled : cur_p->data[0].id;
++                    for (int k = 0; k < std::min(3, (int) cur_p->size); ++k) {
++                        SPC_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
++                                seq_id, k, i, cur_p->data[k].id, cur_p->data[k].p,
++                                common_token_to_piece(ctx_dft, cur_p->data[k].id).c_str());
++                    }
+ 
+-                // only collect very high-confidence draft tokens
+-                if (cur_p->data[0].p < params.p_min) {
+-                    drafting[seq_id] = false;
+-                    n_drafting--;
++                    // add drafted token for each sequence
++                    id = dparams.at(seq_id).result_q ? id_sampled : cur_p->data[0].id;
+ 
+-                    continue;
+-                }
++                    // only collect very high-confidence draft tokens
++                    if (cur_p->data[0].p < params.p_min) {
++                        drafting[seq_id] = false;
++                        n_drafting--;
+ 
+-                common_sampler_accept(smpl, id, true);
++                        continue;
++                    }
++
++                    common_sampler_accept(smpl, id, true);
++
++                    auto & dp = dparams.at(seq_id);
++                    if (dp.result_q) {
++                        dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
++                    }
++                }
+ 
+                 auto & dp = dparams.at(seq_id);
+                 auto & result = *dp.result;
+ 
+                 result.push_back(id);
+ 
+-                if (dp.result_q) {
+-                    dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
+-                }
+-
+                 if (params.n_max <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+diff --git a/ggml/src/ggml-cuda/argmax.cu b/ggml/src/ggml-cuda/argmax.cu
+index 7ef909a..6881bb7 100644
+--- a/ggml/src/ggml-cuda/argmax.cu
++++ b/ggml/src/ggml-cuda/argmax.cu
+@@ -24,7 +24,7 @@ static __global__ void argmax_f32(const float * __restrict__ x, int32_t * __rest
+     for (int offset = WARP_SIZE/2; offset > 0; offset >>= 1) {
+         const float val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
+         const int   col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
+-        if (val > maxval) {
++        if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
+             maxval = val;
+             argmax = col;
+         }
+@@ -48,12 +48,15 @@ static __global__ void argmax_f32(const float * __restrict__ x, int32_t * __rest
+             if (lane_id < n_warps) {
+                 maxval = shared_maxval[lane_id];
+                 argmax = shared_argmax[lane_id];
++            } else {
++                maxval = -INFINITY;
++                argmax = -1;
+             }
+ #pragma unroll
+             for (int offset = WARP_SIZE/2; offset > 0; offset >>= 1) {
+                 const float val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
+                 const int   col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
+-                if (val > maxval) {
++                if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
+                     maxval = val;
+                     argmax = col;
+                 }
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 562274c..766df5a 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1568,7 +1568,7 @@ void llama_context::synchronize() {
+             return (t >= head) ? (llama_token) (tail_start + (t - head)) : t;
+         };
+ 
+-        if (!sampling.samplers.empty()) {
++        if (!sampling.samplers.empty() || sampling.sampled.has_data()) {
+             for (int32_t r = 0; r < pending_shortlist_outputs; ++r) {
+                 if (sampling.sampled.has_data() && (size_t) r < sampling.sampled.size && sampling.sampled.data[r] != LLAMA_TOKEN_NULL) {
+                     sampling.sampled.data[r] = remap_tok(sampling.sampled.data[r]);
+@@ -3195,8 +3195,15 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+ 
+         ggml_backend_sched_t cur_sched = active_sched ? active_sched : sched.get();
+ 
+-        // extract logits
+-        if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
++        // extract logits (or fast 4-byte/row GPU MTP argmax token IDs when LLAMA_MTP_GPU_ARGMAX=1)
++        if (res->t_mtp_argmax && sampling.sampled.has_data() && n_outputs > 0) {
++            ggml_backend_t backend_am = ggml_backend_sched_get_tensor_backend(cur_sched, res->t_mtp_argmax);
++            GGML_ASSERT(backend_am != nullptr);
++            GGML_ASSERT((size_t) (n_outputs_prev + n_outputs) <= sampling.sampled.size);
++            ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
++                    sampling.sampled.data + n_outputs_prev,
++                    0, (size_t) n_outputs * sizeof(llama_token));
++        } else if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
+             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(cur_sched, t_logits);
+             GGML_ASSERT(backend_res != nullptr);
+             GGML_ASSERT(logits.data != nullptr);
+@@ -3460,9 +3467,16 @@ uint32_t llama_context::output_reserve(int32_t n_outputs) {
+ 
+     // Allocate backend sampling output buffers if there are backend samplers configured.
+     const bool has_sampling = !sampling.samplers.empty();
++    static const bool env_mtp_gpu_argmax = []() -> bool {
++        const char * env = std::getenv("LLAMA_MTP_GPU_ARGMAX");
++        return env && env[0] != '\0' && std::atoi(env) != 0;
++    }();
++    const bool has_mtp_gpu_argmax = !has_sampling && cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP && env_mtp_gpu_argmax;
+     if (has_sampling) {
+         backend_float_count = 2 * n_vocab * n_outputs_max;      // logits + probs
+         backend_token_count = (1 + n_vocab) * n_outputs_max;    // sampled + candidates
++    } else if (has_mtp_gpu_argmax) {
++        backend_token_count = (size_t) n_outputs_max;           // sampled token IDs only (4B/row)
+     }
+ 
+     if (output_ids.empty()) {
+@@ -3557,6 +3571,13 @@ uint32_t llama_context::output_reserve(int32_t n_outputs) {
+         std::fill(sampling.probs_count.begin(),      sampling.probs_count.end(),      0);
+         std::fill(sampling.candidates_count.begin(), sampling.candidates_count.end(), 0);
+ 
++        std::fill_n(sampling.sampled.data, sampling.sampled.size, LLAMA_TOKEN_NULL);
++    } else if (has_mtp_gpu_argmax) {
++        sampling.logits     = {nullptr, 0};
++        sampling.probs      = {nullptr, 0};
++        sampling.sampled    = {(llama_token *) (base + offset), (size_t) n_outputs_max};
++        offset += sampling.sampled.size * sizeof(llama_token);
++        sampling.candidates = {nullptr, 0};
+         std::fill_n(sampling.sampled.data, sampling.sampled.size, LLAMA_TOKEN_NULL);
+     } else {
+         sampling.logits     = {nullptr, 0};
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 97cb493..50eaa16 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1628,6 +1628,7 @@ void llm_graph_result::reset() {
+     t_embd_pooled = nullptr;
+     t_embd_span   = nullptr;
+     t_h_nextn     = nullptr;
++    t_mtp_argmax  = nullptr;
+ 
+     shortlist_head       = 0;
+     shortlist_tail_start = 0;
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 8c61b46..39cc54f 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -1062,6 +1062,7 @@ public:
+     ggml_tensor * t_embd_pooled = nullptr;
+     ggml_tensor * t_embd_span   = nullptr; // [n_embd_out or 1, n_pooled], one row per span
+     ggml_tensor * t_h_nextn     = nullptr; // [n_embd, n_outputs] hidden state before final output norm
++    ggml_tensor * t_mtp_argmax  = nullptr; // [n_outputs] optional GPU in-graph greedy argmax for MTP draft
+ 
+     // Optional vocab shortlist mapping for MTP draft logits:
+     // shortlist row j < shortlist_head -> token j; j >= shortlist_head -> shortlist_tail_start + (j - shortlist_head).
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index f002924..6cf1ca5 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -814,6 +814,19 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     }
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
++
++    // Optional GPU-side in-graph greedy argmax for MTP draft (env: LLAMA_MTP_GPU_ARGMAX=1):
++    // avoids copying 394 KB logits D2H and CPU top-k sorting on every draft step.
++    static const bool mtp_gpu_argmax = []() -> bool {
++        const char * env = std::getenv("LLAMA_MTP_GPU_ARGMAX");
++        return env && env[0] != '\0' && std::atoi(env) != 0;
++    }();
++    if (mtp_gpu_argmax && !cparams.training) {
++        ggml_tensor * am = ggml_argmax(ctx0, cur);
++        ggml_set_name(am, "mtp_gpu_argmax");
++        ggml_build_forward_expand(gf, am);
++        res->t_mtp_argmax = am;
++    }
+ }
+ 
+ std::pair<ggml_tensor *, ggml_tensor *> llama_model_qwen4exp::graph::build_qkvz(
+-- 
+2.53.0
+

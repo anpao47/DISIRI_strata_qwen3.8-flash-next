@@ -1,9 +1,9 @@
 {
   "created_at": "2026-12-10T08:24:00-05:00",
-  "updated_at": "2026-12-10T08:24:00-05:00",
+  "updated_at": "2026-12-10T10:15:00-05:00",
   "track": "M",
-  "status": "ready",
-  "title": "Breaking 125-145+ t/s 2x64K Multi-Agent, 95-102+ t/s Sustained Single-User Decode, Deep HIP Fusions & GPU Draft Argmax, Offline DB33-v2 Non-Uniform Repack, and 160K-256K FlashAttention Acceleration",
+  "status": "complete",
+  "title": "RDNA4 n=10 Fast-Path Unlock, Deep HIP Fusions & GPU Draft Argmax, DB33-v2 Ablation, and 160K-256K Sparse FlashAttention Acceleration",
   "host": "DISIRI",
   "hardware": {
     "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
@@ -18,102 +18,103 @@
     "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
     "project_base_commit": "491c87c",
     "project_base_tag": "track-l-95tps-q81-rebalance",
+    "project_final_tag": "track-m-100tps-n10-fusions",
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "29375f2",
     "llama_cpp_base_tag": "strata-disiri-track-l",
+    "llama_cpp_final_commit": "c3db533",
+    "llama_cpp_final_tag": "strata-disiri-track-m",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 30
+    "base_patch_count": 30,
+    "final_patch_count": 34,
+    "track_m_commits": [
+      "360e317",
+      "8f32731",
+      "73e8be0",
+      "c3db533"
+    ]
   },
-  "track_l_baselines": {
+  "track_m_results": {
     "speed_64k": {
       "static_warm_spec": "0:341,47:341,2:341,1:341",
       "draft_max": 4,
       "draft_lm_head_q4": "q4_0",
-      "splits": "90/134",
-      "pp_tps": [1280.88, 1540.86, 1278.37],
-      "tg_512g_tps": [87.91, 84.41, 67.02],
-      "tg_256g_tps": [89.52, 84.89, 73.13],
-      "tg_dmax3_warm3_512g_tps": [90.64, 77.56, 66.32],
-      "eval_prod_6task_avg_tg_tps": 78.13,
-      "eval_prod_6task_peak_tg_tps": 80.23,
-      "coding_3prompt_avg_tg_tps": 83.25,
-      "coding_3prompt_peak_tg_tps": 95.38,
-      "cache_ram_3072_warm_ttft_s": [1.79, 1.87, 1.87],
-      "cache_ram_3072_peak_rss_gib": 32.72,
-      "peak_vram_mib": 32158.2,
-      "host_rss_gib": 31.41
+      "gpu_argmax": 1,
+      "pp_tps": [1309.61, 1582.39, 1307.03],
+      "tg_512g_tps": [89.84, 85.79, 80.12],
+      "tg_256g_tps": [91.45, 86.49, 88.07],
+      "eval_prod_6task_avg_tg_tps": 79.19,
+      "eval_prod_6task_peak_tg_tps": 81.46,
+      "coding_3prompt_avg_tg_tps": 84.64,
+      "coding_3prompt_peak_tg_tps": 96.91,
+      "cache_ram_3072_warm_ttft_s": [1.75, 1.80, 2.34],
+      "cache_ram_3072_peak_rss_gib": 35.36,
+      "cache_ram_3072_swap_delta_kib": 0,
+      "peak_vram_mib": 32157.9,
+      "host_rss_gib": 33.46
     },
     "dual_2x64k": {
       "static_warm_spec": "0:341,47:341,22:100",
       "draft_max": 3,
       "draft_kv_type": "q8_0",
       "omp_proc_bind": "spread",
-      "concurrent_512g_sum_decode_tps": 109.81,
-      "concurrent_512g_wall_tps": 64.24,
-      "concurrent_256g_sum_decode_tps": 107.66,
-      "single_slot_fresh_512g_tg_tps": 81.26,
-      "single_slot_fresh_256g_tg_tps": 84.32,
-      "parked_33k_retention": "33645/33664 (99.94%)",
-      "peak_vram_mib": 32226.6,
+      "gpu_argmax": 1,
+      "concurrent_512g_sum_decode_tps": 112.12,
+      "concurrent_512g_wall_tps": 65.59,
+      "concurrent_256g_sum_decode_tps": 111.21,
+      "dmax4_n10_unlocked_sum_decode_tps": [101.84, 106.14],
+      "single_slot_fresh_512g_tg_tps": 82.74,
+      "single_slot_fresh_256g_tg_tps": 87.09,
+      "parked_33k_reuse_tg_tps": [77.36, 78.13],
+      "parked_33k_retention": "33645/33649 (99.99%)",
+      "peak_vram_mib": 32227.4,
       "host_rss_gib": 33.44
     },
     "ctx_160k": {
       "draft_max": 4,
       "draft_lm_head_q4": "q4_0",
-      "pp_tps": [1269.40, 1302.52, 1161.20, 811.99],
-      "tg_256g_tps": [92.15, 83.46, 70.48, 42.34],
-      "peak_vram_mib": 31525.8,
-      "host_rss_gib": 34.14
+      "gpu_argmax": 1,
+      "pp_tps": [1298.18, 1337.88, 1184.68, 824.24],
+      "tg_256g_tps": [94.11, 85.20, 78.45, 67.61],
+      "peak_vram_mib": 31525.0,
+      "host_rss_gib": 33.34
     },
     "ctx_256k": {
       "draft_max": 3,
-      "pp_216k_tps": 699.59,
-      "tg_216k_tps": 26.93,
+      "gpu_argmax": 1,
+      "pp_216k_tps": 707.53,
+      "tg_216k_tps": 38.90,
+      "vram_216k_mib": 31928.0,
       "needle_233k_pass": true,
-      "needle_233k_pp_tps": 663.39,
-      "needle_233k_tg_tps": 29.17,
-      "needle_233k_peak_vram_mib": 31993.9,
-      "eval_prod_6task_avg_tg_tps": 68.02,
+      "needle_233k_pp_tps": 671.49,
+      "needle_233k_tg_tps": 40.50,
+      "needle_233k_peak_vram_mib": 31997.8,
+      "needle_233k_swap_delta_kib": 0,
+      "eval_prod_6task_avg_tg_tps": 69.03,
+      "eval_prod_6task_peak_tg_tps": 72.25,
       "host_rss_gib": 33.35
     },
-    "verify_3gate_golden_shas": {
-      "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
-      "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
-      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+    "verification": {
+      "test_moe_cache_ops": "14/14 PASS",
+      "test_backend_ops_rocm0": "9229/9229 PASS",
+      "test_backend_ops_cpu": "1536/1536 PASS",
+      "hip_graph_debug_failures": 0,
+      "verify_3gate": {
+        "gate1_control_d_n3": {"sha": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "tg_tps": [72.32, 79.57], "rss_gib": 33.58, "pass": true},
+        "gate2_control_p_n3": {"sha": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "tg_tps": [74.21, 77.31], "rss_gib": 34.93, "pass": true},
+        "gate3_db33_blend50_n3": {"sha": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "pp_tps": [1305.1, 1585.4], "tg_tps": [79.37, 76.63], "rss_gib": 33.24, "zc": 570, "pass": true}
+      },
+      "systemd_smoke": {"content": "TRACK_M_SMOKE_OK", "ready_s": 27.9, "tg_tps": 71.36, "vram_mib": 31977.9, "rss_gib": 30.52, "post_stop": "inactive"}
     }
   },
   "ordered_tasks": [
-    {
-      "id": "m0",
-      "title": "Confirm clean host, verify Track L quick gate on 29375f2, and capture fresh post-Track-L rocprofv3 traces (speed-64k, dual-2x64k d3/d4, ctx-160k)",
-      "status": "pending"
-    },
-    {
-      "id": "m1",
-      "title": "Unlock n=9..10 on RDNA4 (mul_mat_vec_q_moe, mmq-few, mmvf) to enable draft_max=4 on dual-2x64k without falling off fast paths",
-      "status": "pending"
-    },
-    {
-      "id": "m2",
-      "title": "Deep HIP fusions (mmvq<4,5> gate+up+swiglu, unary_bcast0_mul fix, fused hot+cold+moe_weighted_reduction+shexp, ssm_alpha/beta) and GPU-side MTP draft argmax",
-      "status": "pending"
-    },
-    {
-      "id": "m3",
-      "title": "Offline non-uniform DB33-v2 repack via pack_dual_band.py --per-layer-hot (and optional cold-tail IQ2_XXS/IQ2_XS compression gated on KLD & disk)",
-      "status": "pending"
-    },
-    {
-      "id": "m4",
-      "title": "Long-context 160K-256K QSA FlashAttention acceleration (eliminate redundant dequantize_block_q8_0_f16 & tune RDNA4 flash_attn_tile split-K)",
-      "status": "pending"
-    },
-    {
-      "id": "m5",
-      "title": "Validate all 4 profiles, deploy services/scripts, sync patches, pass unit tests + full 3-gate verify + live smoke test, write FINAL_REPORT_M.md, tag & push",
-      "status": "pending"
-    }
+    {"id": "m0", "title": "Confirm clean host, verify Track L quick gate on 29375f2, and capture fresh post-Track-L rocprofv3 traces (speed-64k, dual-2x64k d3/d4, ctx-160k)", "status": "done"},
+    {"id": "m1", "title": "Unlock n=9..10 on RDNA4 (mul_mat_vec_q_moe, mmq-few, mmvf) to enable draft_max=4 on dual-2x64k without falling off fast paths", "status": "done", "commit": "360e317"},
+    {"id": "m2", "title": "Deep HIP fusions (mmvq<4,5> gate+up+swiglu, unary_bcast0_mul fix, fused hot+cold+moe_weighted_reduction+shexp, ssm_alpha/beta) and GPU-side MTP draft argmax", "status": "done", "commits": ["8f32731", "73e8be0"]},
+    {"id": "m3", "title": "Offline non-uniform DB33-v2 repack via pack_dual_band.py --per-layer-hot (evaluated and rejected empirically vs DB33-Blend50; disk restored)", "status": "done", "outcome": "rejected_empirical"},
+    {"id": "m4", "title": "Long-context 160K-256K QSA FlashAttention acceleration (RDNA sparse flash_attn_tile + Q4_0 row-sparse FP16 dequant)", "status": "done", "commit": "c3db533"},
+    {"id": "m5", "title": "Validate all 4 profiles, deploy services/scripts, sync patches, pass unit tests + full 3-gate verify + live smoke test, write FINAL_REPORT_M.md, tag & push", "status": "done"}
   ]
 }
