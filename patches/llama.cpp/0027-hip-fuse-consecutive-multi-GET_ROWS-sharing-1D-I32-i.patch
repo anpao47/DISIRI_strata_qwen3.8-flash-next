@@ -1,7 +1,7 @@
 From 7e3a014405714898bdcaa6995c6cf39923b65246 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 02:08:59 -0500
-Subject: [PATCH 27/38] hip: fuse consecutive multi-GET_ROWS sharing 1D I32
+Subject: [PATCH 27/42] hip: fuse consecutive multi-GET_ROWS sharing 1D I32
  indices and tune RDNA4 Q6_K n=5 mmq-few
 
 Fuses 2-3 consecutive GET_ROWS sharing a 1D contiguous I32 index tensor

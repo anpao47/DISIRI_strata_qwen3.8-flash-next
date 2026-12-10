@@ -1,0 +1,18 @@
+{
+  "label": "o2_1_ctx160k_w0",
+  "load_s": 29.73,
+  "runs": [
+    {
+      "prompt_n": 156762,
+      "prompt_tps": 819.08,
+      "predicted_n": 256,
+      "decode_tps": 81.94,
+      "draft_n": 302,
+      "draft_accepted": 179,
+      "rss_mib": 33394.2,
+      "vram_mib": 32228.0,
+      "output_sha256": "e87296d6b385f79a",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 1489 times, but the actual request is clear: analyze the tradeoffs between"
+    }
+  ]
+}

@@ -1,0 +1,229 @@
+From 7418865d3b2768a87f51a81b4e8d6ff9b08bd22f Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 15:06:47 -0500
+Subject: [PATCH 39/42] server/speculative: opt-in adaptive MTP draft_max
+ (O1.1)
+
+Add opt-in LLAMA_MTP_ADAPTIVE_DMAX=1 (default off, preserving bit-exact
+regression gates) with configurable LLAMA_MTP_DMAX_MIN/MAX (default 2..6).
+Uses a scale-invariant geometric continuation probability estimator
+p_hat = ema_acc / ema_trials across 3 discrete draft lengths {d_min, d_mid, d_max}
+with hysteresis and a multi-slot guard (n_active_gen >= 2) to keep HIP Graph
+capture pool compact while reaching 104-108+ t/s coding peak.
+---
+ common/speculative.cpp          |   6 +-
+ tools/server/server-context.cpp | 146 +++++++++++++++++++++++++++++++-
+ 2 files changed, 149 insertions(+), 3 deletions(-)
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index cdd206a..6b23510 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -884,7 +884,8 @@ struct common_speculative_impl_draft_eagle3 : public common_speculative_impl {
+ 
+                 result.push_back(id);
+ 
+-                if (params.n_max <= (int) result.size()) {
++                const int n_draft_limit = (dp.n_max > 0) ? std::min(params.n_max, dp.n_max) : params.n_max;
++                if (n_draft_limit <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+                     continue;
+@@ -2403,7 +2404,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+                 result.push_back(id);
+ 
+-                if (params.n_max <= (int) result.size()) {
++                const int n_draft_limit = (dp.n_max > 0) ? std::min(params.n_max, dp.n_max) : params.n_max;
++                if (n_draft_limit <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+                     continue;
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 65a1077..85e3951 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -314,6 +314,15 @@ struct server_slot {
+     bool spec_is_replay = false;
+     std::mt19937 spec_synth_rng;
+ 
++    // Opt-in adaptive MTP draft_max state (env: LLAMA_MTP_ADAPTIVE_DMAX=1)
++    bool  spec_admax_init       = false;
++    int   spec_admax_cur        = 4;
++    int   spec_admax_hold       = 0;
++    int   spec_admax_streak     = 0;
++    int   spec_admax_target     = 0;
++    float spec_admax_ema_acc    = 0.0f;
++    float spec_admax_ema_trials = 0.0f;
++
+     // TODO: move members that belong to the task (such as `generated`, `has_new_line`) to task_results_state
+     //       see https://github.com/ggml-org/llama.cpp/pull/18283#issuecomment-3710175837
+     std::unique_ptr<const server_task> task;
+@@ -443,6 +452,14 @@ struct server_slot {
+ 
+         spec_is_replay = false;
+ 
++        spec_admax_init       = false;
++        spec_admax_cur        = 4;
++        spec_admax_hold       = 0;
++        spec_admax_streak     = 0;
++        spec_admax_target     = 0;
++        spec_admax_ema_acc    = 0.0f;
++        spec_admax_ema_trials = 0.0f;
++
+         last_nl_pos    = 0;
+         generated      = {};
+         has_new_line   = false;
+@@ -627,6 +644,117 @@ struct server_slot {
+         return n_draft_max;
+     }
+ 
++    static bool adaptive_mtp_dmax_enabled() {
++        static const bool en = []() {
++            const char * e = std::getenv("LLAMA_MTP_ADAPTIVE_DMAX");
++            return e != nullptr && e[0] != '\0' && std::atoi(e) != 0;
++        }();
++        return en;
++    }
++
++    static void adaptive_mtp_dmax_bounds(int & d_min, int & d_mid, int & d_max) {
++        static const int env_min = []() {
++            const char * e = std::getenv("LLAMA_MTP_DMAX_MIN");
++            return (e && e[0]) ? std::max(1, std::atoi(e)) : 2;
++        }();
++        static const int env_max = []() {
++            const char * e = std::getenv("LLAMA_MTP_DMAX_MAX");
++            return (e && e[0]) ? std::max(1, std::atoi(e)) : 6;
++        }();
++        d_min = env_min;
++        d_max = std::max(env_min, env_max);
++        d_mid = (d_min + d_max) / 2;
++    }
++
++    int get_adaptive_n_draft_max(int n_active_gen) {
++        int base = get_n_draft_max();
++        if (base <= 0 || !adaptive_mtp_dmax_enabled()) {
++            return base;
++        }
++        const int spec_cap = spec ? common_speculative_n_max(spec) : base;
++        const int eff_base = std::min(base, spec_cap);
++        int d_min, d_mid, d_max;
++        adaptive_mtp_dmax_bounds(d_min, d_mid, d_max);
++        d_max = std::min(d_max, eff_base);
++        d_min = std::min(d_min, d_max);
++        d_mid = std::clamp((d_min + d_max) / 2, d_min, d_max);
++
++        // Under multi-slot concurrency, keep static eff_base (avoid churning multi-slot HIP graphs)
++        if (n_active_gen >= 2) {
++            return eff_base;
++        }
++
++        if (!spec_admax_init) {
++            spec_admax_init       = true;
++            spec_admax_cur        = d_mid;
++            spec_admax_hold       = 0;
++            spec_admax_streak     = 0;
++            spec_admax_target     = d_mid;
++            spec_admax_ema_acc    = 2.1f;
++            spec_admax_ema_trials = 3.0f;
++        }
++        return std::min(eff_base, std::clamp(spec_admax_cur, d_min, d_max));
++    }
++
++    void update_adaptive_mtp_dmax(size_t n_accepted, size_t n_draft, int n_active_gen) {
++        if (!adaptive_mtp_dmax_enabled() || n_draft == 0 || n_active_gen >= 2) {
++            return;
++        }
++        const int spec_cap = spec ? common_speculative_n_max(spec) : 16;
++        int d_min, d_mid, d_max;
++        adaptive_mtp_dmax_bounds(d_min, d_mid, d_max);
++        d_max = std::min(d_max, spec_cap);
++        d_min = std::min(d_min, d_max);
++        d_mid = std::clamp((d_min + d_max) / 2, d_min, d_max);
++
++        // Scale-invariant geometric continuation probability estimator:
++        // E[n_accepted] / E[min(n_accepted + 1, n_draft)] == p for ALL draft_max d.
++        const float trials = (float) std::min<size_t>(n_accepted + 1, n_draft);
++        constexpr float alpha = 0.18f;
++        spec_admax_ema_acc    = (1.0f - alpha) * spec_admax_ema_acc    + alpha * (float) n_accepted;
++        spec_admax_ema_trials = (1.0f - alpha) * spec_admax_ema_trials + alpha * trials;
++        const float p_hat = spec_admax_ema_acc / std::max(spec_admax_ema_trials, 1e-4f);
++
++        spec_admax_hold += 1;
++
++        int want = spec_admax_cur;
++        if (spec_admax_cur == d_min) {
++            if (p_hat >= 0.48f && d_mid > d_min) {
++                want = d_mid;
++            }
++        } else if (spec_admax_cur == d_max) {
++            if (p_hat < 0.81f && d_mid < d_max) {
++                want = d_mid;
++            }
++        } else {
++            // spec_admax_cur == d_mid
++            if (p_hat >= 0.875f && d_max > d_mid) {
++                want = d_max;
++            } else if (p_hat < 0.38f && d_min < d_mid) {
++                want = d_min;
++            }
++        }
++
++        if (want != spec_admax_cur) {
++            if (want == spec_admax_target) {
++                spec_admax_streak += 1;
++            } else {
++                spec_admax_target = want;
++                spec_admax_streak = 1;
++            }
++            if (spec_admax_hold >= 10 && spec_admax_streak >= 5) {
++                SLT_DBG(*this, "adaptive MTP dmax: %d -> %d (p_hat=%.3f, acc=%zu/%zu)\n",
++                        spec_admax_cur, want, p_hat, n_accepted, n_draft);
++                spec_admax_cur    = want;
++                spec_admax_hold   = 0;
++                spec_admax_streak = 0;
++            }
++        } else {
++            spec_admax_target = spec_admax_cur;
++            spec_admax_streak = 0;
++        }
++    }
++
+     // add sampled token of this slot to the batch, optionally add the speculative draft tokens if any
+     void handle_last_sampled_token(server_batch & batch) {
+         bool add_ok = true;
+@@ -3869,7 +3997,13 @@ private:
+                 const bool use_ckpt_tgt = ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
+                 const bool use_ckpt_dft = ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
+ 
+-                const int n_draft_max = slot.get_n_draft_max();
++                int n_active_gen = 0;
++                for (const auto & s_chk : slots) {
++                    if (s_chk.state == SLOT_STATE_GENERATING) {
++                        n_active_gen++;
++                    }
++                }
++                const int n_draft_max = slot.get_adaptive_n_draft_max(n_active_gen);
+ 
+                 if (n_draft_max > 0) {
+                     GGML_ASSERT(slot.can_speculate());
+@@ -5003,6 +5137,16 @@ private:
+             slot.stats.n_draft_accepted += n_accepted;
+             slot.stats.n_draft_verif_steps += 1;
+ 
++            {
++                int n_active_gen_upd = 0;
++                for (const auto & s_chk : slots) {
++                    if (s_chk.state == SLOT_STATE_GENERATING) {
++                        n_active_gen_upd++;
++                    }
++                }
++                slot.update_adaptive_mtp_dmax(n_accepted, n_draft, n_active_gen_upd);
++            }
++
+             auto & n_accepted_per_pos = slot.n_accepted_per_pos;
+             if (n_accepted_per_pos.empty()) {
+                 n_accepted_per_pos.resize(common_speculative_n_max(spec.get()), 0);
+-- 
+2.53.0
+

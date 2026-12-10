@@ -1,0 +1,131 @@
+From 76d7745e67d57ff4ec8247dffb41279e14151032 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 15:44:00 -0500
+Subject: [PATCH 42/42] llama/ggml-cuda: multi-stream MTP draft KV window and
+ sparse FA row-dequant (O2.2)
+
+- Allow LLAMA_MTP_DRAFT_KV_WINDOW when n_stream > 1 for single-sequence
+  draft ubatches (ubatch.n_seqs_unq == 1), indexing v_cells[seq_to_stream[seq_id]]
+  so multi-slot --no-kv-unified profiles (dual-2x128k, quad-4x32k) get fast
+  windowed MTP drafting without cross-slot contamination.
+- Extend RDNA sparse FlashAttention to_fp16_rows to multi-stream KV caches
+  (K->ne[3] == mask->ne[3]) by running row-sparse Q4_0/Q8_0 -> F16 dequant
+  per stream, unlocking sparse decode on dual-2x128k at 100K+ depth
+  (105.43 t/s combined 2-slot decode, 73.38 t/s @ 101K depth, 100% retention,
+  31605 MiB VRAM, 0 swap, 0 graph failures).
+---
+ ggml/src/ggml-cuda/fattn-common.cuh | 27 ++++++++++++++++++++++-----
+ ggml/src/ggml-cuda/fattn.cu         |  2 +-
+ src/llama-graph.cpp                 |  3 ++-
+ src/llama-kv-cache.cpp              |  5 +++--
+ 4 files changed, 28 insertions(+), 9 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
+index a6513b2..7445b3a 100644
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1399,11 +1399,19 @@ void launch_fattn(
+         GGML_ASSERT(f16_extra.K != 0);
+         half * K_f16 = (half *) f16_extra.K;
+         if (ggml_is_contiguously_allocated(K)) {
+-            // the row lists index one K/V stream: with several streams (separate slots) convert all of it
+-            const to_fp16_rows_cuda_t to_fp16_rows = rows && (kv_rows || K->ne[3] == 1) && nb12*bs == K->ne[0]*ts && nb11 == K->ne[2]*nb12 ?
++            const bool sparse_multi_stream = use_sparse && K->ne[3] > 1 && K->ne[3] == mask->ne[3] && (nb13 % ts == 0);
++            const to_fp16_rows_cuda_t to_fp16_rows = rows && (kv_rows || K->ne[3] == 1 || sparse_multi_stream) && nb12*bs == K->ne[0]*ts && nb11 == K->ne[2]*nb12 ?
+                 ggml_get_to_fp16_rows_cuda(K->type) : nullptr;
+             if (to_fp16_rows) {
+-                to_fp16_rows(K_data, K_f16, K->ne[0]*K->ne[2], K->ne[1], rows, n_rows, main_stream);
++                if (sparse_multi_stream) {
++                    const int64_t n_rows_s = n_rows / K->ne[3];
++                    const size_t  f16_s    = (nb13 / ts) * bs;
++                    for (int64_t s = 0; s < K->ne[3]; ++s) {
++                        to_fp16_rows(K_data + s*nb13, K_f16 + s*f16_s, K->ne[0]*K->ne[2], K->ne[1], rows + s*n_rows_s, n_rows_s, main_stream);
++                    }
++                } else {
++                    to_fp16_rows(K_data, K_f16, K->ne[0]*K->ne[2], K->ne[1], rows, n_rows, main_stream);
++                }
+             } else {
+                 to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(K->type);
+                 to_fp16(K_data, K_f16, ggml_nelements(K), main_stream);
+@@ -1440,10 +1448,19 @@ void launch_fattn(
+             GGML_ASSERT(f16_extra.V != 0);
+             half * V_f16 = (half *) f16_extra.V;
+             if (ggml_is_contiguously_allocated(V)) {
+-                const to_fp16_rows_cuda_t to_fp16_rows = rows && (kv_rows || V->ne[3] == 1) && nb22*bs == V->ne[0]*ts && nb21 == V->ne[2]*nb22 ?
++                const bool sparse_multi_stream = use_sparse && V->ne[3] > 1 && V->ne[3] == mask->ne[3] && (nb23 % ts == 0);
++                const to_fp16_rows_cuda_t to_fp16_rows = rows && (kv_rows || V->ne[3] == 1 || sparse_multi_stream) && nb22*bs == V->ne[0]*ts && nb21 == V->ne[2]*nb22 ?
+                     ggml_get_to_fp16_rows_cuda(V->type) : nullptr;
+                 if (to_fp16_rows) {
+-                    to_fp16_rows(V_data, V_f16, V->ne[0]*V->ne[2], V->ne[1], rows, n_rows, main_stream);
++                    if (sparse_multi_stream) {
++                        const int64_t n_rows_s = n_rows / V->ne[3];
++                        const size_t  f16_s    = (nb23 / ts) * bs;
++                        for (int64_t s = 0; s < V->ne[3]; ++s) {
++                            to_fp16_rows(V_data + s*nb23, V_f16 + s*f16_s, V->ne[0]*V->ne[2], V->ne[1], rows + s*n_rows_s, n_rows_s, main_stream);
++                        }
++                    } else {
++                        to_fp16_rows(V_data, V_f16, V->ne[0]*V->ne[2], V->ne[1], rows, n_rows, main_stream);
++                    }
+                 } else {
+                     to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(V->type);
+                     to_fp16(V_data, V_f16, ggml_nelements(V), main_stream);
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 07b65d2..b300a7b 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -452,7 +452,7 @@ bool ggml_cuda_flash_attn_ext_tile_shall_use_sparse(const int cc, const ggml_ten
+         }
+         const ggml_tensor * V = dst->src[2];
+         const bool kv_quantized = ggml_is_quantized(K->type) || ggml_is_quantized(V->type);
+-        if (kv_quantized && (K->ne[3] != 1 ||
++        if (kv_quantized && ((K->ne[3] != 1 && K->ne[3] != mask->ne[3]) ||
+                 (ggml_is_quantized(K->type) && ggml_get_to_fp16_rows_cuda(K->type) == nullptr) ||
+                 (ggml_is_quantized(V->type) && ggml_get_to_fp16_rows_cuda(V->type) == nullptr))) {
+             return false;
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 48dac49..2c89e6d 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -742,7 +742,8 @@ void llm_graph_input_attn_no_cache::set_input(const llama_ubatch * ubatch) {
+ }
+ 
+ bool llm_graph_input_attn_kv::enable_kv_window(ggml_context * ctx, const llama_ubatch & ubatch, int64_t n_sinks, int64_t n_window) {
+-    if (n_window <= 0 || !cparams.flash_attn || !cparams.causal_attn || mctx == nullptr || mctx->get_n_stream() != 1) {
++    if (n_window <= 0 || !cparams.flash_attn || !cparams.causal_attn || mctx == nullptr ||
++            (mctx->get_n_stream() != 1 && ubatch.n_seqs_unq != 1)) {
+         return false;
+     }
+ 
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 201de03..5fc7bbf 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -2001,7 +2001,7 @@ void llama_kv_cache::set_input_attn_mask_window(
+     GGML_ASSERT(attn_mask.raw  && attn_mask.raw->buffer);
+     GGML_ASSERT(ggml_backend_buffer_is_host(attn_mask.rows->buffer));
+     GGML_ASSERT(ggml_backend_buffer_is_host(attn_mask.raw->buffer));
+-    GGML_ASSERT(n_stream == 1);
++    GGML_ASSERT(n_stream == 1 || ubatch->n_seqs_unq == 1);
+ 
+     const int64_t n_rows   = attn_mask.rows->ne[0];
+     const int64_t n_slices = attn_mask.rows->ne[1];
+@@ -2011,7 +2011,6 @@ void llama_kv_cache::set_input_attn_mask_window(
+     GGML_ASSERT(ubatch->n_tokens == n_slices);
+     GGML_ASSERT(attn_mask.raw->type == GGML_TYPE_F16);
+ 
+-    const auto & cells = v_cells[0];
+     int32_t     * rows_out = (int32_t *) attn_mask.rows->data;
+     ggml_fp16_t * mask_out = (ggml_fp16_t *) attn_mask.raw->data;
+     const ggml_fp16_t f_zero = ggml_fp32_to_fp16(0.0f);
+@@ -2020,6 +2019,8 @@ void llama_kv_cache::set_input_attn_mask_window(
+     for (int64_t s = 0; s < n_slices; ++s) {
+         const llama_pos    pos_q  = ubatch->pos[s];
+         const llama_seq_id seq_id = ubatch->seq_id[s][0];
++        const uint32_t     strm   = (n_stream == 1) ? 0 : seq_to_stream[seq_id];
++        const auto & cells = v_cells[strm];
+         const auto & sp = cells.seq_pos_get(seq_id);
+ 
+         int32_t     * r_dst = rows_out + s * n_rows;
+-- 
+2.53.0
+

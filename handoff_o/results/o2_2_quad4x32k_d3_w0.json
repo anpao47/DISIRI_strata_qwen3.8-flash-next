@@ -1,0 +1,88 @@
+{
+  "slots": 4,
+  "phase1_park_slot0": {
+    "slot_id": 0,
+    "prompt_n": 25289,
+    "cache_n": 0,
+    "predicted_n": 64,
+    "prompt_per_second": 1432.53,
+    "predicted_per_second": 70.73,
+    "draft_n": 66,
+    "draft_n_accepted": 40,
+    "wall_s": 18.552
+  },
+  "phase1_fresh_slot1": {
+    "slot_id": 1,
+    "prompt_n": 4237,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 1365.34,
+    "predicted_per_second": 78.44,
+    "draft_n": 549,
+    "draft_n_accepted": 327,
+    "wall_s": 9.62
+  },
+  "phase1_reuse_slot0": {
+    "slot_id": 0,
+    "prompt_n": 19,
+    "cache_n": 25285,
+    "predicted_n": 128,
+    "prompt_per_second": 110.71,
+    "predicted_per_second": 75.68,
+    "draft_n": 126,
+    "draft_n_accepted": 85,
+    "wall_s": 1.856
+  },
+  "phase1_retention_pct": 99.98,
+  "phase2_concurrent_slot0": {
+    "slot_id": 0,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 768.46,
+    "predicted_per_second": 25.01,
+    "draft_n": 554,
+    "draft_n_accepted": 326,
+    "wall_s": 26.094
+  },
+  "phase2_concurrent_slot1": {
+    "slot_id": 1,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 581.97,
+    "predicted_per_second": 29.63,
+    "draft_n": 539,
+    "draft_n_accepted": 330,
+    "wall_s": 25.939
+  },
+  "phase2_concurrent_slot2": {
+    "slot_id": 2,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 541.63,
+    "predicted_per_second": 36.77,
+    "draft_n": 540,
+    "draft_n_accepted": 331,
+    "wall_s": 26.094
+  },
+  "phase2_concurrent_slot3": {
+    "slot_id": 3,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 793.73,
+    "predicted_per_second": 38.62,
+    "draft_n": 520,
+    "draft_n_accepted": 337,
+    "wall_s": 25.723
+  },
+  "phase2_wall_s": 26.096,
+  "phase2_aggregate_wall_tps": 78.48,
+  "phase2_sum_slot_decode_tps": 130.03,
+  "vram_used_mib": 32305.8,
+  "server_rss_gib": 33.48,
+  "swap_start_mib": 1555.9,
+  "swap_end_mib": 1555.9
+}

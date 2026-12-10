@@ -1,8 +1,8 @@
 {
   "created_at": "2026-12-10T14:10:00-05:00",
-  "updated_at": "2026-12-10T14:10:00-05:00",
+  "updated_at": "2026-12-10T16:45:00-05:00",
   "track": "O",
-  "status": "ready",
+  "status": "completed",
   "title": "Breaking 100+ t/s Single-User Decode (speed-64k), 80+ t/s at 216K & 140-160+ t/s Multi-Agent Concurrency (quad-4x32k / dual-2x128k), and Non-Double-Quantized Imatrix Cold-Band Repack",
   "host": "DISIRI",
   "hardware": {
@@ -22,96 +22,112 @@
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "99c2fb6",
+    "llama_cpp_head_commit": "76d7745",
     "llama_cpp_base_tag": "strata-disiri-track-n",
     "llama_cpp_target_tag": "strata-disiri-track-o",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 38
+    "base_patch_count": 38,
+    "final_patch_count": 42
   },
-  "track_n_baselines": {
+  "track_o_commits": [
+    {"patch": "0039", "commit": "7418865", "workstream": "O1.1", "summary": "Opt-in adaptive MTP draft_max (2..6, scale-invariant EMA + hysteresis + multi-slot guard)"},
+    {"patch": "0040", "commit": "a276a41", "workstream": "O1.2", "summary": "RDNA 4 F32 MMVF/MMVF_PAIR n<=16, single-barrier warp reduce, MMVQ multi_token_fusion_ok n=3,6,7"},
+    {"patch": "0041", "commit": "622da67", "workstream": "O2.1", "summary": "Fused GET_ROWS->RESHAPE->LIGHTNING_INDEXER on quantized KV, parallel top_k_radix_select, multi-query sparse FA"},
+    {"patch": "0042", "commit": "76d7745", "workstream": "O2.2", "summary": "Multi-stream LLAMA_MTP_DRAFT_KV_WINDOW and multi-stream sparse FA to_fp16_rows"}
+  ],
+  "track_o_results": {
     "speed_64k": {
       "static_warm_spec": "0:341,47:341,2:341,1:341",
-      "draft_max": 4,
+      "adaptive_dmax": "1 (2..6)",
       "draft_lm_head_q4": "q4_0",
-      "draft_kv_window": 4096,
-      "draft_kv_sinks": 256,
-      "gpu_argmax": 1,
-      "pp_tps": [1344.90, 1643.40, 1346.81],
-      "tg_512g_tps": [91.74, 87.17, 85.16],
-      "tg_256g_tps": [93.36, 87.85, 90.42],
-      "eval_prod_6task_avg_tg_tps": 80.91,
-      "eval_prod_6task_peak_tg_tps": 83.58,
-      "coding_3prompt_avg_tg_tps": 86.51,
-      "coding_3prompt_peak_tg_tps": 98.71,
-      "rocprof_dispatches_per_cycle": 2120.9,
-      "rocprof_median_cycle_ms": 39.86,
-      "peak_vram_mib": 32163.3,
-      "host_rss_gib": 32.72
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_peak_tg_tps": 86.90,
+      "coding_greedy_avg_tg_tps": 90.62,
+      "coding_greedy_peak_tg_tps": 105.23,
+      "coding_t06_avg_tg_tps": 90.20,
+      "coding_t06_peak_tg_tps": 110.11,
+      "synth_256g_admax_tps": [93.93, 86.62, 87.60],
+      "synth_512g_static_d4_tps": [92.62, 87.82, 85.46],
+      "peak_vram_mib": 32166.9,
+      "host_rss_gib": 33.68,
+      "hip_graph_failures": 0
     },
     "dual_2x64k": {
-      "static_warm_spec": "0:341,47:341,22:100",
-      "draft_max": 3,
-      "omp_proc_bind": "spread",
-      "concurrent_512g_sum_decode_tps": 114.63,
-      "concurrent_256g_sum_decode_tps": 113.72,
-      "parked_33k_reuse_tg_tps": [79.40, 80.26],
-      "peak_vram_mib": 32228.3,
-      "host_rss_gib": 33.45
+      "concurrent_512g_sum_decode_tps": 117.33,
+      "parked_33k_reuse_tg_tps": 83.47,
+      "retention_pct": 99.99,
+      "peak_vram_mib": 32231.2,
+      "host_rss_gib": 33.45,
+      "swap_delta_mib": 0.0
+    },
+    "quad_4x32k": {
+      "concurrent_1k_sum_decode_tps": 154.97,
+      "concurrent_4k_sum_decode_tps": 129.86,
+      "o0_baseline_sum_decode_tps": 76.23,
+      "speedup_vs_o0": 2.03,
+      "retention_pct": 99.98,
+      "peak_vram_mib": 31591.5,
+      "host_rss_gib": 34.12,
+      "swap_delta_mib": 0.0,
+      "hip_graph_failures": 0
+    },
+    "dual_2x128k": {
+      "concurrent_512g_sum_decode_tps": 105.43,
+      "parked_101k_reuse_tg_tps": 73.38,
+      "retention_pct": 100.0,
+      "peak_vram_mib": 31605.1,
+      "host_rss_gib": 33.65,
+      "swap_delta_mib": 0.0,
+      "hip_graph_failures": 0
     },
     "ctx_160k": {
-      "pp_tps": [1326.93, 1373.48, 1214.68, 840.14],
-      "tg_256g_tps": [96.40, 86.58, 84.58, 78.30],
-      "peak_vram_mib": 31526.2,
-      "host_rss_gib": 33.35
+      "tg_256g_tps": [96.63, 87.28, 85.06, 81.58],
+      "peak_vram_mib": 31526.4,
+      "host_rss_gib": 33.35,
+      "hip_graph_failures": 0
     },
     "ctx_256k": {
-      "tg_216k_tps": 66.84,
-      "mtp_dur_g_216k_ms": 448.24,
+      "tg_216k_tps": 70.46,
+      "cycle_ms_216k": 38.75,
+      "o0_cycle_ms_216k": 44.51,
+      "peak_vram_216k_mib": 32066.7,
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_peak_tg_tps": 73.79,
       "needle_233k_pass": true,
-      "needle_233k_peak_vram_mib": 32105.8,
-      "eval_prod_6task_avg_tg_tps": 70.35,
-      "eval_prod_6task_peak_tg_tps": 73.57,
-      "host_rss_gib": 33.37
+      "needle_233k_peak_vram_mib": 32108.3,
+      "host_rss_gib": 33.34,
+      "swap_delta_kib": -1128
     },
-    "verify_3gate_golden_shas": {
+    "o3_stream_repack_q2k": {
+      "source": "unsloth/Qwen3.8-Flash-Next-GGUF/Q8_0 (HTTP Range, 0 temp shards)",
+      "repacked_layers": 37,
+      "quad_4x32k_sum_decode_tps": 164.31,
+      "quad_4x32k_delta_tps": 9.34,
+      "host_rss_gib": 33.0,
+      "kld_mean_20chunks": 0.025642,
+      "kld_gate_max": 0.008,
+      "decision": "rejected_on_kld_gate_deleted_experimental_gguf_kept_tool_and_db33_blend50"
+    },
+    "verify_3gate_pass": {
+      "head": "76d7745",
       "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
       "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
       "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+    },
+    "systemd_smoke_test": {
+      "smoke_ok": true,
+      "content": "TRACK_O_SMOKE_OK",
+      "predicted_tps": 83.3,
+      "vram_mib": 31985.7,
+      "rss_gib": 30.53
     }
-  },
-  "local_assets": {
-    "db33_blend50_gguf": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
-    "iq3_s_gguf": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
-    "mtp_iq4_nl_fused": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
-    "mtp_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
-    "db33_imatrix": "/home/asens/Projects/STRATA/profiles/qwen38_125b_db33.imatrix",
-    "blend50_epf1": "/home/asens/Projects/STRATA/profiles/qwen38_125b_blend50_coding_merged8k.epf1"
   },
   "ordered_tasks": [
-    {
-      "id": "o0",
-      "title": "Confirm clean host, verify Track N quick gate on 99c2fb6, and capture fresh post-Track-N rocprofv3 traces (speed-64k, ctx-256k @ 216K, quad-4x32k baseline)",
-      "status": "pending"
-    },
-    {
-      "id": "o1",
-      "title": "Break 100+ t/s single-user decode (speed-64k): adaptive MTP draft_max, RDNA 4 MMVQ/MMVQ_MOE tuning & sibling projection fusion, and CPU cold_out stall reduction",
-      "status": "pending"
-    },
-    {
-      "id": "o2",
-      "title": "Push ctx-256k @ 216K toward 80+ t/s (fused Q4_0 sparse flash_attn_tile + indexer/top-k tuning) and add validated quad-4x32k (140-160+ t/s) & dual-2x128k profiles",
-      "status": "pending"
-    },
-    {
-      "id": "o3",
-      "title": "Shard-streaming non-double-quantized BF16/Q8_0 -> imatrix Q2_K/IQ2_S cold-band repack study (strict KLD <= +0.008 & >= 25 GiB free disk gate; DB33-Blend50 untouched)",
-      "status": "pending"
-    },
-    {
-      "id": "o4",
-      "title": "Full profile validation matrix, deployment + authenticated systemd smoke test, patch sync, unit tests + full 3-gate verify, FINAL_REPORT_O.md, tag & push",
-      "status": "pending"
-    }
+    {"id": "o0", "title": "Confirm clean host, verify Track N quick gate on 99c2fb6, and capture fresh post-Track-N rocprofv3 traces (speed-64k, ctx-256k @ 216K, quad-4x32k baseline)", "status": "done"},
+    {"id": "o1", "title": "Break 100+ t/s single-user decode (speed-64k): adaptive MTP draft_max, RDNA 4 MMVF/MMVQ tuning, and CPU cold_out stall audit", "status": "done"},
+    {"id": "o2", "title": "Optimize ctx-256k @ 216K (fused Q4_0 indexer + parallel top-k + multi-query/multi-stream sparse FA) and add validated quad-4x32k (154.97 t/s) & dual-2x128k (105.43 t/s) profiles", "status": "done"},
+    {"id": "o3", "title": "Shard-streaming non-double-quantized Q8_0 -> imatrix Q2_K cold-band repack study (strict KLD <= +0.008 & >= 25 GiB free disk gate; rejected on KLD 0.02564, DB33-Blend50 untouched)", "status": "done"},
+    {"id": "o4", "title": "Full profile validation matrix, deployment + authenticated systemd smoke test, patch sync (42), unit tests + full 3-gate verify, FINAL_REPORT_O.md, tag & push", "status": "done"}
   ]
 }

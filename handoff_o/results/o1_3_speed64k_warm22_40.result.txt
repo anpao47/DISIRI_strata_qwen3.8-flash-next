@@ -1,0 +1,42 @@
+{
+  "label": "o1_3_speed64k_warm22_40",
+  "load_s": 30.8,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1342.21,
+      "predicted_n": 512,
+      "decode_tps": 94.39,
+      "draft_n": 625,
+      "draft_accepted": 367,
+      "rss_mib": 31198.8,
+      "vram_mib": 32190.1,
+      "output_sha256": "157331c9b9fed943",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1643.09,
+      "predicted_n": 512,
+      "decode_tps": 85.82,
+      "draft_n": 630,
+      "draft_accepted": 353,
+      "rss_mib": 31371.1,
+      "vram_mib": 32250.6,
+      "output_sha256": "c2badaa1361f4941",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1347.46,
+      "predicted_n": 512,
+      "decode_tps": 83.55,
+      "draft_n": 639,
+      "draft_accepted": 357,
+      "rss_mib": 31429.3,
+      "vram_mib": 32251.2,
+      "output_sha256": "b971df71856fe679",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: analyze the tradeoffs between "
+    }
+  ]
+}
