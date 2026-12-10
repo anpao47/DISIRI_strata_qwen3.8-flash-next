@@ -1,0 +1,137 @@
+From 29375f294b45fce91762e48a3d017b2f91630bf3 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 03:24:30 -0500
+Subject: [PATCH 30/30] cpu: dual-CCD expert-contiguous LPT scheduling for
+ small-batch MUL_MAT_ID
+
+---
+ ggml/src/ggml-cpu/ggml-cpu.c | 113 ++++++++++++++++++++++++++++++++++-
+ 1 file changed, 112 insertions(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 628a669..4516f6c 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1984,7 +1984,118 @@ static void ggml_compute_forward_mul_mat_id(
+ 
+     ggml_barrier(params->threadpool);
+ 
+-    for (int cur_a = 0; cur_a < n_as; ++cur_a) {
++    // Dual-CCD / L3-friendly expert-contiguous scheduling for small-batch MoE decode (e.g. 1x64K & 2x64K):
++    // Instead of splitting every active expert across all threads on both CCDs (causing cross-CCD L3/IF traffic
++    // and atomic chunk contention), partition active experts deterministically by LPT load balancing across
++    // CCD-local thread groups so each expert is processed by contiguous rows within a single CCD's L3 cache.
++    // Env GGML_MMID_CCD_GROUPS: -1/unset = adaptive, 0 = disabled (stock path), 2/4/8/16 = fixed group count.
++    bool did_ccd_sched = false;
++    if (nth >= 8 && (nth & 1) == 0 && ids->ne[1] <= 16 && ne01 >= 64 && !ggml_is_numa() && !params->use_ref) {
++        static int ccd_groups_cfg = -2;
++        if (ccd_groups_cfg == -2) {
++            const char * env = getenv("GGML_MMID_CCD_GROUPS");
++            ccd_groups_cfg = (env && env[0]) ? atoi(env) : -1;
++        }
++        if (ccd_groups_cfg != 0) {
++            int active_a[256];
++            int64_t active_cne1[256];
++            int n_active = 0;
++            int64_t max_cne1 = 0;
++            bool overflow = false;
++            for (int cur_a = 0; cur_a < n_as; ++cur_a) {
++                const int64_t cne1 = matrix_row_counts[cur_a];
++                if (cne1 > 0) {
++                    if (n_active >= 256) {
++                        overflow = true;
++                        break;
++                    }
++                    active_a[n_active] = cur_a;
++                    active_cne1[n_active] = cne1;
++                    if (cne1 > max_cne1) {
++                        max_cne1 = cne1;
++                    }
++                    ++n_active;
++                }
++            }
++
++            const bool tiled_possible = (ggml_tiled_wdata_size(nth, dst) > 0);
++            if (!overflow && n_active >= 2 && !(tiled_possible && max_cne1 >= 8)) {
++                int n_groups = ccd_groups_cfg;
++                if (n_groups < 0) {
++                    // Adaptive CCD-local group count: never cross the nth/2 CCD boundary
++                    if (n_active >= nth * 2) {
++                        n_groups = nth;
++                    } else if (n_active >= nth && (nth % 8) == 0) {
++                        n_groups = nth / 2;
++                    } else if (n_active >= 8 && (nth % 4) == 0) {
++                        n_groups = 4;
++                    } else {
++                        n_groups = 2;
++                    }
++                }
++                if (n_groups > n_active) {
++                    n_groups = 2;
++                }
++                if (n_groups >= 2 && n_groups <= 32 && (nth % n_groups) == 0 && n_active >= n_groups) {
++                    // Deterministic insertion sort descending by cne1 (tie-break by cur_a ascending)
++                    for (int i = 1; i < n_active; ++i) {
++                        const int ka = active_a[i];
++                        const int64_t kc = active_cne1[i];
++                        int j = i - 1;
++                        while (j >= 0 && (active_cne1[j] < kc || (active_cne1[j] == kc && active_a[j] > ka))) {
++                            active_a[j + 1] = active_a[j];
++                            active_cne1[j + 1] = active_cne1[j];
++                            --j;
++                        }
++                        active_a[j + 1] = ka;
++                        active_cne1[j + 1] = kc;
++                    }
++
++                    const int group_size = nth / n_groups;
++                    const int my_group   = ith / group_size;
++                    const int g_ith      = ith % group_size;
++                    const void * wdata   = (src1->type == vec_dot_type) ? src1->data : params->wdata;
++                    const size_t row_size = ggml_row_size(vec_dot_type, ne10);
++                    const int64_t nr0    = ne01;
++                    const int64_t dr0    = (nr0 + group_size - 1) / group_size;
++                    const int64_t ir0_start = dr0 * g_ith;
++                    const int64_t ir0_end   = MIN(ir0_start + dr0, nr0);
++
++                    int64_t group_load[32];
++                    for (int g = 0; g < n_groups; ++g) {
++                        group_load[g] = 0;
++                    }
++
++                    for (int i = 0; i < n_active; ++i) {
++                        int best_g = 0;
++                        int64_t best_load = group_load[0];
++                        for (int g = 1; g < n_groups; ++g) {
++                            if (group_load[g] < best_load) {
++                                best_load = group_load[g];
++                                best_g = g;
++                            }
++                        }
++                        // Weight models fixed weight-stream cost (+2) + per-token dot-product cost (+cne1)
++                        group_load[best_g] += active_cne1[i] + 2;
++
++                        if (best_g == my_group && ir0_start < ir0_end) {
++                            const int cur_a = active_a[i];
++                            const int64_t cne1 = active_cne1[i];
++                            const char * src0_cur = (const char *) src0->data + cur_a * nb02;
++                            ggml_compute_forward_mul_mat_id_one_chunk(
++                                dst, src0, src1, ids, cur_a,
++                                ir0_start, ir0_end, 0, cne1,
++                                src0_cur, matrix_rows, row_size, src1_cont, wdata
++                            );
++                        }
++                    }
++                    did_ccd_sched = true;
++                }
++            }
++        }
++    }
++
++    for (int cur_a = 0; !did_ccd_sched && cur_a < n_as; ++cur_a) {
+         const int64_t cne1 = matrix_row_counts[cur_a];
+ 
+         if (cne1 == 0) {
+-- 
+2.53.0
+

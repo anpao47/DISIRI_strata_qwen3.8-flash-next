@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track K Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, KV-only MTP + rotated-KV fast path + shortlist=98304, RDNA4 MMVQ/MMQ fast-neg + qwen4exp micro-op fusions + selective full-layer GPU warm):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, warm=0:341,47:341,2:341, 73.04 t/s prod (6/6), 78.51 t/s coding (86.14 peak), 31,885 MiB VRAM, 36.0 GiB RSS (cache-ram 3072)
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, ~30,450 MiB VRAM
-#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, ~31,290 MiB VRAM
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, 1,271/1,303/1,161/821 t/s pp, 79.8/76.5/63.9/40.3 t/s tg @ 153K, 31,341 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, 65.98 t/s prod (6/6), 233K needle PASS @ 31,998 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, warm=0:341, 99.82 t/s (512g) / 104.08 t/s (256g) combined 2-slot decode, 32,076 MiB VRAM, 35.3 GiB RSS
+# Track L Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, producer-fused Q8_1 cache seeding, multi-GET_ROWS fusion, RDNA4 Q6_K n=5 mmq-few fix, direct-to-GPU static warm, Q4_0 draft lm_head shortlist, dual-CCD MUL_MAT_ID):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, dmax=4+q4_0, 78.13 t/s prod (6/6), 83.25 t/s coding (95.38 peak), 32,158 MiB VRAM, 32.7 GiB RSS (cache-ram 3072)
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, dmax=4+q4_0, ~30,600 MiB VRAM
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, dmax=4+q4_0, ~31,450 MiB VRAM
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, dmax=4+q4_0, 1,269/1,303/1,161/812 t/s pp, 92.2/83.5/70.5/42.3 t/s tg @ 157K, 31,526 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, 68.02 t/s prod (6/6), 233K needle PASS @ 31,994 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, 109.81 t/s (512g) / 107.66 t/s (256g) combined 2-slot decode, 32,204 MiB VRAM, 33.4 GiB RSS
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -37,27 +37,30 @@ else
 fi
 EPF_PROFILE="${LLAMA_MOE_CACHE_PROFILE:-$ROOT/profiles/qwen38_iq3s.epf1}"
 
-# Named runtime profiles (explicit CTX / PARALLEL / KV_TYPE / DRAFT_KV_TYPE / UBATCH / DRAFT_UBATCH / CACHE_RAM / NO_KV_UNIFIED env vars override profile defaults)
+# Named runtime profiles (explicit CTX / PARALLEL / KV_TYPE / DRAFT_KV_TYPE / UBATCH / DRAFT_UBATCH / DRAFT_MAX / CACHE_RAM / NO_KV_UNIFIED / OMP_PROC_BIND env vars override profile defaults)
 PROFILE="${PROFILE:-speed-64k}"
 PROF_KV_TYPE="q8_0"
 PROF_DRAFT_KV_TYPE=""
 PROF_UBATCH=2048
 PROF_DRAFT_UBATCH=256
+PROF_DRAFT_MAX=3
+PROF_DRAFT_LM_HEAD_Q4=""
+PROF_OMP_PROC_BIND="close"
 PROF_CACHE_RAM=2048
 PROF_STATIC_WARM_SPEC=""
 case "$PROFILE" in
   speed-64k)
-    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_STATIC_WARM_SPEC="0:341,47:341,2:341" ;;
+    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_STATIC_WARM_SPEC="0:341,47:341,2:341,1:341"; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-96k)
-    PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048 ;;
+    PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-128k)
-    PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048 ;;
+    PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-160k)
-    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0 ;;
+    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-256k)
-    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0 ;;
+    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4="" ;;
   dual-2x64k)
-    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_CACHE_RAM=2048; PROF_STATIC_WARM_SPEC="0:341" ;;
+    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=2048; PROF_STATIC_WARM_SPEC="0:341,47:341,22:100"; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4=""; PROF_OMP_PROC_BIND="spread" ;;
   *)
     echo "ERROR: unknown PROFILE='$PROFILE' (expected speed-64k, ctx-96k, ctx-128k, ctx-160k, ctx-256k, or dual-2x64k)" >&2
     exit 1 ;;
@@ -85,7 +88,7 @@ UBATCH="${UBATCH:-$PROF_UBATCH}"
 THREADS="${THREADS:-16}"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8080}"
-DRAFT_MAX="${DRAFT_MAX:-3}"
+DRAFT_MAX="${DRAFT_MAX:-$PROF_DRAFT_MAX}"
 DRAFT_P_MIN="${DRAFT_P_MIN:-0.0}"
 DRAFT_UBATCH="${DRAFT_UBATCH:-$PROF_DRAFT_UBATCH}"
 
@@ -102,9 +105,13 @@ NO_CONTEXT_SHIFT="${NO_CONTEXT_SHIFT:-0}"
 CACHE_REUSE="${CACHE_REUSE:-}"
 LOG_VERBOSITY="${LOG_VERBOSITY:-4}"
 
-export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
+export OMP_PROC_BIND="${OMP_PROC_BIND:-$PROF_OMP_PROC_BIND}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
 export LLAMA_MTP_VOCAB_SHORTLIST="${LLAMA_MTP_VOCAB_SHORTLIST:-98304}"
+DRAFT_LM_HEAD_Q4="${DRAFT_LM_HEAD_Q4-${LLAMA_MTP_DRAFT_LM_HEAD_Q4-$PROF_DRAFT_LM_HEAD_Q4}}"
+if [[ -n "$DRAFT_LM_HEAD_Q4" && "$DRAFT_LM_HEAD_Q4" != "0" ]]; then
+  export LLAMA_MTP_DRAFT_LM_HEAD_Q4="$DRAFT_LM_HEAD_Q4"
+fi
 STATIC_WARM_SPEC="${STATIC_WARM_SPEC-${LLAMA_DUAL_BAND_STATIC_WARM_SPEC-$PROF_STATIC_WARM_SPEC}}"
 if [[ "$DUAL_BAND" == "1" && "$HYBRID_CACHE_MIB" == "0" && -n "$STATIC_WARM_SPEC" ]]; then
   export LLAMA_DUAL_BAND_STATIC_WARM_SPEC="$STATIC_WARM_SPEC"

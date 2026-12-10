@@ -1,0 +1,479 @@
+From f2c98f18c6d61212951c3e16e67e99faaba48695 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 02:29:52 -0500
+Subject: [PATCH 28/30] llama: direct-to-GPU full-layer static warm and runtime
+ hot-band demotion
+
+---
+ src/llama-context.cpp |  16 ++-
+ src/llama-graph.cpp   |  28 +++-
+ src/llama-model.cpp   | 296 ++++++++++++++++++++++++++++++++++++++++++
+ src/llama-model.h     |   6 +
+ 4 files changed, 341 insertions(+), 5 deletions(-)
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index b5f7bfb..562274c 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -164,7 +164,8 @@ struct llama_context::cold_expert_pins_state {
+         // Collect all host-resident dual-band cold expert tensors (144 contiguous tensors on 125B)
+         std::vector<const ggml_tensor *> cold_tensors;
+         for (const auto & l : model.layers) {
+-            for (const ggml_tensor * t : { l.ffn_gate_up_exps_cold, l.ffn_gate_exps_cold, l.ffn_up_exps_cold, l.ffn_down_exps_cold }) {
++            for (const ggml_tensor * t : { l.ffn_gate_up_exps_cold, l.ffn_gate_exps_cold, l.ffn_up_exps_cold, l.ffn_down_exps_cold,
++                                           l.ffn_gate_up_exps_hot_tail, l.ffn_gate_exps_hot_tail, l.ffn_up_exps_hot_tail, l.ffn_down_exps_hot_tail }) {
+                 if (t != nullptr && t->data != nullptr && t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
+                     cold_tensors.push_back(t);
+                 }
+@@ -871,6 +872,19 @@ struct llama_context::prefill_prefetch_state {
+                 if (l.ffn_up_exps_cold)   cold_band_tensors.insert(l.ffn_up_exps_cold);
+                 if (l.ffn_down_exps_cold) cold_band_tensors.insert(l.ffn_down_exps_cold);
+             }
++            if (l.ffn_gate_up_exps_hot_tail != nullptr) {
++                maybe_add(l.ffn_gate_up_exps_hot_tail);
++                maybe_add(l.ffn_down_exps_hot_tail);
++                cold_band_tensors.insert(l.ffn_gate_up_exps_hot_tail);
++                cold_band_tensors.insert(l.ffn_down_exps_hot_tail);
++            } else {
++                maybe_add(l.ffn_gate_exps_hot_tail);
++                maybe_add(l.ffn_up_exps_hot_tail);
++                maybe_add(l.ffn_down_exps_hot_tail);
++                if (l.ffn_gate_exps_hot_tail) cold_band_tensors.insert(l.ffn_gate_exps_hot_tail);
++                if (l.ffn_up_exps_hot_tail)   cold_band_tensors.insert(l.ffn_up_exps_hot_tail);
++                if (l.ffn_down_exps_hot_tail) cold_band_tensors.insert(l.ffn_down_exps_hot_tail);
++            }
+         }
+         if (ordered.size() < 2) {
+             return false;
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 48dc826..97cb493 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2608,10 +2608,11 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                               model.layers[il].ffn_exp_map_hot    != nullptr &&
+                               model.layers[il].ffn_exp_map_cold   != nullptr;
+ 
+-    ggml_tensor * hot_ids  = nullptr;
+-    ggml_tensor * cold_ids = nullptr;
+-    ggml_tensor * warm_ids = nullptr;
+-    bool use_static_warm   = false;
++    ggml_tensor * hot_ids      = nullptr;
++    ggml_tensor * hot_tail_ids = nullptr;
++    ggml_tensor * cold_ids     = nullptr;
++    ggml_tensor * warm_ids     = nullptr;
++    bool use_static_warm       = false;
+     if (is_dual_band) {
+         const auto & layer = model.layers[il];
+         ggml_tensor * ids_flat = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
+@@ -2620,6 +2621,11 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         hot_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot, ids_flat), n_expert_used, n_tokens);
+         ggml_build_forward_expand(gf, hot_ids);
+ 
++        if (layer.ffn_down_exps_hot_tail != nullptr && layer.ffn_exp_map_hot_tail != nullptr) {
++            hot_tail_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_hot_tail, ids_flat), n_expert_used, n_tokens);
++            ggml_build_forward_expand(gf, hot_tail_ids);
++        }
++
+         use_static_warm = (n_tokens <= 32 &&
+                            moe_cache == nullptr &&
+                            layer.ffn_down_exps_warm != nullptr &&
+@@ -2830,6 +2836,11 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                         return (*static_cast<decltype(build_cold_experts) *>(user_data))(cur_in, ids_in, mm_ids, cached);
+                     }, &build_cold_experts);
+ 
++            if (hot_tail_ids != nullptr) {
++                ggml_tensor * hot_tail_out = build_experts_with(layer.ffn_up_exps_hot_tail, layer.ffn_gate_exps_hot_tail, layer.ffn_down_exps_hot_tail, layer.ffn_gate_up_exps_hot_tail, cur, selected_experts, hot_tail_ids, false);
++                cold_out = ggml_add(ctx0, cold_out, hot_tail_out);
++            }
++
+             experts = ggml_add(ctx0, hot_out, cold_out);
+             cb(experts, cache.cpu_ids != nullptr ? "ffn_moe_dual_band_hybrid_merged" : "ffn_moe_dual_band_hybrid_gpu", il);
+         } else {
+@@ -2850,8 +2861,17 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+ 
+             if (cold_ids != nullptr) {
+                 ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cold_ids, false);
++                if (hot_tail_ids != nullptr) {
++                    ggml_tensor * hot_tail_out = build_experts_with(layer.ffn_up_exps_hot_tail, layer.ffn_gate_exps_hot_tail, layer.ffn_down_exps_hot_tail, layer.ffn_gate_up_exps_hot_tail, cur, selected_experts, hot_tail_ids, false);
++                    cold_out = ggml_add(ctx0, cold_out, hot_tail_out);
++                    cb(cold_out, "ffn_moe_dual_band_cpu_merged", il);
++                }
+                 experts = ggml_add(ctx0, hot_out, cold_out);
+                 cb(experts, "ffn_moe_dual_band_merged", il);
++            } else if (hot_tail_ids != nullptr) {
++                ggml_tensor * hot_tail_out = build_experts_with(layer.ffn_up_exps_hot_tail, layer.ffn_gate_exps_hot_tail, layer.ffn_down_exps_hot_tail, layer.ffn_gate_up_exps_hot_tail, cur, selected_experts, hot_tail_ids, false);
++                experts = ggml_add(ctx0, hot_out, hot_tail_out);
++                cb(experts, "ffn_moe_dual_band_merged", il);
+             } else {
+                 experts = hot_out;
+                 cb(experts, "ffn_moe_dual_band_full_gpu", il);
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index a9a9973..6e73acc 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1488,8 +1488,13 @@ struct llama_model::impl {
+     std::vector<std::pair<ggml_context_ptr, std::vector<ggml_backend_buffer_ptr>>> ctxs_bufs;
+ 
+     buft_list_t cpu_buft_list;
++    buft_list_t plain_cpu_buft_list;
+     std::map<ggml_backend_dev_t, buft_list_t> gpu_buft_list;
+ 
++    std::unordered_map<size_t, int64_t> db_hot_demote_spec;
++    std::unordered_map<size_t, int64_t> db_static_warm_spec;
++    std::unordered_set<const ggml_tensor *> db_hot_demote_temp_tensors;
++
+     struct layer_dev {
+         ggml_backend_dev_t dev;
+         buft_list_t * buft_list;
+@@ -1913,6 +1918,49 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         throw std::runtime_error(format("%s: no CPU backend found", __func__));
+     }
+ 
++    pimpl->plain_cpu_buft_list.clear();
++    pimpl->plain_cpu_buft_list.emplace_back(cpu_dev, ggml_backend_cpu_buffer_type());
++    pimpl->db_hot_demote_spec.clear();
++    pimpl->db_static_warm_spec.clear();
++    pimpl->db_hot_demote_temp_tensors.clear();
++
++    auto parse_layer_k_env = [&](const char * env_name, std::unordered_map<size_t, int64_t> & out) {
++        const char * env_val = getenv(env_name);
++        if (env_val == nullptr || *env_val == '\0') {
++            return;
++        }
++        std::string s(env_val);
++        size_t pos = 0;
++        while (pos < s.size()) {
++            const size_t comma = s.find(',', pos);
++            const std::string item = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
++            const size_t colon = item.find(':');
++            if (colon != std::string::npos) {
++                const long long k = std::strtoll(item.substr(colon + 1).c_str(), nullptr, 10);
++                const std::string lhs = item.substr(0, colon);
++                const size_t dash = lhs.find('-');
++                if (k > 0) {
++                    if (dash != std::string::npos) {
++                        const long long a = std::strtoll(lhs.substr(0, dash).c_str(), nullptr, 10);
++                        const long long b = std::strtoll(lhs.substr(dash + 1).c_str(), nullptr, 10);
++                        for (long long il = a; a >= 0 && il <= b && il < n_layer_all; ++il) {
++                            out[(size_t) il] = (int64_t) k;
++                        }
++                    } else if (!lhs.empty()) {
++                        const long long il = std::strtoll(lhs.c_str(), nullptr, 10);
++                        if (il >= 0 && il < n_layer_all) {
++                            out[(size_t) il] = (int64_t) k;
++                        }
++                    }
++                }
++            }
++            if (comma == std::string::npos) break;
++            pos = comma + 1;
++        }
++    };
++    parse_layer_k_env("LLAMA_DUAL_BAND_HOT_DEMOTE_SPEC",  pimpl->db_hot_demote_spec);
++    parse_layer_k_env("LLAMA_DUAL_BAND_STATIC_WARM_SPEC", pimpl->db_static_warm_spec);
++
+     // calculate the split points
+     bool all_zero = tensor_split == nullptr || std::all_of(tensor_split, tensor_split + n_devices(), [](float x) { return x == 0.0f; });
+     std::vector<float> splits(n_devices());
+@@ -2187,11 +2235,217 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     }
+ 
+     load_tensors_hadamard();
++    init_dual_band_hot_demote();
+     init_dual_band_static_warm();
+ 
+     return true;
+ }
+ 
++// Zero-repack runtime hot-band demotion: keeps [0..k_keep-1] on GPU and moves [k_keep..n_hot-1]
++// to host (ROCm_Host) with exact original mixed-precision weights, reclaiming VRAM for top-stalling layers.
++// Controlled by LLAMA_DUAL_BAND_HOT_DEMOTE_SPEC (e.g. "8-16:112,39-45:112").
++void llama_model_base::init_dual_band_hot_demote() {
++    if (pimpl->db_hot_demote_spec.empty() || pimpl->db_hot_demote_temp_tensors.empty()) {
++        return;
++    }
++
++    ggml_backend_buffer_type_t gpu_buft  = nullptr;
++    ggml_backend_buffer_type_t host_buft = nullptr;
++    for (size_t il = 0; il < layers.size(); ++il) {
++        const auto & l = layers[il];
++        if (gpu_buft == nullptr && l.ffn_down_exps != nullptr && l.ffn_down_exps->buffer != nullptr &&
++            !ggml_backend_buffer_is_host(l.ffn_down_exps->buffer)) {
++            gpu_buft = ggml_backend_buffer_get_type(l.ffn_down_exps->buffer);
++        }
++        if (host_buft == nullptr && l.ffn_down_exps_cold != nullptr && l.ffn_down_exps_cold->buffer != nullptr &&
++            ggml_backend_buffer_is_host(l.ffn_down_exps_cold->buffer)) {
++            host_buft = ggml_backend_buffer_get_type(l.ffn_down_exps_cold->buffer);
++        }
++    }
++    if (gpu_buft == nullptr && !pimpl->dev_layer.empty() && pimpl->dev_layer[0].buft_list != nullptr &&
++        !pimpl->dev_layer[0].buft_list->empty() && !ggml_backend_buft_is_host(pimpl->dev_layer[0].buft_list->front().second)) {
++        gpu_buft = pimpl->dev_layer[0].buft_list->front().second;
++    }
++    if (host_buft == nullptr) {
++        host_buft = ggml_backend_cpu_buffer_type();
++    }
++    if (gpu_buft == nullptr) {
++        return;
++    }
++
++    std::vector<std::pair<size_t, int64_t>> demote_layers;
++    for (size_t il = 0; il < layers.size(); ++il) {
++        auto it = pimpl->db_hot_demote_spec.find(il);
++        if (it == pimpl->db_hot_demote_spec.end()) {
++            continue;
++        }
++        const auto & l = layers[il];
++        if (l.ffn_down_exps == nullptr || l.ffn_down_exps_cold == nullptr || l.ffn_exp_map_hot == nullptr) {
++            continue;
++        }
++        if (pimpl->db_hot_demote_temp_tensors.find(l.ffn_down_exps) == pimpl->db_hot_demote_temp_tensors.end()) {
++            continue;
++        }
++        const int64_t n_hot  = l.ffn_down_exps->ne[2];
++        const int64_t k_keep = it->second;
++        if (k_keep <= 0 || k_keep >= n_hot) {
++            continue;
++        }
++        demote_layers.emplace_back(il, k_keep);
++    }
++    if (demote_layers.empty()) {
++        return;
++    }
++
++    const int64_t t0 = ggml_time_us();
++    ggml_init_params keep_params = { demote_layers.size() * 6 * ggml_tensor_overhead(), nullptr, true };
++    ggml_init_params tail_params = { demote_layers.size() * 6 * ggml_tensor_overhead(), nullptr, true };
++    ggml_context_ptr keep_ctx(ggml_init(keep_params));
++    ggml_context_ptr tail_ctx(ggml_init(tail_params));
++    if (!keep_ctx || !tail_ctx) {
++        LLAMA_LOG_WARN("%s: failed to allocate ggml contexts for hot demote\n", __func__);
++        return;
++    }
++
++    struct split_pair {
++        ggml_tensor ** field_keep;
++        ggml_tensor ** field_tail;
++        ggml_tensor *  old_t;
++        ggml_tensor *  keep_t;
++        ggml_tensor *  tail_t;
++        int64_t        k_keep;
++    };
++    std::vector<split_pair> pairs;
++    pairs.reserve(demote_layers.size() * 3);
++
++    auto make_split = [&](ggml_tensor *& field_keep, ggml_tensor *& field_tail, const char * keep_suffix, const char * tail_suffix, size_t il, int64_t k_keep) {
++        if (field_keep == nullptr) {
++            return;
++        }
++        ggml_tensor * old_t = field_keep;
++        const int64_t n_hot  = old_t->ne[2];
++        const int64_t n_tail = n_hot - k_keep;
++        ggml_tensor * kt = ggml_new_tensor_3d(keep_ctx.get(), old_t->type, old_t->ne[0], old_t->ne[1], k_keep);
++        ggml_format_name(kt, "blk.%zu.%s", il, keep_suffix);
++        ggml_tensor * tt = ggml_new_tensor_3d(tail_ctx.get(), old_t->type, old_t->ne[0], old_t->ne[1], n_tail);
++        ggml_format_name(tt, "blk.%zu.%s", il, tail_suffix);
++        pairs.push_back({ &field_keep, &field_tail, old_t, kt, tt, k_keep });
++    };
++
++    for (auto [il, k_keep] : demote_layers) {
++        auto & l = layers[il];
++        make_split(l.ffn_down_exps,    l.ffn_down_exps_hot_tail,    "ffn_down_exps.weight",    "ffn_down_exps_hot_tail.weight",    il, k_keep);
++        make_split(l.ffn_gate_up_exps, l.ffn_gate_up_exps_hot_tail, "ffn_gate_up_exps.weight", "ffn_gate_up_exps_hot_tail.weight", il, k_keep);
++        make_split(l.ffn_gate_exps,    l.ffn_gate_exps_hot_tail,    "ffn_gate_exps.weight",    "ffn_gate_exps_hot_tail.weight",    il, k_keep);
++        make_split(l.ffn_up_exps,      l.ffn_up_exps_hot_tail,      "ffn_up_exps.weight",      "ffn_up_exps_hot_tail.weight",      il, k_keep);
++
++        l.ffn_exp_map_hot_tail = ggml_new_tensor_2d(keep_ctx.get(), GGML_TYPE_I32, l.ffn_exp_map_hot->ne[0], l.ffn_exp_map_hot->ne[1]);
++        ggml_format_name(l.ffn_exp_map_hot_tail, "blk.%zu.ffn_exp_map_hot_tail", il);
++    }
++
++    ggml_backend_buffer_ptr keep_buf(ggml_backend_alloc_ctx_tensors_from_buft(keep_ctx.get(), gpu_buft));
++    ggml_backend_buffer_ptr tail_buf(ggml_backend_alloc_ctx_tensors_from_buft(tail_ctx.get(), host_buft));
++    if (!keep_buf || !tail_buf) {
++        LLAMA_LOG_WARN("%s: failed to allocate keep/tail buffers for hot demote\n", __func__);
++        for (auto [il, _] : demote_layers) {
++            layers[il].ffn_exp_map_hot_tail = nullptr;
++        }
++        return;
++    }
++    ggml_backend_buffer_set_usage(keep_buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++    ggml_backend_buffer_set_usage(tail_buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++
++    std::unordered_map<const ggml_tensor *, ggml_tensor *> replace_map;
++    for (auto & sp : pairs) {
++        GGML_ASSERT(sp.old_t->nb[2] == sp.keep_t->nb[2] && sp.old_t->nb[2] == sp.tail_t->nb[2]);
++        const size_t keep_bytes = ggml_nbytes(sp.keep_t);
++        const size_t tail_bytes = ggml_nbytes(sp.tail_t);
++        GGML_ASSERT(keep_bytes == (size_t) sp.k_keep * sp.old_t->nb[2]);
++        GGML_ASSERT(keep_bytes + tail_bytes == ggml_nbytes(sp.old_t));
++
++        ggml_backend_tensor_set(sp.keep_t, sp.old_t->data, 0, keep_bytes);
++        ggml_backend_tensor_set(sp.tail_t, (const char *) sp.old_t->data + keep_bytes, 0, tail_bytes);
++
++        *sp.field_keep = sp.keep_t;
++        *sp.field_tail = sp.tail_t;
++        replace_map[sp.old_t] = sp.keep_t;
++    }
++
++    // Update hot maps in place and populate hot_tail maps.
++    std::vector<int32_t> map_hot;
++    std::vector<int32_t> map_keep;
++    std::vector<int32_t> map_tail;
++    int64_t total_demoted_experts = 0;
++    for (auto [il, k_keep] : demote_layers) {
++        auto & l = layers[il];
++        const size_t n_exp = (size_t) ggml_nelements(l.ffn_exp_map_hot);
++        map_hot.resize(n_exp);
++        map_keep.assign(n_exp, -1);
++        map_tail.assign(n_exp, -1);
++        ggml_backend_tensor_get(l.ffn_exp_map_hot, map_hot.data(), 0, n_exp * sizeof(int32_t));
++        for (size_t e = 0; e < n_exp; ++e) {
++            const int32_t h = map_hot[e];
++            if (h >= 0 && h < k_keep) {
++                map_keep[e] = h;
++            } else if (h >= k_keep) {
++                map_tail[e] = h - (int32_t) k_keep;
++                total_demoted_experts++;
++            }
++        }
++        ggml_backend_tensor_set(l.ffn_exp_map_hot,      map_keep.data(), 0, n_exp * sizeof(int32_t));
++        ggml_backend_tensor_set(l.ffn_exp_map_hot_tail, map_tail.data(), 0, n_exp * sizeof(int32_t));
++    }
++
++    // Refresh tensors_by_name so no pointers reference the freed temporary CPU tensors.
++    for (auto & [name, ptr] : tensors_by_name) {
++        auto it = replace_map.find(ptr);
++        if (it != replace_map.end()) {
++            ptr = it->second;
++        }
++    }
++
++    // Release temporary CPU staging buffers that held only demoted hot tensors.
++    size_t freed_temp_bytes = 0;
++    for (auto it = pimpl->ctxs_bufs.begin(); it != pimpl->ctxs_bufs.end(); ) {
++        ggml_context * c = it->first.get();
++        bool has_any = false;
++        bool all_temp = true;
++        for (ggml_tensor * t = ggml_get_first_tensor(c); t != nullptr; t = ggml_get_next_tensor(c, t)) {
++            has_any = true;
++            if (pimpl->db_hot_demote_temp_tensors.find(t) == pimpl->db_hot_demote_temp_tensors.end()) {
++                all_temp = false;
++                break;
++            }
++        }
++        if (has_any && all_temp) {
++            for (const auto & b : it->second) {
++                freed_temp_bytes += ggml_backend_buffer_get_size(b.get());
++            }
++            it = pimpl->ctxs_bufs.erase(it);
++        } else {
++            ++it;
++        }
++    }
++    pimpl->db_hot_demote_temp_tensors.clear();
++
++    const double keep_mib = ggml_backend_buffer_get_size(keep_buf.get()) / 1024.0 / 1024.0;
++    const double tail_mib = ggml_backend_buffer_get_size(tail_buf.get()) / 1024.0 / 1024.0;
++    const char * keep_name = ggml_backend_buffer_name(keep_buf.get());
++    const char * tail_name = ggml_backend_buffer_name(tail_buf.get());
++
++    std::vector<ggml_backend_buffer_ptr> keep_bufs;
++    keep_bufs.push_back(std::move(keep_buf));
++    pimpl->ctxs_bufs.emplace_back(std::move(keep_ctx), std::move(keep_bufs));
++
++    std::vector<ggml_backend_buffer_ptr> tail_bufs;
++    tail_bufs.push_back(std::move(tail_buf));
++    pimpl->ctxs_bufs.emplace_back(std::move(tail_ctx), std::move(tail_bufs));
++
++    LLAMA_LOG_INFO("%s: dual-band hot demote initialized: %lld experts demoted across %zu layers (kept %.2f MiB on %s, moved %.2f MiB to %s, freed %.2f MiB temp CPU, %.1f ms)\n",
++        __func__, (long long) total_demoted_experts, demote_layers.size(),
++        keep_mib, keep_name, tail_mib, tail_name, freed_temp_bytes / 1024.0 / 1024.0, (ggml_time_us() - t0) / 1000.0);
++}
++
+ // Zero-repack runtime static warm-in-VRAM slice over dual-band cold experts (already sorted hottest-first in EPF1 order).
+ // Controlled by:
+ //   LLAMA_DUAL_BAND_STATIC_WARM_MIB     (default 0 = disabled; VRAM budget split across selected layers)
+@@ -2815,9 +3069,51 @@ ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM
+         // blocks that are not model layers (e.g. the blocks of a head) go with the output
+         buft_list_layer = (size_t) tn.bid < pimpl->dev_layer.size() ? pimpl->dev_layer.at(tn.bid).buft_list : pimpl->dev_output.buft_list;
+     }
++
++    const llama_model_tensor_buft_override * saved_overrides = ml.tensor_buft_overrides;
++    bool is_hot_demote_temp = false;
++
++    if (!ml.no_alloc && tn.bid >= 0 && tn.suffix != nullptr && strcmp(tn.suffix, "weight") == 0 &&
++        !(flags & llama_model_loader::TENSOR_SKIP) && ne.size() == 3 &&
++        buft_list_layer != nullptr && !buft_list_layer->empty() && !ggml_backend_buft_is_host(buft_list_layer->front().second)) {
++        const int64_t n_exps = *(ne.begin() + 2);
++        const bool is_cold_exp =
++            tn.tensor == LLM_TENSOR_FFN_DOWN_EXPS_COLD ||
++            tn.tensor == LLM_TENSOR_FFN_GATE_UP_EXPS_COLD ||
++            tn.tensor == LLM_TENSOR_FFN_GATE_EXPS_COLD ||
++            tn.tensor == LLM_TENSOR_FFN_UP_EXPS_COLD;
++        const bool is_hot_exp =
++            tn.tensor == LLM_TENSOR_FFN_DOWN_EXPS ||
++            tn.tensor == LLM_TENSOR_FFN_GATE_UP_EXPS ||
++            tn.tensor == LLM_TENSOR_FFN_GATE_EXPS ||
++            tn.tensor == LLM_TENSOR_FFN_UP_EXPS;
++
++        // Direct-to-GPU full-layer static warm (k >= n_cold): place cold tensor directly on GPU, zero host RAM duplication & zero prefill DMA.
++        if (is_cold_exp) {
++            auto it = pimpl->db_static_warm_spec.find((size_t) tn.bid);
++            if (it != pimpl->db_static_warm_spec.end() && it->second >= n_exps) {
++                ml.tensor_buft_overrides = nullptr;
++            }
++        } else if (is_hot_exp) {
++            auto it = pimpl->db_hot_demote_spec.find((size_t) tn.bid);
++            if (it != pimpl->db_hot_demote_spec.end() && it->second > 0 && it->second < n_exps) {
++                const std::string cold_down_name = format("blk.%d.ffn_down_exps_cold.weight", tn.bid);
++                if (ml.get_weight(cold_down_name.c_str()) != nullptr) {
++                    buft_list_layer = &pimpl->plain_cpu_buft_list;
++                    ml.tensor_buft_overrides = nullptr;
++                    is_hot_demote_temp = true;
++                }
++            }
++        }
++    }
++
+     ggml_tensor * t = ml.create_tensor(
+         hparams, &pimpl->cpu_buft_list, pimpl->dev_input.buft_list, pimpl->dev_output.buft_list, buft_list_layer,
+         tn, ne, flags);
++    ml.tensor_buft_overrides = saved_overrides;
++    if (is_hot_demote_temp && t != nullptr) {
++        pimpl->db_hot_demote_temp_tensors.insert(t);
++    }
+ 
+     if (tn.suffix == nullptr || strcmp(tn.suffix, "weight") != 0 || (flags & llama_model_loader::TENSOR_NO_SCALE)) {
+         return t;
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 5564103..8b62796 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -376,11 +376,16 @@ struct llama_layer {
+     struct ggml_tensor * ffn_down_exps_warm    = nullptr;
+     struct ggml_tensor * ffn_up_exps_warm      = nullptr;
+     struct ggml_tensor * ffn_gate_up_exps_warm = nullptr;
++    struct ggml_tensor * ffn_gate_exps_hot_tail    = nullptr;
++    struct ggml_tensor * ffn_down_exps_hot_tail    = nullptr;
++    struct ggml_tensor * ffn_up_exps_hot_tail      = nullptr;
++    struct ggml_tensor * ffn_gate_up_exps_hot_tail = nullptr;
+     struct ggml_tensor * ffn_exp_perm       = nullptr;
+     struct ggml_tensor * ffn_exp_map_hot    = nullptr;
+     struct ggml_tensor * ffn_exp_map_cold   = nullptr;
+     struct ggml_tensor * ffn_exp_map_warm      = nullptr;
+     struct ggml_tensor * ffn_exp_map_cold_tail = nullptr;
++    struct ggml_tensor * ffn_exp_map_hot_tail  = nullptr;
+     struct ggml_tensor * ffn_gate_inp_b    = nullptr;
+     struct ggml_tensor * ffn_gate_exps_b   = nullptr;
+     struct ggml_tensor * ffn_down_exps_b   = nullptr;
+@@ -1161,6 +1166,7 @@ struct llama_model_base : public llama_model {
+ 
+     // helper: make the prism.hadamard rotation and sign tensors for the folded weights
+     void load_tensors_hadamard();
++    void init_dual_band_hot_demote();
+     void init_dual_band_static_warm();
+ 
+     // helper: read the SWA pattern as one flag per layer, or as a period expanded by set_swa_pattern
+-- 
+2.53.0
+

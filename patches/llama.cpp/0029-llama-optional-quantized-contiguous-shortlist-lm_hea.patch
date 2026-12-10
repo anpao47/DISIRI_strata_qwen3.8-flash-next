@@ -1,0 +1,203 @@
+From a3d06b608c4f1a62ebf3134f2a62df28c6c212f3 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 02:58:49 -0500
+Subject: [PATCH 29/30] llama: optional quantized contiguous shortlist lm_head
+ for MTP draft
+
+---
+ src/llama-model.cpp     | 122 ++++++++++++++++++++++++++++++++++++++++
+ src/llama-model.h       |   4 ++
+ src/models/qwen4exp.cpp |   8 ++-
+ 3 files changed, 133 insertions(+), 1 deletion(-)
+
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 6e73acc..3d032b0 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -39,6 +39,7 @@
+ #include <sstream>
+ #include <stdexcept>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params & params) {
+@@ -2237,6 +2238,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     load_tensors_hadamard();
+     init_dual_band_hot_demote();
+     init_dual_band_static_warm();
++    init_mtp_draft_lm_head();
+ 
+     return true;
+ }
+@@ -2446,6 +2448,126 @@ void llama_model_base::init_dual_band_hot_demote() {
+         keep_mib, keep_name, tail_mib, tail_name, freed_temp_bytes / 1024.0 / 1024.0, (ggml_time_us() - t0) / 1000.0);
+ }
+ 
++// Optional draft-only quantized contiguous shortlist copy of output.weight for faster MTP draft lm_head.
++// Controlled by LLAMA_MTP_DRAFT_LM_HEAD_Q4 ("1"/"iq4_nl" -> IQ4_NL, "q4_0" -> Q4_0) and LLAMA_MTP_VOCAB_SHORTLIST.
++// Zero effect on target model logits or golden SHAs; disabled when unset.
++void llama_model_base::init_mtp_draft_lm_head() {
++    const char * env_q4 = std::getenv("LLAMA_MTP_DRAFT_LM_HEAD_Q4");
++    if (!env_q4 || !env_q4[0] || strcmp(env_q4, "0") == 0) {
++        return;
++    }
++    if (output == nullptr || output->buffer == nullptr || ggml_backend_buffer_is_host(output->buffer)) {
++        return;
++    }
++    const auto * src_traits = ggml_get_type_traits(output->type);
++    if (src_traits == nullptr || src_traits->to_float == nullptr) {
++        return;
++    }
++
++    ggml_type qtype = GGML_TYPE_IQ4_NL;
++    if (strcmp(env_q4, "q4_0") == 0 || strcmp(env_q4, "Q4_0") == 0) {
++        qtype = GGML_TYPE_Q4_0;
++    } else if (strcmp(env_q4, "q4_k") == 0 || strcmp(env_q4, "q4_K") == 0 || strcmp(env_q4, "Q4_K") == 0) {
++        qtype = GGML_TYPE_Q4_K;
++    }
++
++    const int64_t n_embd  = output->ne[0];
++    const int64_t n_vocab = output->ne[1];
++    if (n_embd <= 0 || n_vocab <= 0 || (n_embd % ggml_blck_size(qtype)) != 0) {
++        return;
++    }
++
++    int64_t n_head_rows = n_vocab;
++    int64_t tail_start  = n_vocab;
++    if (const char * env_sl = std::getenv("LLAMA_MTP_VOCAB_SHORTLIST"); env_sl && env_sl[0]) {
++        const int64_t sl = std::max<int64_t>(0, std::atoll(env_sl));
++        if (sl > 0 && sl < n_vocab) {
++            n_head_rows = sl;
++            for (int64_t t = n_head_rows; t < n_vocab; ++t) {
++                if (vocab.token_get_attr((llama_token) t) != LLAMA_TOKEN_ATTR_NORMAL) {
++                    tail_start = t & ~(int64_t) 15;
++                    if (tail_start < n_head_rows) {
++                        tail_start = n_head_rows;
++                    }
++                    break;
++                }
++            }
++        }
++    }
++
++    const int64_t n_tail_rows  = n_vocab - tail_start;
++    const int64_t n_total_rows = n_head_rows + n_tail_rows;
++    if (n_total_rows <= 0) {
++        return;
++    }
++
++    const int64_t t0 = ggml_time_us();
++    const size_t src_row_bytes = output->nb[1];
++    const size_t dst_row_bytes = ggml_row_size(qtype, n_embd);
++
++    std::vector<uint8_t> src_host((size_t) n_total_rows * src_row_bytes);
++    ggml_backend_tensor_get(output, src_host.data(), 0, (size_t) n_head_rows * src_row_bytes);
++    if (n_tail_rows > 0) {
++        ggml_backend_tensor_get(output,
++            src_host.data() + (size_t) n_head_rows * src_row_bytes,
++            (size_t) tail_start * src_row_bytes,
++            (size_t) n_tail_rows * src_row_bytes);
++    }
++
++    std::vector<uint8_t> dst_host((size_t) n_total_rows * dst_row_bytes);
++    ggml_quantize_init(qtype);
++
++    const unsigned n_threads = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
++    std::vector<std::thread> workers;
++    workers.reserve(n_threads);
++    for (unsigned ti = 0; ti < n_threads; ++ti) {
++        workers.emplace_back([&, ti]() {
++            const int64_t r0 = (n_total_rows * (int64_t) ti) / (int64_t) n_threads;
++            const int64_t r1 = (n_total_rows * (int64_t) (ti + 1)) / (int64_t) n_threads;
++            std::vector<float> row_f32((size_t) n_embd);
++            for (int64_t r = r0; r < r1; ++r) {
++                src_traits->to_float(src_host.data() + (size_t) r * src_row_bytes, row_f32.data(), n_embd);
++                ggml_quantize_chunk(qtype, row_f32.data(), dst_host.data() + (size_t) r * dst_row_bytes, 0, 1, n_embd, nullptr);
++            }
++        });
++    }
++    for (auto & w : workers) {
++        w.join();
++    }
++
++    ggml_init_params cparams = { 4 * ggml_tensor_overhead(), nullptr, true };
++    ggml_context_ptr ctx(ggml_init(cparams));
++    if (!ctx) {
++        return;
++    }
++    ggml_tensor * t = ggml_new_tensor_2d(ctx.get(), qtype, n_embd, n_total_rows);
++    ggml_set_name(t, "output_draft_shortlist.weight");
++
++    ggml_backend_buffer_type_t gpu_buft = ggml_backend_buffer_get_type(output->buffer);
++    ggml_backend_buffer_ptr buf(ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), gpu_buft));
++    if (!buf) {
++        LLAMA_LOG_WARN("%s: failed to allocate draft lm_head buffer (%.2f MiB)\n",
++            __func__, dst_host.size() / 1024.0 / 1024.0);
++        return;
++    }
++    ggml_backend_buffer_set_usage(buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++    ggml_backend_tensor_set(t, dst_host.data(), 0, dst_host.size());
++
++    output_draft_shortlist            = t;
++    output_draft_shortlist_head       = (n_total_rows < n_vocab) ? n_head_rows : 0;
++    output_draft_shortlist_tail_start = (n_total_rows < n_vocab) ? tail_start  : 0;
++
++    std::vector<ggml_backend_buffer_ptr> bufs;
++    bufs.push_back(std::move(buf));
++    pimpl->ctxs_bufs.emplace_back(std::move(ctx), std::move(bufs));
++
++    LLAMA_LOG_INFO("%s: MTP draft lm_head initialized: %s [%lld, %lld] (head=%lld, tail=%lld, %.2f MiB on %s, %.1f ms)\n",
++        __func__, ggml_type_name(qtype), (long long) n_embd, (long long) n_total_rows,
++        (long long) n_head_rows, (long long) n_tail_rows,
++        dst_host.size() / 1024.0 / 1024.0, ggml_backend_buffer_name(pimpl->ctxs_bufs.back().second.front().get()),
++        (ggml_time_us() - t0) / 1000.0);
++}
++
+ // Zero-repack runtime static warm-in-VRAM slice over dual-band cold experts (already sorted hottest-first in EPF1 order).
+ // Controlled by:
+ //   LLAMA_DUAL_BAND_STATIC_WARM_MIB     (default 0 = disabled; VRAM budget split across selected layers)
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 8b62796..25a9db3 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -872,6 +872,9 @@ struct llama_model {
+     struct ggml_tensor * output_norm_b   = nullptr;
+     struct ggml_tensor * output          = nullptr;
+     struct ggml_tensor * output_b        = nullptr;
++    struct ggml_tensor * output_draft_shortlist = nullptr; // optional quantized contiguous shortlist for MTP draft lm_head
++    int64_t output_draft_shortlist_head       = 0;
++    int64_t output_draft_shortlist_tail_start = 0;
+     struct ggml_tensor * output_norm_enc = nullptr;
+ 
+     // NextN/MTP model-level projections
+@@ -1168,6 +1171,7 @@ struct llama_model_base : public llama_model {
+     void load_tensors_hadamard();
+     void init_dual_band_hot_demote();
+     void init_dual_band_static_warm();
++    void init_mtp_draft_lm_head();
+ 
+     // helper: read the SWA pattern as one flag per layer, or as a period expanded by set_swa_pattern
+     void load_swa_pattern(llama_model_loader & ml, uint32_t n_pattern, bool dense_first = false);
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 179560f..f002924 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -779,7 +779,13 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+         return std::max<int64_t>(0, std::atoll(env));
+     }();
+ 
+-    if (mtp_vocab_shortlist > 0 && mtp_vocab_shortlist < output_w->ne[1] && !cparams.training) {
++    const llama_model * out_src_model = (model.output != nullptr) ? &model :
++                                        (cparams.ctx_other != nullptr ? llama_get_model(cparams.ctx_other) : nullptr);
++    if (out_src_model != nullptr && out_src_model->output_draft_shortlist != nullptr && !cparams.training) {
++        cur = build_lora_mm(out_src_model->output_draft_shortlist, cur);
++        res->shortlist_head       = out_src_model->output_draft_shortlist_head;
++        res->shortlist_tail_start = out_src_model->output_draft_shortlist_tail_start;
++    } else if (mtp_vocab_shortlist > 0 && mtp_vocab_shortlist < output_w->ne[1] && !cparams.training) {
+         const int64_t n_head_rows = mtp_vocab_shortlist;
+         int64_t tail_start = output_w->ne[1];
+         for (int64_t t = n_head_rows; t < output_w->ne[1]; ++t) {
+-- 
+2.53.0
+

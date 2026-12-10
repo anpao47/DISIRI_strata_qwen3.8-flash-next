@@ -9,7 +9,6 @@ Environment=PROFILE=speed-64k
 Environment=DUAL_BAND=1
 Environment=HYBRID_CACHE_MIB=0
 Environment=LOAD_MODE=none
-Environment=DRAFT_MAX=3
 Environment=DRAFT_P_MIN=0.0
 Environment=LLAMA_MTP_VOCAB_SHORTLIST=98304
 Environment=HOST=127.0.0.1
@@ -22,13 +21,13 @@ Environment=SLOT_SIMILARITY=0.50
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Selectable Track K profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
-#   speed-64k  (default): 1x64K, 3-slot ZC, warm=0:341,47:341,2:341, cache-ram=3072, 73.0 t/s prod (6/6), 78.5 t/s coding (86.1 peak), 31,885 MiB VRAM
-#   ctx-96k             : 1x96K, 3-slot ZC, cache-ram=2048
-#   ctx-128k            : 1x128K, 3-slot ZC, cache-ram=2048
-#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, 821 t/s pp / 40.3 t/s tg @ 153K, 31,341 MiB VRAM
-#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, 66.0 t/s prod (6/6), 233K needle PASS @ 31,998 MiB VRAM
-#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, warm=0:341, 99.8-104.1 t/s combined 2-slot decode, 32,076 MiB VRAM
+# Selectable Track L profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
+#   speed-64k  (default): 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, dmax=4+q4_0, cache-ram=3072, 78.1 t/s prod (6/6), 83.3 t/s coding (95.4 peak), 32,158 MiB VRAM
+#   ctx-96k             : 1x96K, 3-slot ZC, dmax=4+q4_0, cache-ram=2048
+#   ctx-128k            : 1x128K, 3-slot ZC, dmax=4+q4_0, cache-ram=2048
+#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, dmax=4+q4_0, 92.2/83.5/70.5/42.3 t/s tg @ 157K, 31,526 MiB VRAM
+#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, 68.0 t/s prod (6/6), 233K needle PASS @ 31,994 MiB VRAM
+#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, 109.8 t/s (512g) / 107.7 t/s (256g) combined 2-slot decode, 32,204 MiB VRAM
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5
