@@ -1,0 +1,166 @@
+================================================================================
+ROCPROFV3 ANALYSIS: speed-64k (c3db533, warm=0,47,2,1, dmax=4+q4_0, gargmax=1)
+CSV: /home/asens/.gemini/antigravity/brain/8e891384-b09d-489d-9a63-8a8fff45f3d1/scratch/n0_traces/n0_speed64k/n0_speed64k_kernel_trace.csv
+Timings: prompt_n=962 pp=508.85 t/s | pred=160 tg=81.74 t/s
+================================================================================
+Total kernel dispatches in trace: 125844
+Total gated_delta_net dispatches: 1764 (49 passes; 48 decode passes)
+Steady-state decode cycles analyzed: 44 / 46 (skipped first 2)
+  Full cycle wall time  : med=  40.99 ms, mean=  41.54 ms, min=  38.22 ms
+
+Per-Cycle Time Budget (avg over 44 cycles, wall=41.54 ms, dispatches=2514.6/cycle):
+  GPU active kernel time  :  24.98 ms ( 60.1%)
+  Inter-kernel gap <35us  :   9.13 ms ( 22.0%)
+  Stall/sync gap >=35us   :   7.43 ms ( 17.9%)
+
+Top 40 GPU Kernels per cycle (sorted by Act_us + SGap_us):
+  Kernel                                                              Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  mul_mat_vec_q<()14, 5, false, false, false>                       119.0   4544.9   38.20    356.2      0.0
+  mul_mat_vec_q<()8, 5, false, false, false>                        286.0   3369.9   11.78    869.6      0.0
+  mul_mat_vec_q_moe<()18, 2, false, false>                           29.0   2355.3   81.22     93.3      0.0
+  mul_mat_vec_f<float, float, 5, 256, false, false, float>          192.0   1665.2    8.67    592.5      0.0
+  mul_mat_vec_q_moe<()6, 2, false, false>                            33.0   2126.3   64.43    112.5      0.0
+  mul_mat_vec_q_moe<()23, 2, false, false>                           18.0   1376.1   76.45     58.2      0.0
+  __amd_rocclr_copyBuffer                                            93.4    228.4    2.45   1092.7   2368.4
+  mul_mat_vec_q<()14, 1, false, false, false>                         7.8   1294.8  165.13     24.0      0.0
+  mul_mat_vec_q<()8, 1, false, false, false>                         50.9    838.0   16.48    152.3      0.0
+  mul_mat_vec_q_moe<()20, 2, false, false>                           16.0    764.4   47.77     54.4      0.0
+  mul_mat_vec_q<()14, 5, true, false, false>                         47.0    632.4   13.46    157.1      0.0
+  moe_weighted_reduction_f32                                         51.9    194.1    3.74    527.3   5033.3
+  gated_delta_net_cuda<128, false, false, true, 4, true>             36.0    597.2   16.59    108.3      0.0
+  quantize_q8_1<float>                                              102.8    152.7    1.49    490.5      0.0
+  rms_norm_f32<float, 1024, 1, true, true, false, false, float>     117.6    273.6    2.33    357.9     11.2
+  dsv4_hc_post<false, true, float>                                  103.8    265.6    2.56    310.9      0.0
+  dsv4_hc_pre<true, float>                                          108.7    229.1    2.11    323.8      0.0
+  topk_moe_cuda<512, false>                                          51.9    362.8    6.99    179.2      0.0
+  scale_silu_f32_kernel                                             109.7    160.9    1.47    333.5      0.0
+  mul_mat_vec_q<()20, 1, false, false, false>                         7.8    365.0   46.69     23.6      0.0
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, ()1   12.0    322.3   26.86     37.7      0.0
+  mul_mat_vec_q_moe<()22, 2, false, false>                            5.0    303.5   60.70     16.0      0.0
+  __amd_rocclr_copyBufferRectAligned                                 73.0     92.7    1.27    224.3      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                    55.9    107.0    1.91    189.2      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                     36.0    152.4    4.23    111.0      0.0
+  unary_gated_op_kernel<&(op_sigmoid(float)), float>                 52.9     96.8    1.83    164.4      0.0
+  mul_mat_f<__hip_bfloat162, 32, 5, 7>                               24.0    175.2    7.30     73.9      0.0
+  mul_mat_vec_f_pair_kernel<5, 256>                                  36.0    128.8    3.58    117.6      0.0
+  k_get_rows_multi_i32_scalar                                        48.0     97.0    2.02    149.3      0.0
+  unary_bcast0_mul_kernel<&(op_sigmoid(float)), float>               52.9     68.8    1.30    175.5      0.0
+  rms_norm_f32<float, 32, 1, true, true, false, false, float>        48.0     87.4    1.82    148.0      0.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23q   48.0     79.4    1.65    145.1      0.0
+  k_bin_bcast<&(op_add(float, float)), float, float, float, float    45.9     72.7    1.58    139.4      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                      36.0     99.8    2.77    108.3      0.0
+  k_get_rows_multi_copy<HIP_vector_type<int, 4u> >                   36.0     64.4    1.79    112.0      0.0
+  k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HIP_   24.0     86.9    3.62     72.7      0.0
+  k_argsort_f32_i32<(ggml_sort_order)1>                              12.0    120.5   10.04     37.3      0.0
+  dequantize_block_q8_0_f16<false, false>                            24.0     56.4    2.35     74.0      0.0
+  mul_mat_vec_q_moe<()42, 2, false, false>                            3.0    111.4   37.13     10.3      0.0
+  argmax_f32                                                          3.9    108.1   27.64     11.9      0.0
+
+Attention / QSA / Fusion-Target Kernel Breakdown per cycle:
+  Kernel                                                              Cnt   Act_us  Avg_us  SGap_us
+  gated_delta_net_cuda<128, false, false, true, 4, true>             36.0    597.2   16.59    108.3
+  quantize_q8_1<float>                                              102.8    152.7    1.49    490.5
+  dsv4_hc_post<false, true, float>                                  103.8    265.6    2.56    310.9
+  dsv4_hc_pre<true, float>                                          108.7    229.1    2.11    323.8
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, ()1, ()1   12.0    322.3   26.86     37.7
+  ssm_conv_state_f32<128ul, 4ul>                                     36.0    152.4    4.23    111.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23q   48.0     79.4    1.65    145.1
+  rms_norm_mul_rope_f32<64, false, float, true>                      36.0     99.8    2.77    108.3
+  k_argsort_f32_i32<(ggml_sort_order)1>                              12.0    120.5   10.04     37.3
+  dequantize_block_q8_0_f16<false, false>                            24.0     56.4    2.35     74.0
+  argmax_f32                                                          3.9    108.1   27.64     11.9
+  flash_attn_stream_k_fixup_general<256, 8, 4>                       12.0     82.1    6.84     37.2
+  fwht_cuda<256, float>                                              24.0     32.6    1.36     73.0
+  fwht_cuda<64, float>                                               24.0     29.6    1.23     72.4
+  top_k_mask_kernel<__half>                                          12.0     40.5    3.37     37.2
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>                 12.0     35.5    2.96     37.4
+  flash_attn_tile<256, 256, 1, 4, false, false, ()1, ()1, false, f    3.9     37.9    9.70     11.9
+  rms_norm_mul_rope_f32<256, false, __half, true>                     3.9     10.4    2.67     12.9
+  flash_attn_combine_results<256>                                     3.9     10.4    2.67     11.9
+  rms_norm_mul_rope_f32<256, false, float, true>                      3.9      9.4    2.41     11.8
+  rms_norm_mul_rope_f32<64, false, __half, true>                      1.0      3.5    3.52      3.4
+  -> Highlighted subtotal (Act + SGap): 4543.4 us (4.54 ms/cycle)
+
+================================================================================
+ROCPROFV3 ANALYSIS: ctx-256k @ 216K (c3db533, q4_0/q4_0, dmax=3, gargmax=1)
+CSV: /home/asens/.gemini/antigravity/brain/8e891384-b09d-489d-9a63-8a8fff45f3d1/scratch/n0_traces/n0_ctx256k_216k/n0_ctx256k_216k_kernel_trace.csv
+Timings: prompt_n=216016 pp=713.37 t/s | pred=80 tg=33.28 t/s
+================================================================================
+Total kernel dispatches in trace: 1019144
+Total gated_delta_net dispatches: 8856 (246 passes; 35 decode passes)
+Steady-state decode cycles analyzed: 31 / 33 (skipped first 2)
+  Full cycle wall time  : med=  71.03 ms, mean=  70.99 ms, min=  67.06 ms
+
+Per-Cycle Time Budget (avg over 31 cycles, wall=70.99 ms, dispatches=2576.5/cycle):
+  GPU active kernel time  :  52.06 ms ( 73.3%)
+  Inter-kernel gap <35us  :   9.48 ms ( 13.4%)
+  Stall/sync gap >=35us   :   9.45 ms ( 13.3%)
+
+Top 40 GPU Kernels per cycle (sorted by Act_us + SGap_us):
+  Kernel                                                              Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  flash_attn_ext_vec<256, 1, ()2, ()2, false, false, false>           3.0  23557.8 7852.59      9.6      0.0
+  mul_mat_vec_q<()14, 4, false, false, false>                       115.1   4430.9   38.49    345.7      0.0
+  mul_mat_vec_q<()8, 4, false, false, false>                        279.7   3719.6   13.30    858.1      0.0
+  mul_mat_vec_f<float, float, 4, 256, false, false, float>          185.8   1569.3    8.45    576.8      0.0
+  mul_mat_vec_q_moe<()18, 2, false, false>                           28.0   2000.2   71.44     90.6      0.0
+  mul_mat_vec_q_moe<()6, 2, false, false>                            33.0   1853.1   56.15    114.4      0.0
+  flash_attn_mask_to_sparse_indices<1, false>                        12.0   1748.9  145.74     37.7      0.0
+  k_get_rows<32, 2, &(dequantize_q4_0(void const*, long, int, HIP_   24.0   1257.0   52.38     72.7      0.0
+  __amd_rocclr_copyBuffer                                            85.4    184.1    2.16   1139.6   4162.6
+  mul_mat_vec_q_moe<()23, 2, false, false>                           17.0   1135.6   66.80     55.0      0.0
+  flash_attn_tile<256, 256, 1, 4, false, false, ()1, ()1, false, t   12.0   1044.7   87.06     37.3      0.0
+  mul_mat_vec_q<()14, 1, false, false, false>                         6.0    994.5  165.75     18.5      0.0
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>                 12.0    815.7   67.97     37.5      0.0
+  top_k_radix_select<256, 8>                                         48.0    632.3   13.17    146.0      0.0
+  mul_mat_vec_q<()8, 1, false, false, false>                         39.0    641.5   16.45    115.9      0.0
+  moe_weighted_reduction_f32                                         51.0    190.1    3.73    547.5   5260.0
+  mul_mat_vec_q<()14, 4, true, false, false>                         45.5    565.2   12.43    156.4      0.0
+  quantize_q8_1<float>                                              102.5    146.6    1.43    507.6      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>             36.0    536.2   14.89    108.8      0.0
+  mul_mat_vec_q_moe<()20, 2, false, false>                           13.0    591.0   45.46     45.0      0.0
+  rms_norm_f32<float, 1024, 1, true, true, false, false, float>     114.0    263.0    2.31    345.7     18.5
+  dsv4_hc_pre<true, float>                                          106.0    222.8    2.10    317.2      0.0
+  dsv4_hc_post<false, true, float>                                  102.0    230.1    2.26    306.3      0.0
+  topk_moe_cuda<512, false>                                          51.0    351.2    6.89    173.4      0.0
+  scale_silu_f32_kernel                                             107.0    164.3    1.54    329.6      0.0
+  _ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23q   56.0    147.7    2.64    171.8      0.0
+  mul_mat_vec_q<()20, 1, false, false, false>                         6.0    278.9   46.49     18.2      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                    52.5    102.2    1.94    181.3      0.0
+  __amd_rocclr_copyBufferRectAligned                                 60.6     78.3    1.29    188.7      0.0
+  top_k_radix_histogram<256, 8>                                      48.0    118.5    2.47    146.9      0.0
+  unary_gated_op_kernel<&(op_sigmoid(float)), float>                 52.0     91.0    1.75    165.9      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                     36.0    140.4    3.90    113.0      0.0
+  unary_bcast0_mul_kernel<&(op_sigmoid(float)), float>               52.0     73.0    1.40    175.0      0.0
+  k_get_rows_multi_i32_scalar                                        48.0     96.4    2.01    149.7      0.0
+  dequantize_block_q4_0_f16_rows                                     24.0    169.2    7.05     74.3      0.0
+  mul_mat_f<__hip_bfloat162, 32, 4, 7>                               23.2    169.1    7.28     71.7      0.0
+  rms_norm_f32<float, 32, 1, true, true, false, false, float>        48.0     91.2    1.90    147.9      0.0
+  mul_mat_vec_f_pair_kernel<4, 256>                                  34.8    118.4    3.40    107.2      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                      37.0    107.4    2.90    115.3      0.0
+  k_bin_bcast<&(op_add(float, float)), float, float, float, float    45.0     75.0    1.67    137.4      0.0
+
+Attention / QSA / Fusion-Target Kernel Breakdown per cycle:
+  Kernel                                                              Cnt   Act_us  Avg_us  SGap_us
+  flash_attn_ext_vec<256, 1, ()2, ()2, false, false, false>           3.0  23557.8 7852.59      9.6
+  flash_attn_mask_to_sparse_indices<1, false>                        12.0   1748.9  145.74     37.7
+  flash_attn_tile<256, 256, 1, 4, false, false, ()1, ()1, false, t   12.0   1044.7   87.06     37.3
+  lightning_indexer_kernel_vec<8, 64, 128l, 4l, ()0>                 12.0    815.7   67.97     37.5
+  top_k_radix_select<256, 8>                                         48.0    632.3   13.17    146.0
+  quantize_q8_1<float>                                              102.5    146.6    1.43    507.6
+  gated_delta_net_cuda<128, false, false, true, 4, true>             36.0    536.2   14.89    108.8
+  dsv4_hc_pre<true, float>                                          106.0    222.8    2.10    317.2
+  dsv4_hc_post<false, true, float>                                  102.0    230.1    2.26    306.3
+  _ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23q   56.0    147.7    2.64    171.8
+  top_k_radix_histogram<256, 8>                                      48.0    118.5    2.47    146.9
+  ssm_conv_state_f32<128ul, 4ul>                                     36.0    140.4    3.90    113.0
+  dequantize_block_q4_0_f16_rows                                     24.0    169.2    7.05     74.3
+  rms_norm_mul_rope_f32<64, false, float, true>                      37.0    107.4    2.90    115.3
+  fwht_cuda<256, float>                                              31.0     42.1    1.36     94.8
+  fwht_cuda<64, float>                                               31.0     39.3    1.27     96.0
+  top_k_mask_kernel<__half>                                          12.0     68.7    5.73     37.8
+  argmax_f32                                                          3.0     83.2   27.73      9.2
+  top_k_radix_gather<256, 8>                                         12.0     38.8    3.23     37.7
+  flash_attn_combine_results<256>                                    15.0     29.5    1.97     46.6
+  top_k_radix_init                                                   12.0     12.1    1.00     37.5
+  rms_norm_mul_rope_f32<256, false, float, true>                      6.0     14.7    2.45     18.8
+  -> Highlighted subtotal (Act + SGap): 32454.3 us (32.45 ms/cycle)

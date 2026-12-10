@@ -1,7 +1,7 @@
 From d4bcf1e83d7b0ad1c5f5808d673bd87be9e53cc0 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Tue, 8 Dec 2026 14:44:41 -0500
-Subject: [PATCH 02/34] mtp: support cross-model shared token_embd/output
+Subject: [PATCH 02/38] mtp: support cross-model shared token_embd/output
  borrowing and guard dense-MTP kpool
 
 ---

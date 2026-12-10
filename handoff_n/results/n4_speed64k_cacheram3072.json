@@ -1,0 +1,84 @@
+{
+  "label": "n4_speed64k_cacheram3072",
+  "mode": "cache-ram",
+  "cache_ram_mib": 3072,
+  "ctx": 65536,
+  "parallel": 1,
+  "peak_rss_gib": 32.72,
+  "peak_vram_mib": 32163.3,
+  "swap_delta_kib": -920,
+  "runs": [
+    {
+      "repo": "REPO_ALPHA",
+      "phase": "cold_1",
+      "cache_n": 0,
+      "prompt_n": 32321,
+      "prompt_ms": 23277.2,
+      "prompt_tps": 1388.5,
+      "decode_tps": 64.45,
+      "wall_s": 24.04,
+      "rss_gib": 30.55,
+      "vram_mib": 32145.9
+    },
+    {
+      "repo": "REPO_BETA",
+      "phase": "cold_2",
+      "cache_n": 0,
+      "prompt_n": 33054,
+      "prompt_ms": 23355.4,
+      "prompt_tps": 1415.3,
+      "decode_tps": 87.92,
+      "wall_s": 24.16,
+      "rss_gib": 31.5,
+      "vram_mib": 32147.3
+    },
+    {
+      "repo": "REPO_GAMMA",
+      "phase": "cold_3",
+      "cache_n": 0,
+      "prompt_n": 33164,
+      "prompt_ms": 23404.2,
+      "prompt_tps": 1417.0,
+      "decode_tps": 62.58,
+      "wall_s": 23.72,
+      "rss_gib": 32.45,
+      "vram_mib": 32148.8
+    },
+    {
+      "repo": "REPO_ALPHA",
+      "phase": "warm_1",
+      "cache_n": 30273,
+      "prompt_n": 2048,
+      "prompt_ms": 1706.5,
+      "prompt_tps": 1200.1,
+      "decode_tps": 27.39,
+      "wall_s": 1.96,
+      "rss_gib": 32.47,
+      "vram_mib": 32150.2
+    },
+    {
+      "repo": "REPO_BETA",
+      "phase": "warm_2",
+      "cache_n": 31006,
+      "prompt_n": 2050,
+      "prompt_ms": 1791.9,
+      "prompt_tps": 1144.0,
+      "decode_tps": 90.02,
+      "wall_s": 2.63,
+      "rss_gib": 32.59,
+      "vram_mib": 32150.1
+    },
+    {
+      "repo": "REPO_GAMMA",
+      "phase": "warm_3",
+      "cache_n": 31116,
+      "prompt_n": 2051,
+      "prompt_ms": 1795.1,
+      "prompt_tps": 1142.5,
+      "decode_tps": 82.5,
+      "wall_s": 1.99,
+      "rss_gib": 32.72,
+      "vram_mib": 32163.3
+    }
+  ]
+}

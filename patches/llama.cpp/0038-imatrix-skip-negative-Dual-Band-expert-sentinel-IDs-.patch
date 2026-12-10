@@ -1,0 +1,29 @@
+From 99c2fb69bc20acb17ab4eb21c44fe2e99b11f183 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 13:11:08 -0500
+Subject: [PATCH 38/38] imatrix: skip negative Dual-Band expert sentinel IDs in
+ collect_imatrix
+
+---
+ tools/imatrix/imatrix.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/tools/imatrix/imatrix.cpp b/tools/imatrix/imatrix.cpp
+index 7abd83e..548d953 100644
+--- a/tools/imatrix/imatrix.cpp
++++ b/tools/imatrix/imatrix.cpp
+@@ -648,7 +648,10 @@ bool IMatrixCollector::collect_imatrix(struct ggml_tensor * t, bool ask, void *
+         for (int64_t idx = 0; idx < n_ids; ++idx) {
+             for (int64_t row = 0; row < n_tokens; ++row) {
+                 const int32_t ex = *(const int32_t *) (m_ids.data() + row * ids->nb[1] + idx * ids->nb[0]);
+-                GGML_ASSERT(ex >= 0 && ex < n_as);  // sanity check
++                if (ex < 0) {
++                    continue; // Dual-Band: expert routed to the other band
++                }
++                GGML_ASSERT(ex < n_as);  // sanity check
+                 const int64_t i11 = idx % src1->ne[1];
+                 const float * x = (const float *) (data + i11 * src1->nb[1] + row * src1->nb[2]);
+                 float * acc = e.values.data() + ex * ne0;
+-- 
+2.53.0
+

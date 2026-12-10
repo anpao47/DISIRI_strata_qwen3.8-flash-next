@@ -1,0 +1,605 @@
+From a962ea205e77fc30ed28926b6782c5ce2f25ec7c Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 12:05:18 -0500
+Subject: [PATCH 35/38] llama/hip: opt-in zero-VRAM MTP draft KV sink+window
+ attention and 2-pass sparse mask compaction
+
+---
+ ggml/src/ggml-cuda/fattn-common.cuh |  13 +-
+ ggml/src/ggml-cuda/fattn.cu         | 226 +++++++++++++++++++++++++++-
+ src/llama-graph.cpp                 |  73 ++++++++-
+ src/llama-graph.h                   |   6 +
+ src/llama-kv-cache.cpp              |  66 ++++++++
+ src/llama-kv-cache.h                |   7 +-
+ src/models/qwen4exp.cpp             |  20 +++
+ 7 files changed, 394 insertions(+), 17 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
+index 98b7308..a6513b2 100644
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1052,7 +1052,8 @@ static __global__ void flash_attn_mask_to_KV_max(
+ }
+ 
+ void ggml_cuda_flash_attn_ext_compact_mask(
+-        const ggml_tensor * mask, int32_t * indices, int32_t * counts, int32_t n_queries, int32_t ncols1, int32_t n_kv_max, cudaStream_t stream);
++        const ggml_tensor * mask, int32_t * indices, int32_t * counts, int32_t * split_counts,
++        int32_t n_queries, int32_t ncols1, int32_t n_kv_max, cudaStream_t stream);
+ 
+ template<int D, int ncols1, int ncols2> // D == head size
+ __launch_bounds__(D, 1)
+@@ -1377,8 +1378,14 @@ void launch_fattn(
+ 
+         n_lists = size_t((Q->ne[1] + ncols1 - 1) / ncols1) * mask->ne[3];
+ 
+-        KV_max.alloc(size_t(n_kv_max)*n_lists + n_lists);
+-        ggml_cuda_flash_attn_ext_compact_mask(mask, KV_max.ptr, KV_max.ptr + size_t(n_kv_max)*n_lists, Q->ne[1], ncols1, n_kv_max, main_stream);
++        constexpr size_t n_compact_splits = 16;
++        KV_max.alloc(size_t(n_kv_max)*n_lists + n_lists + n_compact_splits*n_lists);
++        ggml_cuda_flash_attn_ext_compact_mask(
++            mask,
++            KV_max.ptr,
++            KV_max.ptr + size_t(n_kv_max)*n_lists,
++            KV_max.ptr + size_t(n_kv_max)*n_lists + n_lists,
++            Q->ne[1], ncols1, n_kv_max, main_stream);
+     }
+ 
+     // the kernel reads only the rows listed by kv_rows or by the sparse indices, and row 0 for the padding
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 4a06fe7..35b9082 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -103,21 +103,225 @@ static __global__ void flash_attn_mask_to_sparse_indices(
+     // the dependent grid reads indices, signal once the row is complete
+     ggml_cuda_pdl_lc();
+ }
++static __device__ __forceinline__ uint32_t fattn_mask_u4_finite_bits(const uint4 v) {
++    auto f2 = [](uint32_t pair) -> uint32_t {
++        return (((pair & 0x7C00u) != 0x7C00u) ? 1u : 0u) |
++               (((pair & 0x7C000000u) != 0x7C000000u) ? 2u : 0u);
++    };
++    return f2(v.x) | (f2(v.y) << 2) | (f2(v.z) << 4) | (f2(v.w) << 6);
++}
++
++template <int ncols1, bool oob, int N_SPLITS>
++__launch_bounds__(256, 2)
++static __global__ void flash_attn_mask_to_sparse_count(
++        const half * __restrict__ mask_ptr, int32_t * __restrict__ split_counts_ptr,
++        const int ne30, const int n_queries, const int64_t s31, const int64_t s33) {
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    const int tid      = threadIdx.x;
++    const int warp     = tid / warp_size;
++    const int lane     = tid % warp_size;
++    const int group    = blockIdx.x;
++    const int sequence = blockIdx.y;
++    const int split_id = blockIdx.z;
++
++    const int q0 = group * ncols1;
++    const int q1 = min(q0 + ncols1, n_queries);
++
++    const half * mask = mask_ptr + sequence * s33 + q0 * s31;
++    const int c_step  = ((ne30 / 8 + N_SPLITS - 1) / N_SPLITS) * 8;
++    const int c_start = split_id * c_step;
++    const int c_end   = min(ne30, c_start + c_step);
++
++    int local_count = 0;
++    for (int i = c_start + tid * 8; i < c_end; i += 256 * 8) {
++        uint32_t sel_bits = 0;
++#pragma unroll
++        for (int q = 0; q < ncols1; ++q) {
++            if (!oob || q < q1 - q0) {
++                const uint4 v = *reinterpret_cast<const uint4 *>(mask + q * s31 + i);
++                sel_bits |= fattn_mask_u4_finite_bits(v);
++            }
++        }
++        local_count += __popc(sel_bits);
++    }
++
++    local_count = warp_reduce_sum(local_count);
++
++    __shared__ int warp_sums[256 / warp_size];
++    if (lane == 0) {
++        warp_sums[warp] = local_count;
++    }
++    __syncthreads();
++
++    if (tid == 0) {
++        int sum = 0;
++#pragma unroll
++        for (int iw = 0; iw < 256 / warp_size; ++iw) {
++            sum += warp_sums[iw];
++        }
++        const int64_t list_id = int64_t(sequence) * gridDim.x + group;
++        split_counts_ptr[list_id * N_SPLITS + split_id] = sum;
++    }
++}
++
++template <int ncols1, bool oob, int N_SPLITS>
++__launch_bounds__(256, 2)
++static __global__ void flash_attn_mask_to_sparse_scatter(
++        const half * __restrict__ mask_ptr, int32_t * __restrict__ indices_ptr,
++        int32_t * __restrict__ counts_ptr, const int32_t * __restrict__ split_counts_ptr,
++        const int ne30, const int n_queries, const int n_kv_max, const int64_t s31, const int64_t s33) {
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    const int tid      = threadIdx.x;
++    const int warp     = tid / warp_size;
++    const int lane     = tid % warp_size;
++    const int group    = blockIdx.x;
++    const int sequence = blockIdx.y;
++    const int split_id = blockIdx.z;
++
++    const int64_t list_id = int64_t(sequence) * gridDim.x + group;
++    const int32_t * sc    = split_counts_ptr + list_id * N_SPLITS;
++    int32_t * indices     = indices_ptr + list_id * n_kv_max;
++
++    int base_offset = 0;
++    int total_count = 0;
++    int my_count    = 0;
++#pragma unroll
++    for (int k = 0; k < N_SPLITS; ++k) {
++        const int c = sc[k];
++        if (k < split_id) {
++            base_offset += c;
++        }
++        if (k == split_id) {
++            my_count = c;
++        }
++        total_count += c;
++    }
++
++    if (split_id == N_SPLITS - 1) {
++        const int count = min(total_count, n_kv_max);
++        for (int i = count + tid; i < n_kv_max; i += blockDim.x) {
++            indices[i] = -1;
++        }
++        if (tid == 0) {
++            counts_ptr[list_id] = count;
++        }
++    }
++
++    if (my_count == 0 || base_offset >= n_kv_max) {
++        return;
++    }
++
++    const int q0 = group * ncols1;
++    const int q1 = min(q0 + ncols1, n_queries);
++
++    const half * mask = mask_ptr + sequence * s33 + q0 * s31;
++    const int c_step  = ((ne30 / 8 + N_SPLITS - 1) / N_SPLITS) * 8;
++    const int c_start = split_id * c_step;
++    const int c_end   = min(ne30, c_start + c_step);
++
++    __shared__ int warp_offsets[2][256 / warp_size];
++    int buf     = 0;
++    int row_off = base_offset;
++
++    for (int i0 = c_start; i0 < c_end && row_off < n_kv_max; i0 += 256 * 8) {
++        const int i = i0 + tid * 8;
++        uint32_t sel_bits = 0;
++        if (i < c_end) {
++#pragma unroll
++            for (int q = 0; q < ncols1; ++q) {
++                if (!oob || q < q1 - q0) {
++                    const uint4 v = *reinterpret_cast<const uint4 *>(mask + q * s31 + i);
++                    sel_bits |= fattn_mask_u4_finite_bits(v);
++                }
++            }
++        }
++        const int t_cnt = __popc(sel_bits);
++
++        int w_inc = t_cnt;
++#pragma unroll
++        for (int delta = 1; delta < warp_size; delta <<= 1) {
++            const int up = ggml_cuda_shfl_up(w_inc, delta, warp_size);
++            if (lane >= delta) {
++                w_inc += up;
++            }
++        }
++        const int warp_total = ggml_cuda_shfl(w_inc, warp_size - 1, warp_size);
++        const int w_exc      = w_inc - t_cnt;
++
++        if (lane == 0) {
++            warp_offsets[buf][warp] = warp_total;
++        }
++        __syncthreads();
++
++        int block_off   = 0;
++        int chunk_total = 0;
++#pragma unroll
++        for (int iw = 0; iw < 256 / warp_size; ++iw) {
++            const int wc = warp_offsets[buf][iw];
++            if (iw < warp) {
++                block_off += wc;
++            }
++            chunk_total += wc;
++        }
++        buf ^= 1;
++
++        if (chunk_total == 0) {
++            continue;
++        }
++
++        int dst = row_off + block_off + w_exc;
++        while (sel_bits != 0 && dst < n_kv_max) {
++            const int b = __ffs(sel_bits) - 1;
++            indices[dst++] = i + b;
++            sel_bits &= sel_bits - 1;
++        }
++        row_off += chunk_total;
++    }
++}
+ #endif // !defined(GGML_USE_MUSA)
+ 
+ void ggml_cuda_flash_attn_ext_compact_mask(
+-        const ggml_tensor * mask, int32_t * indices, int32_t * counts, int32_t n_queries, int32_t ncols1, int32_t n_kv_max, cudaStream_t stream) {
++        const ggml_tensor * mask, int32_t * indices, int32_t * counts, int32_t * split_counts,
++        int32_t n_queries, int32_t ncols1, int32_t n_kv_max, cudaStream_t stream) {
+ #ifdef GGML_USE_MUSA
+-    GGML_UNUSED_VARS(mask, indices, counts, n_queries, ncols1, n_kv_max, stream);
++    GGML_UNUSED_VARS(mask, indices, counts, split_counts, n_queries, ncols1, n_kv_max, stream);
+     GGML_ABORT("sparse flash attention is not supported on MUSA");
+ #else
+     const int64_t s31 = mask->nb[1] / sizeof(half);
+     const int64_t s33 = mask->nb[3] / sizeof(half);
+-    const dim3 blocks_num((n_queries + ncols1 - 1)/ncols1, mask->ne[3], 1);
+-    const dim3 block_dim(256, 1, 1);
+-    const ggml_cuda_kernel_launch_params launch_params(blocks_num, block_dim, 0, stream);
++    const int n_groups = (n_queries + ncols1 - 1) / ncols1;
+     // the last group of queries is partial only if ncols1 does not divide n_queries
+     GGML_ASSERT(ncols1 == 1 || ncols1 == 8);
++
++    constexpr int N_SPLITS = 16;
++    const bool use_2pass = split_counts != nullptr &&
++                           mask->ne[0] >= 16384 &&
++                           (mask->ne[0] % 8 == 0) &&
++                           (s31 % 8 == 0) &&
++                           (s33 % 8 == 0) &&
++                           (((uintptr_t) mask->data & 15) == 0);
++    if (use_2pass) {
++        const dim3 blocks_num(n_groups, mask->ne[3], N_SPLITS);
++        const dim3 block_dim(256, 1, 1);
++        const ggml_cuda_kernel_launch_params launch_params(blocks_num, block_dim, 0, stream);
++        const auto count_kernel = ncols1 == 1       ? flash_attn_mask_to_sparse_count<1, false, N_SPLITS> :
++                                  n_queries % 8 != 0 ? flash_attn_mask_to_sparse_count<8, true,  N_SPLITS> :
++                                                       flash_attn_mask_to_sparse_count<8, false, N_SPLITS>;
++        const auto scatter_kernel = ncols1 == 1       ? flash_attn_mask_to_sparse_scatter<1, false, N_SPLITS> :
++                                    n_queries % 8 != 0 ? flash_attn_mask_to_sparse_scatter<8, true,  N_SPLITS> :
++                                                         flash_attn_mask_to_sparse_scatter<8, false, N_SPLITS>;
++        ggml_cuda_kernel_launch(count_kernel, launch_params,
++            (const half *) mask->data, split_counts, int(mask->ne[0]), n_queries, s31, s33);
++        CUDA_CHECK(cudaGetLastError());
++        ggml_cuda_kernel_launch(scatter_kernel, launch_params,
++            (const half *) mask->data, indices, counts, split_counts, int(mask->ne[0]), n_queries, n_kv_max, s31, s33);
++        CUDA_CHECK(cudaGetLastError());
++        return;
++    }
++
++    const dim3 blocks_num(n_groups, mask->ne[3], 1);
++    const dim3 block_dim(256, 1, 1);
++    const ggml_cuda_kernel_launch_params launch_params(blocks_num, block_dim, 0, stream);
+     const auto kernel = ncols1 == 1       ? flash_attn_mask_to_sparse_indices<1, false> :
+                         n_queries % 8 != 0 ? flash_attn_mask_to_sparse_indices<8, true>  :
+                                              flash_attn_mask_to_sparse_indices<8, false>;
+@@ -789,20 +993,26 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+ 
+     // without a bias only the MMA and vec kernels read K/V through kv_rows
+     if (kv_rows) {
+-        if (!(GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc) && mask)) {
++        if (!mask) {
+             return BEST_FATTN_KERNEL_NONE;
+         }
+         float logit_softcap = 0.0f;
+         memcpy(&logit_softcap, (const float *) KQV->op_params + 2, sizeof(float));
+ 
+-        // the vec kernel reads quantized/bf16/f8 K/V in place, the MMA kernel would convert the whole cache to f16
++        const bool is_nvidia_turing = GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc);
++
++        // the vec kernel reads quantized/bf16/f8 (and on non-NVIDIA, f16) K/V in place, avoiding full-cache f16 conversion
+         // only for K/V pairs with a compiled vec kernel, the f16 fallback of the vec kernel also converts the whole cache
+         const bool vec_rows = n_kv % FATTN_KQ_STRIDE == 0 &&
+-            (K->type != GGML_TYPE_F16 || V->type != GGML_TYPE_F16) && K->type != GGML_TYPE_F32 && V->type != GGML_TYPE_F32 &&
++            (!is_nvidia_turing || K->type != GGML_TYPE_F16 || V->type != GGML_TYPE_F16) &&
++            K->type != GGML_TYPE_F32 && V->type != GGML_TYPE_F32 &&
+             Q->ne[1] == 1 && logit_softcap == 0.0f && ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type) != nullptr;
+         if (vec_rows) {
+             return BEST_FATTN_KERNEL_VEC;
+         }
++        if (!is_nvidia_turing) {
++            return BEST_FATTN_KERNEL_NONE;
++        }
+         return Q->ne[0] != 40 && Q->ne[0] != 72 ? BEST_FATTN_KERNEL_MMA_F16 : BEST_FATTN_KERNEL_NONE;
+     }
+ 
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 50eaa16..48dac49 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -741,6 +741,36 @@ void llm_graph_input_attn_no_cache::set_input(const llama_ubatch * ubatch) {
+     }
+ }
+ 
++bool llm_graph_input_attn_kv::enable_kv_window(ggml_context * ctx, const llama_ubatch & ubatch, int64_t n_sinks, int64_t n_window) {
++    if (n_window <= 0 || !cparams.flash_attn || !cparams.causal_attn || mctx == nullptr || mctx->get_n_stream() != 1) {
++        return false;
++    }
++
++    const uint32_t n_slices = llama_kv_cache::get_n_kv_slices(ubatch);
++    if (n_slices == 0 || ubatch.n_tokens != n_slices) {
++        return false;
++    }
++
++    const int64_t sinks  = std::max<int64_t>(0, n_sinks);
++    const int64_t n_rows = GGML_PAD(sinks + n_window, 256);
++    if (mctx->get_n_kv() <= (uint32_t) n_rows) {
++        return false;
++    }
++
++    self_attn_mask.n_kv = mctx->get_n_kv();
++    self_attn_mask.rows = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_rows, n_slices);
++    ggml_set_input(self_attn_mask.rows);
++    ggml_set_name(self_attn_mask.rows, "attn_inp_mtp_kv_rows");
++
++    self_attn_mask.raw = ggml_new_tensor_4d(ctx, GGML_TYPE_F16, n_rows, 1, 1, n_slices);
++    ggml_set_input(self_attn_mask.raw);
++    ggml_set_name(self_attn_mask.raw, "attn_inp_mtp_kq_mask");
++
++    kv_window_sinks = sinks;
++    kv_window_size  = n_window;
++    return true;
++}
++
+ void llm_graph_input_attn_kv::set_input(const llama_ubatch * ubatch) {
+     // the idxs are left unallocated when the KV cache is bypassed during training
+     if (self_k_idxs && self_k_idxs->buffer) {
+@@ -753,7 +783,11 @@ void llm_graph_input_attn_kv::set_input(const llama_ubatch * ubatch) {
+     // the mask is left unallocated when the graph only stores K/V without attending
+     // (e.g. DFlash's KV-injection pass)
+     if (self_attn_mask.raw && self_attn_mask.raw->buffer) {
+-        mctx->set_input_attn_mask(self_attn_mask, ubatch, cparams.causal_attn);
++        if (kv_window_size > 0) {
++            mctx->set_input_attn_mask_window(self_attn_mask, ubatch, kv_window_sinks, kv_window_size);
++        } else {
++            mctx->set_input_attn_mask(self_attn_mask, ubatch, cparams.causal_attn);
++        }
+     }
+ }
+ 
+@@ -767,7 +801,19 @@ bool llm_graph_input_attn_kv::can_reuse(const llm_graph_params & params) {
+     res &= self_k_idxs->ne[0] == params.ubatch.n_tokens;
+   //res &= self_v_idxs->ne[0] == params.ubatch.n_tokens; // TODO: need to move this to the unified cache and check there
+ 
+-    if (self_attn_mask.raw && self_attn_mask.raw->buffer) {
++    if (kv_window_size > 0) {
++        const uint32_t n_slices = llama_kv_cache::get_n_kv_slices(params.ubatch);
++        const int64_t  n_rows   = GGML_PAD(kv_window_sinks + kv_window_size, 256);
++        res &= self_attn_mask.rows != nullptr && self_attn_mask.raw != nullptr;
++        res &= mctx->get_n_stream() == 1;
++        res &= mctx->get_n_kv() > (uint32_t) n_rows;
++        res &= self_attn_mask.n_kv == mctx->get_n_kv();
++        res &= n_slices > 0 && params.ubatch.n_tokens == n_slices;
++        if (res) {
++            res &= self_attn_mask.rows->ne[0] == n_rows && self_attn_mask.rows->ne[1] == n_slices;
++            res &= self_attn_mask.raw->ne[0] == n_rows && self_attn_mask.raw->ne[1] == 1 && self_attn_mask.raw->ne[3] == n_slices;
++        }
++    } else if (self_attn_mask.raw && self_attn_mask.raw->buffer) {
+         res &= can_reuse_attn_mask(self_attn_mask, mctx, params.ubatch, params.cparams);
+     }
+ 
+@@ -1314,7 +1360,11 @@ void llm_graph_input_mem_hybrid::set_input(const llama_ubatch * ubatch) {
+     mctx->get_attn()->set_input_v_idxs(inp_attn->self_v_idxs, ubatch);
+ 
+     // kv_rows and the mask stay unallocated if all attention layers have their own (e.g. qwen4exp QSA)
+-    mctx->get_attn()->set_input_attn_mask(inp_attn->self_attn_mask, ubatch, cparams.causal_attn);
++    if (inp_attn->kv_window_size > 0 && inp_attn->self_attn_mask.raw && inp_attn->self_attn_mask.raw->buffer) {
++        mctx->get_attn()->set_input_attn_mask_window(inp_attn->self_attn_mask, ubatch, inp_attn->kv_window_sinks, inp_attn->kv_window_size);
++    } else {
++        mctx->get_attn()->set_input_attn_mask(inp_attn->self_attn_mask, ubatch, cparams.causal_attn);
++    }
+ 
+     const int64_t n_rs = mctx->get_recr()->get_n_rs();
+ 
+@@ -1341,7 +1391,22 @@ bool llm_graph_input_mem_hybrid::can_reuse(const llm_graph_params & params) {
+     res &= inp_attn->self_k_idxs->ne[0] == params.ubatch.n_tokens;
+   //res &= inp_attn->self_v_idxs->ne[0] == params.ubatch.n_tokens; // TODO: need to move this to the unified cache and check there
+ 
+-    res &= can_reuse_attn_mask(inp_attn->self_attn_mask, mctx->get_attn(), params.ubatch, params.cparams);
++    if (inp_attn->kv_window_size > 0) {
++        const auto * mctx_attn = mctx->get_attn();
++        const uint32_t n_slices = llama_kv_cache::get_n_kv_slices(params.ubatch);
++        const int64_t  n_rows   = GGML_PAD(inp_attn->kv_window_sinks + inp_attn->kv_window_size, 256);
++        res &= inp_attn->self_attn_mask.rows != nullptr && inp_attn->self_attn_mask.raw != nullptr;
++        res &= mctx_attn->get_n_stream() == 1;
++        res &= mctx_attn->get_n_kv() > (uint32_t) n_rows;
++        res &= inp_attn->self_attn_mask.n_kv == mctx_attn->get_n_kv();
++        res &= n_slices > 0 && params.ubatch.n_tokens == n_slices;
++        if (res) {
++            res &= inp_attn->self_attn_mask.rows->ne[0] == n_rows && inp_attn->self_attn_mask.rows->ne[1] == n_slices;
++            res &= inp_attn->self_attn_mask.raw->ne[0] == n_rows && inp_attn->self_attn_mask.raw->ne[1] == 1 && inp_attn->self_attn_mask.raw->ne[3] == n_slices;
++        }
++    } else {
++        res &= can_reuse_attn_mask(inp_attn->self_attn_mask, mctx->get_attn(), params.ubatch, params.cparams);
++    }
+ 
+     res &= inp_rs->s_copy->ne[0] == mctx->get_recr()->get_n_rs();
+ 
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 39cc54f..0b8d8bc 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -422,6 +422,9 @@ public:
+ 
+     bool can_reuse(const llm_graph_params & params) override;
+ 
++    // Optional sink + sliding-window KV row selection (zero extra VRAM, used for MTP draft attention).
++    bool enable_kv_window(ggml_context * ctx, const llama_ubatch & ubatch, int64_t n_sinks, int64_t n_window);
++
+     ggml_tensor * get_k_idxs() const { return self_k_idxs; }
+     ggml_tensor * get_v_idxs() const { return self_v_idxs; }
+ 
+@@ -430,6 +433,9 @@ public:
+ 
+     llm_attn_mask self_attn_mask;
+ 
++    int64_t kv_window_sinks = 0;
++    int64_t kv_window_size  = 0;
++
+     // note: assumes v_rot^2 == I
+     std::vector<ggml_tensor *> self_k_rot;
+     std::vector<ggml_tensor *> self_v_rot;
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 7acee23..201de03 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1992,6 +1992,64 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const
+     }
+ }
+ 
++void llama_kv_cache::set_input_attn_mask_window(
++        const llm_attn_mask & attn_mask,
++        const llama_ubatch * ubatch,
++        int64_t n_sinks,
++        int64_t n_window) const {
++    GGML_ASSERT(attn_mask.rows && attn_mask.rows->buffer);
++    GGML_ASSERT(attn_mask.raw  && attn_mask.raw->buffer);
++    GGML_ASSERT(ggml_backend_buffer_is_host(attn_mask.rows->buffer));
++    GGML_ASSERT(ggml_backend_buffer_is_host(attn_mask.raw->buffer));
++    GGML_ASSERT(n_stream == 1);
++
++    const int64_t n_rows   = attn_mask.rows->ne[0];
++    const int64_t n_slices = attn_mask.rows->ne[1];
++    GGML_ASSERT(attn_mask.raw->ne[0] == n_rows);
++    GGML_ASSERT(attn_mask.raw->ne[1] == 1);
++    GGML_ASSERT(attn_mask.raw->ne[3] == n_slices);
++    GGML_ASSERT(ubatch->n_tokens == n_slices);
++    GGML_ASSERT(attn_mask.raw->type == GGML_TYPE_F16);
++
++    const auto & cells = v_cells[0];
++    int32_t     * rows_out = (int32_t *) attn_mask.rows->data;
++    ggml_fp16_t * mask_out = (ggml_fp16_t *) attn_mask.raw->data;
++    const ggml_fp16_t f_zero = ggml_fp32_to_fp16(0.0f);
++    const ggml_fp16_t f_ninf = ggml_fp32_to_fp16(-INFINITY);
++
++    for (int64_t s = 0; s < n_slices; ++s) {
++        const llama_pos    pos_q  = ubatch->pos[s];
++        const llama_seq_id seq_id = ubatch->seq_id[s][0];
++        const auto & sp = cells.seq_pos_get(seq_id);
++
++        int32_t     * r_dst = rows_out + s * n_rows;
++        ggml_fp16_t * m_dst = mask_out + s * n_rows;
++
++        int64_t count = 0;
++
++        const llama_pos p_recent   = std::max<llama_pos>(0, pos_q - (llama_pos) n_window + 1);
++        const llama_pos p_sink_end = std::min<llama_pos>((llama_pos) n_sinks, p_recent);
++        if (p_sink_end > 0) {
++            for (auto it = sp.begin(); it != sp.end() && it->first < p_sink_end && count < n_rows; ++it) {
++                r_dst[count] = (int32_t) it->second;
++                m_dst[count] = f_zero;
++                ++count;
++            }
++        }
++
++        for (auto it = sp.lower_bound({ p_recent, 0 }); it != sp.end() && it->first <= pos_q && count < n_rows; ++it) {
++            r_dst[count] = (int32_t) it->second;
++            m_dst[count] = f_zero;
++            ++count;
++        }
++
++        for (int64_t i = count; i < n_rows; ++i) {
++            r_dst[i] = -1;
++            m_dst[i] = f_ninf;
++        }
++    }
++}
++
+ void llama_kv_cache::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const {
+     const int64_t n_tokens = ubatch->n_tokens;
+ 
+@@ -3212,6 +3270,10 @@ uint32_t llama_kv_cache_context::get_n_kv_rows() const {
+     return n_kv_rows;
+ }
+ 
++uint32_t llama_kv_cache_context::get_n_stream() const {
++    return kv->get_n_stream();
++}
++
+ ggml_type llama_kv_cache_context::type_k() const {
+     return kv->type_k();
+ }
+@@ -3276,6 +3338,10 @@ void llama_kv_cache_context::set_input_attn_mask(const llm_attn_mask & attn_mask
+     kv->set_input_attn_mask(attn_mask, ubatch, causal_attn);
+ }
+ 
++void llama_kv_cache_context::set_input_attn_mask_window(const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, int64_t n_sinks, int64_t n_window) const {
++    kv->set_input_attn_mask_window(attn_mask, ubatch, n_sinks, n_window);
++}
++
+ void llama_kv_cache_context::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const {
+     kv->set_input_pos_bucket(dst, ubatch);
+ }
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+index bf14ad6..61eed0c 100644
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -247,7 +247,8 @@ public:
+ 
+     void set_input_k_shift(ggml_tensor * dst) const;
+ 
+-    void set_input_attn_mask (const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const;
++    void set_input_attn_mask       (const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const;
++    void set_input_attn_mask_window(const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, int64_t n_sinks, int64_t n_window) const;
+     void set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const;
+ 
+     // pools of kpool consecutive tokens of a sequence, in the order of their positions, for a pooled indexer (hy_v4_flash)
+@@ -431,6 +432,7 @@ public:
+ 
+     uint32_t get_n_kv() const;
+     uint32_t get_n_kv_rows() const;
++    uint32_t get_n_stream() const;
+ 
+     ggml_type type_k() const;
+     ggml_type type_v() const;
+@@ -464,7 +466,8 @@ public:
+     void set_input_v_idxs(ggml_tensor * dst, const llama_ubatch * ubatch) const;
+ 
+     void set_input_k_shift   (ggml_tensor * dst) const;
+-    void set_input_attn_mask (const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const;
++    void set_input_attn_mask       (const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const;
++    void set_input_attn_mask_window(const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, int64_t n_sinks, int64_t n_window) const;
+     void set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const;
+     void set_input_kpool(ggml_tensor * pool_idxs, ggml_tensor * pool_pos, ggml_tensor * pool_mask, ggml_tensor * tail_idxs,
+             const llama_ubatch * ubatch, uint32_t kpool) const;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 6cf1ca5..8409fbf 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -744,6 +744,26 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+         return;
+     }
+ 
++    // Opt-in zero-VRAM draft-only sink + sliding-window KV attention (env: LLAMA_MTP_DRAFT_KV_WINDOW, LLAMA_MTP_DRAFT_KV_SINKS).
++    // Never touches the target model; when n_kv > sinks + window on decode, uses ggml_flash_attn_ext_rows over [0..sinks) U [pos-window+1..pos].
++    static const int64_t mtp_draft_kv_window = []() -> int64_t {
++        const char * env = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW");
++        if (!env || !env[0]) {
++            return 0;
++        }
++        return std::max<int64_t>(0, std::atoll(env));
++    }();
++    static const int64_t mtp_draft_kv_sinks = []() -> int64_t {
++        const char * env = std::getenv("LLAMA_MTP_DRAFT_KV_SINKS");
++        if (!env || !env[0]) {
++            return 256;
++        }
++        return std::max<int64_t>(0, std::atoll(env));
++    }();
++    if (mtp_draft_kv_window > 0 && !cparams.training && inp_kpool == nullptr && inp_attn != nullptr) {
++        inp_attn->enable_kv_window(ctx0, ubatch, mtp_draft_kv_sinks, mtp_draft_kv_window);
++    }
++
+     cur    = build_layer_attn(inp_attn, mctx_hyb, inp_kpool, cur, inp_pos, il);
+     res_hc = build_hc_combine(res_hc, cur, attn_mix.inject, il);
+ 
+-- 
+2.53.0
+

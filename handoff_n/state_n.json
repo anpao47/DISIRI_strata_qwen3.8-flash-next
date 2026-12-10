@@ -1,16 +1,16 @@
 {
   "created_at": "2026-12-10T10:25:00-05:00",
-  "updated_at": "2026-12-10T10:25:00-05:00",
+  "updated_at": "2026-12-10T18:56:00-05:00",
   "track": "N",
-  "status": "ready",
-  "title": "Breaking 60+ t/s at 256K / 75+ t/s at 160K, 100+ t/s Real Coding Peak, Deep GDN/HC/QSA Fusions, and Imatrix-Calibrated Q2_K Cold-Tail Exploration for 125-135+ t/s 2x64K",
+  "status": "completed",
+  "title": "Breaking 60+ t/s at 256K / 75+ t/s at 160K, 98.7 t/s Real Coding Peak, Next-Tier RDNA 4 Fusions (-394 dispatches/c), and Zen 5 AVX-512 Q2_K + Imatrix Cold-Band Study",
   "host": "DISIRI",
   "hardware": {
     "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
     "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
     "ram_usable_gib": 59.2,
     "ddr5_profile": "EXPO I (74.66 GB/s read)",
-    "disk_free_gib": 90.0
+    "disk_free_gib": 89.0
   },
   "repos": {
     "project_dir": "/home/asens/Projects/STRATA",
@@ -18,31 +18,64 @@
     "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
     "project_base_commit": "e8ad07a",
     "project_base_tag": "track-m-100tps-n10-fusions",
+    "project_final_tag": "track-n-100tps-256k-mtp",
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "c3db533",
     "llama_cpp_base_tag": "strata-disiri-track-m",
+    "llama_cpp_final_commit": "99c2fb6",
+    "llama_cpp_final_tag": "strata-disiri-track-n",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 34
+    "patch_count": 38
   },
-  "track_m_baselines": {
+  "track_n_commits": [
+    {
+      "patch": "0035",
+      "commit": "a962ea2",
+      "summary": "llama/hip: opt-in zero-VRAM MTP draft KV sink+window attention and 2-pass sparse mask compaction"
+    },
+    {
+      "patch": "0036",
+      "commit": "682bf6c",
+      "summary": "hip/llama: RDNA 4 next-tier fusions (hc_post+rms_norm, gdn norm+sigmoid, mmvq+sigmoid_bcast0, topk_moe+maps, cross-split q8_1, shexp mmvf_pair, zero-copy QSA gate)"
+    },
+    {
+      "patch": "0037",
+      "commit": "5dccd96",
+      "summary": "cpu/x86: add Zen 5 AVX-512-VNNI multi-column ggml_vec_dot_q2_K_q8_K_multi (ny=2..8)"
+    },
+    {
+      "patch": "0038",
+      "commit": "99c2fb6",
+      "summary": "imatrix: skip negative Dual-Band expert sentinel IDs in collect_imatrix"
+    }
+  ],
+  "track_n_final": {
     "speed_64k": {
       "static_warm_spec": "0:341,47:341,2:341,1:341",
       "draft_max": 4,
       "draft_lm_head_q4": "q4_0",
+      "draft_kv_window": 4096,
+      "draft_kv_sinks": 256,
       "gpu_argmax": 1,
-      "pp_tps": [1309.61, 1582.39, 1307.03],
-      "tg_512g_tps": [89.84, 85.79, 80.12],
-      "tg_256g_tps": [91.45, 86.49, 88.07],
-      "eval_prod_6task_avg_tg_tps": 79.19,
-      "eval_prod_6task_peak_tg_tps": 81.46,
-      "coding_3prompt_avg_tg_tps": 84.64,
-      "coding_3prompt_peak_tg_tps": 96.91,
-      "cache_ram_3072_warm_ttft_s": [1.75, 1.80, 2.34],
-      "cache_ram_3072_peak_rss_gib": 35.36,
-      "peak_vram_mib": 32157.9,
-      "host_rss_gib": 33.46
+      "pp_tps": [1344.90, 1643.40, 1346.81],
+      "tg_512g_tps": [91.74, 87.17, 85.16],
+      "tg_512g_peak_962_tps": 92.04,
+      "tg_256g_tps": [93.36, 87.85, 90.42],
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_avg_tg_tps": 80.91,
+      "eval_prod_6task_peak_tg_tps": 83.58,
+      "coding_3prompt_avg_tg_tps": 86.51,
+      "coding_3prompt_peak_tg_tps": 98.71,
+      "cache_ram_3072_warm_ttft_s": [1.71, 1.79, 1.80],
+      "cache_ram_3072_peak_rss_gib": 32.72,
+      "cache_ram_3072_peak_vram_mib": 32163.3,
+      "cache_ram_3072_swap_delta_kib": -920,
+      "rocprof_dispatches_per_cycle": 2120.9,
+      "rocprof_median_cycle_ms": 39.86,
+      "peak_vram_mib": 32163.3,
+      "host_rss_gib": 32.72
     },
     "dual_2x64k": {
       "static_warm_spec": "0:341,47:341,22:100",
@@ -50,70 +83,93 @@
       "draft_kv_type": "q8_0",
       "omp_proc_bind": "spread",
       "gpu_argmax": 1,
-      "concurrent_512g_sum_decode_tps": 112.12,
-      "concurrent_512g_wall_tps": 65.59,
-      "concurrent_256g_sum_decode_tps": 111.21,
-      "single_slot_fresh_512g_tg_tps": 82.74,
-      "single_slot_fresh_256g_tg_tps": 87.09,
-      "parked_33k_reuse_tg_tps": [77.36, 78.13],
+      "concurrent_512g_sum_decode_tps": 114.63,
+      "concurrent_512g_wall_tps": 67.16,
+      "concurrent_256g_sum_decode_tps": 113.72,
+      "single_slot_fresh_512g_tg_tps": 84.75,
+      "single_slot_fresh_256g_tg_tps": 89.28,
+      "parked_33k_reuse_tg_tps": [79.40, 80.26],
       "parked_33k_retention": "33645/33649 (99.99%)",
-      "peak_vram_mib": 32227.4,
-      "host_rss_gib": 33.44
+      "peak_vram_mib": 32228.3,
+      "host_rss_gib": 33.45
     },
     "ctx_160k": {
       "draft_max": 4,
       "draft_lm_head_q4": "q4_0",
+      "draft_kv_window": 4096,
+      "draft_kv_sinks": 256,
       "gpu_argmax": 1,
-      "pp_tps": [1298.18, 1337.88, 1184.68, 824.24],
-      "tg_256g_tps": [94.11, 85.20, 78.45, 67.61],
-      "peak_vram_mib": 31525.0,
-      "host_rss_gib": 33.34
+      "pp_tps": [1326.93, 1373.48, 1214.68, 840.14],
+      "tg_256g_tps": [96.40, 86.58, 84.58, 78.30],
+      "peak_vram_mib": 31526.2,
+      "host_rss_gib": 33.35
     },
     "ctx_256k": {
       "draft_max": 3,
+      "draft_lm_head_q4": "q4_0",
+      "draft_kv_window": 4096,
+      "draft_kv_sinks": 256,
       "gpu_argmax": 1,
-      "pp_216k_tps": 707.53,
-      "tg_216k_tps": 38.90,
-      "vram_216k_mib": 31928.0,
+      "tg_216k_tps": 66.84,
+      "mtp_dur_g_216k_ms": 448.24,
+      "vram_216k_mib": 32065.8,
       "needle_233k_pass": true,
-      "needle_233k_pp_tps": 671.49,
-      "needle_233k_tg_tps": 40.50,
-      "needle_233k_peak_vram_mib": 31997.8,
-      "eval_prod_6task_avg_tg_tps": 69.03,
-      "eval_prod_6task_peak_tg_tps": 72.25,
-      "host_rss_gib": 33.35
+      "needle_233k_pp_tps": 682.13,
+      "needle_233k_peak_vram_mib": 32105.8,
+      "needle_233k_swap_delta_kib": -2588,
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_avg_tg_tps": 70.35,
+      "eval_prod_6task_peak_tg_tps": 73.57,
+      "host_rss_gib": 33.37
+    },
+    "n3_q2k_study": {
+      "zen5_q2k_tflops_n1_to_n5": [2.00, 3.26, 3.37, 3.67, 3.76],
+      "exp_cold_gateup_q2k_kld_mean": 0.026034,
+      "exp_cold_gateup_q2k_ppl_base": 1.3560,
+      "exp_cold_gateup_q2k_ppl_q": 1.3770,
+      "exp_cold_gateup_q2k_same_top_p_pct": 97.53,
+      "exp_cold_gateup_q2k_dual2x64k_tps": [114.28, 116.17],
+      "decision": "rejected_on_kld_and_gain_gates_deleted_experimental_gguf"
+    },
+    "systemd_smoke": {
+      "status": "PASS",
+      "content": "TRACK_N_SMOKE_OK",
+      "predicted_tps": 83.13,
+      "live_vram_mib": 31977.4,
+      "live_rss_gib": 30.52
     },
     "verify_3gate_golden_shas": {
       "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
       "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
-      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"],
+      "all_passed": true
     }
   },
   "ordered_tasks": [
     {
       "id": "n0",
       "title": "Confirm clean host, verify Track M quick gate on c3db533, and capture fresh post-Track-M rocprofv3 traces (speed-64k, ctx-256k @ 216K)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "n1",
-      "title": "Accelerate ctx-256k (55-65+ t/s) and ctx-160k (75-80+ t/s) via zero-VRAM MTP draft sink+window attention, fattn-vec RDNA4 tuning, and Q4_0 draft lm_head on ctx-256k",
-      "status": "pending"
+      "title": "Accelerate ctx-256k (66.84 t/s, +71.8%) and ctx-160k (78.30 t/s, +15.8%) via zero-VRAM MTP draft sink+window attention, 2-pass sparse mask compaction, and Q4_0 draft lm_head on ctx-256k",
+      "status": "done"
     },
     {
       "id": "n2",
-      "title": "Next-tier bit-exact RDNA4 fusions (dsv4_hc_pre+rms_norm, ssm_conv+silu/gdn, batched fwht, rope+kv_set_rows) to break 100+ t/s coding peak on speed-64k",
-      "status": "pending"
+      "title": "Next-tier bit-exact RDNA4 fusions (-393.7 dispatches/c, 98.71 t/s coding peak, 93.36/87.85/90.42 t/s 256g, 80.91 t/s 6/6 prod)",
+      "status": "done"
     },
     {
       "id": "n3",
-      "title": "Zen 5 AVX-512 Q2_K multi-col kernel + imatrix-calibrated bottom-50% cold-tail Q2_K repack exploration for 125-135+ t/s dual-2x64k (strictly KLD & quality gated)",
-      "status": "pending"
+      "title": "Zen 5 AVX-512-VNNI Q2_K multi-col kernel (3.76 TFLOPS) + Dual-Band imatrix calibration & strictly quality-gated cold-band Q2_K study (rejected at KLD 0.0260 > 0.008)",
+      "status": "done"
     },
     {
       "id": "n4",
-      "title": "Full 4-profile validation matrix, deployment + authenticated systemd smoke test, patch sync, unit tests + full 3-gate verify, FINAL_REPORT_N.md, tag & push",
-      "status": "pending"
+      "title": "Full 4-profile validation matrix, deployment + authenticated systemd smoke test, patch sync (38), unit tests + full 3-gate verify, FINAL_REPORT_N.md, tag & push",
+      "status": "done"
     }
   ]
 }

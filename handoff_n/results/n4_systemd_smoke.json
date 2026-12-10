@@ -1,0 +1,7 @@
+{
+  "status": "PASS",
+  "content": "TRACK_N_SMOKE_OK",
+  "predicted_tps": 83.13,
+  "live_vram_mib": 31977.4,
+  "live_rss_gib": 30.52
+}

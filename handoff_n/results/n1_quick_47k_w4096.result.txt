@@ -1,0 +1,18 @@
+{
+  "label": "n1_quick_47k_w4096",
+  "load_s": 28.94,
+  "runs": [
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1341.11,
+      "predicted_n": 128,
+      "decode_tps": 87.19,
+      "draft_n": 136,
+      "draft_accepted": 92,
+      "rss_mib": 34039.1,
+      "vram_mib": 29778.0,
+      "output_sha256": "5a876437debdcb57",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: analyze the tradeoffs between "
+    }
+  ]
+}

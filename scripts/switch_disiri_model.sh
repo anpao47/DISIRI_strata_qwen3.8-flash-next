@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Safe CLI switcher between DISIRI's legacy 35B Vulkan service (disiri-llama-server.service)
-# and the Track M 125B Mixed-Precision ROCm service (strata-disiri-llama.service).
+# and the Track N 125B Mixed-Precision ROCm service (strata-disiri-llama.service).
 #
 # Usage:
 #   ./scripts/switch_disiri_model.sh 125b [profile]  # Stop 35B if active, start 125B (speed-64k|ctx-96k|ctx-128k|ctx-160k|ctx-256k|dual-2x64k), wait for /health == ok

@@ -1,0 +1,18 @@
+{
+  "label": "n4_ctx256k_needle233k_final",
+  "mode": "needle",
+  "swap_delta_kib": -2588,
+  "results": [
+    {
+      "target_k": 152,
+      "prompt_n": 233337,
+      "prompt_tps": 682.13,
+      "decode_tps": 38.72,
+      "expected": "STRATA-NEEDLE-152K-7391-OMEGA",
+      "response": "STRATA-NEEDLE-152K-7391-OMEGA",
+      "pass": true,
+      "rss_mib": 34137.3,
+      "vram_mib": 32105.8
+    }
+  ]
+}

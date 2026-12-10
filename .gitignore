@@ -8,11 +8,12 @@
 __pycache__/
 *.py[cod]
 
-# Model weights, raw router traces, logits dumps, and temporary scratch folders
+# Model weights, raw router traces, logits dumps, imatrix files, and temporary scratch folders
 *.gguf
 *.gguf_file
 *.bin
 *.mct1
+*.imatrix
 tmp*/
 handoff*/tmp*/
 
