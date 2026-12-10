@@ -1,0 +1,69 @@
+[Phase 1a] Populating Slot 0 (~40960 tok)...
+  -> {'slot_id': 0, 'prompt_n': 42085, 'cache_n': 0, 'predicted_n': 64, 'prompt_per_second': 1268.24, 'predicted_per_second': 69.43, 'draft_n': 54, 'draft_n_accepted': 45, 'wall_s': 34.105}
+[Phase 1b] Fresh request on Slot 1 (~4096 tok, 512 gen) while Slot 0 is parked...
+  -> {'slot_id': 1, 'prompt_n': 4237, 'cache_n': 0, 'predicted_n': 512, 'prompt_per_second': 1288.12, 'predicted_per_second': 75.58, 'draft_n': 527, 'draft_n_accepted': 335, 'wall_s': 10.052}
+[Phase 1c] Follow-up on Slot 0 prefix (verifying KV+DeltaNet cache retention)...
+  -> {'slot_id': 0, 'prompt_n': 19, 'cache_n': 42081, 'predicted_n': 128, 'prompt_per_second': 71.77, 'predicted_per_second': 63.35, 'draft_n': 126, 'draft_n_accepted': 85, 'wall_s': 2.28}
+[Phase 2] Concurrent 2-slot decode (512 gen each on Slot 0 & Slot 1)...
+{
+  "phase1_park_slot0": {
+    "slot_id": 0,
+    "prompt_n": 42085,
+    "cache_n": 0,
+    "predicted_n": 64,
+    "prompt_per_second": 1268.24,
+    "predicted_per_second": 69.43,
+    "draft_n": 54,
+    "draft_n_accepted": 45,
+    "wall_s": 34.105
+  },
+  "phase1_fresh_slot1": {
+    "slot_id": 1,
+    "prompt_n": 4237,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 1288.12,
+    "predicted_per_second": 75.58,
+    "draft_n": 527,
+    "draft_n_accepted": 335,
+    "wall_s": 10.052
+  },
+  "phase1_reuse_slot0": {
+    "slot_id": 0,
+    "prompt_n": 19,
+    "cache_n": 42081,
+    "predicted_n": 128,
+    "prompt_per_second": 71.77,
+    "predicted_per_second": 63.35,
+    "draft_n": 126,
+    "draft_n_accepted": 85,
+    "wall_s": 2.28
+  },
+  "phase2_concurrent_slot0": {
+    "slot_id": 0,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 838.5,
+    "predicted_per_second": 46.25,
+    "draft_n": 542,
+    "draft_n_accepted": 329,
+    "wall_s": 16.239
+  },
+  "phase2_concurrent_slot1": {
+    "slot_id": 1,
+    "prompt_n": 4349,
+    "cache_n": 0,
+    "predicted_n": 512,
+    "prompt_per_second": 807.84,
+    "predicted_per_second": 52.5,
+    "draft_n": 553,
+    "draft_n_accepted": 326,
+    "wall_s": 16.437
+  },
+  "phase2_wall_s": 16.438,
+  "phase2_aggregate_wall_tps": 62.29,
+  "phase2_sum_slot_decode_tps": 98.75,
+  "vram_used_mib": 31415.4,
+  "server_rss_gib": 33.67
+}

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track I Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP (-1,206 MiB), RDNA4 MMVQ rpb=2 / MMVQ_MOE max_batch=8, Zen 5 AVX-512):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, 75.67/72.73/64.12 t/s synth, 70.12 t/s prod (6/6, peak 77.34), 74.22 t/s coding, 29,798 MiB VRAM, 33.3 GiB RSS
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, ~30,580 MiB VRAM, 33.4 GiB RSS
-#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC!! 1,246/1,492/1,251/918 t/s pp, 75.7/72.4/63.9/45.2 t/s tg @ up to 125K, 31,427 MiB VRAM, 33.5 GiB RSS
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC!! 69.79 t/s prod (6/6), 95.5-108.3 t/s combined 2-slot decode, zero-eviction 42K parked sessions, 31,408 MiB VRAM, 33.7 GiB RSS
+# Track J Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, KV-only MTP process + dual-graph ctx_dft + zero-VRAM Q6_K shortlist=98304, RDNA4 HIP IQ3/IQ2 fast-neg + 4-slot src1_q8_1 cache, Zen 5 AVX-512 ny=2..8):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, 79.82/75.92/64.72 t/s synth (84.37 @ 256g), 72.69 t/s prod (6/6, peak 80.10), 78.63 t/s coding (peak 82.33), 29,719 MiB VRAM, 33.3-36.0 GiB RSS (cache-ram 3072)
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, ~30,500 MiB VRAM
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, ~31,340 MiB VRAM
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, 1,226/1,468/1,235/835 t/s pp, 78.4/72.0/65.5/40.3 t/s tg @ up to 153K, ~31,950 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, 663 t/s pp / 32.2 t/s tg @ 211K, 230K needle recall PASS, ~32,144 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, 98.75 t/s (512g after 42K park) / 112.97 t/s (256g) combined 2-slot decode, 31,422 MiB VRAM, 33.7 GiB RSS
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -35,19 +37,28 @@ else
 fi
 EPF_PROFILE="${LLAMA_MOE_CACHE_PROFILE:-$ROOT/profiles/qwen38_iq3s.epf1}"
 
-# Named runtime profiles (explicit CTX / PARALLEL / NO_KV_UNIFIED env vars override profile defaults)
+# Named runtime profiles (explicit CTX / PARALLEL / KV_TYPE / DRAFT_KV_TYPE / UBATCH / DRAFT_UBATCH / CACHE_RAM / NO_KV_UNIFIED env vars override profile defaults)
 PROFILE="${PROFILE:-speed-64k}"
+PROF_KV_TYPE="q8_0"
+PROF_DRAFT_KV_TYPE=""
+PROF_UBATCH=2048
+PROF_DRAFT_UBATCH=256
+PROF_CACHE_RAM=2048
 case "$PROFILE" in
   speed-64k)
-    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0 ;;
+    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072 ;;
   ctx-96k)
-    PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0 ;;
+    PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048 ;;
   ctx-128k)
-    PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0 ;;
+    PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048 ;;
+  ctx-160k)
+    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0 ;;
+  ctx-256k)
+    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0 ;;
   dual-2x64k)
-    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1 ;;
+    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_CACHE_RAM=2048 ;;
   *)
-    echo "ERROR: unknown PROFILE='$PROFILE' (expected speed-64k, ctx-96k, ctx-128k, or dual-2x64k)" >&2
+    echo "ERROR: unknown PROFILE='$PROFILE' (expected speed-64k, ctx-96k, ctx-128k, ctx-160k, ctx-256k, or dual-2x64k)" >&2
     exit 1 ;;
 esac
 
@@ -67,13 +78,15 @@ CACHE_MIB="${CACHE_MIB:-22272}"
 CPU_SHARE="${CPU_SHARE:-0.95}"
 CTX="${CTX:-$PROF_CTX}"
 PARALLEL="${PARALLEL:-$PROF_PARALLEL}"
-KV_TYPE="${KV_TYPE:-q8_0}"
+KV_TYPE="${KV_TYPE:-$PROF_KV_TYPE}"
+DRAFT_KV_TYPE="${DRAFT_KV_TYPE:-$PROF_DRAFT_KV_TYPE}"
+UBATCH="${UBATCH:-$PROF_UBATCH}"
 THREADS="${THREADS:-16}"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8080}"
 DRAFT_MAX="${DRAFT_MAX:-3}"
 DRAFT_P_MIN="${DRAFT_P_MIN:-0.0}"
-DRAFT_UBATCH="${DRAFT_UBATCH:-256}"
+DRAFT_UBATCH="${DRAFT_UBATCH:-$PROF_DRAFT_UBATCH}"
 
 # Optional production endpoint flags (set to empty string to omit)
 API_KEY_FILE="${API_KEY_FILE:-}"
@@ -81,7 +94,7 @@ ALIAS="${ALIAS:-}"
 REASONING_FORMAT="${REASONING_FORMAT:-deepseek}"
 REASONING_BUDGET="${REASONING_BUDGET:-512}"
 SLOT_SIMILARITY="${SLOT_SIMILARITY:-0.50}"
-CACHE_RAM="${CACHE_RAM:-0}"
+CACHE_RAM="${CACHE_RAM:-$PROF_CACHE_RAM}"
 CTX_CHECKPOINTS="${CTX_CHECKPOINTS:-2}"
 NO_KV_UNIFIED="${NO_KV_UNIFIED:-$PROF_NO_KV_UNIFIED}"
 NO_CONTEXT_SHIFT="${NO_CONTEXT_SHIFT:-0}"
@@ -90,6 +103,7 @@ LOG_VERBOSITY="${LOG_VERBOSITY:-4}"
 
 export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
+export LLAMA_MTP_VOCAB_SHORTLIST="${LLAMA_MTP_VOCAB_SHORTLIST:-98304}"
 
 MOE_ARGS=()
 if [[ "$DUAL_BAND" == "1" ]]; then
@@ -125,6 +139,9 @@ if [[ -n "$MTP" && -f "$MTP" ]]; then
   EXTRA_ARGS+=(-md "$MTP" --spec-type draft-mtp --spec-draft-n-max "$DRAFT_MAX" --spec-draft-p-min "$DRAFT_P_MIN")
   if [[ -n "$DRAFT_UBATCH" && "$DRAFT_UBATCH" != "0" ]]; then
     EXTRA_ARGS+=(--spec-draft-n-ubatch "$DRAFT_UBATCH")
+  fi
+  if [[ -n "$DRAFT_KV_TYPE" ]]; then
+    EXTRA_ARGS+=(-ctkd "$DRAFT_KV_TYPE" -ctvd "$DRAFT_KV_TYPE")
   fi
 fi
 if [[ -n "$API_KEY_FILE" ]]; then
@@ -168,7 +185,7 @@ exec "$ROOT/build-hip/bin/llama-server" \
   "${MOE_ARGS[@]}" \
   --fit off -fa on -ctk "$KV_TYPE" -ctv "$KV_TYPE" \
   --parallel "$PARALLEL" \
-  -c "$CTX" -t "$THREADS" -b 2048 -ub 2048 \
+  -c "$CTX" -t "$THREADS" -b 2048 -ub "$UBATCH" \
   --jinja --metrics \
   --host "$HOST" --port "$PORT" \
   "${EXTRA_ARGS[@]}" \

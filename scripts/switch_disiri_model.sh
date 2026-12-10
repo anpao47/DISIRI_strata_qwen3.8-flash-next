@@ -3,7 +3,7 @@
 # and the Track D 125B Mixed-Precision ROCm service (strata-disiri-llama.service).
 #
 # Usage:
-#   ./scripts/switch_disiri_model.sh 125b [profile]  # Stop 35B if active, start 125B (speed-64k|ctx-96k|ctx-128k|dual-2x64k), wait for /health == ok
+#   ./scripts/switch_disiri_model.sh 125b [profile]  # Stop 35B if active, start 125B (speed-64k|ctx-96k|ctx-128k|ctx-160k|ctx-256k|dual-2x64k), wait for /health == ok
 #   ./scripts/switch_disiri_model.sh 35b             # Stop 125B if active, start 35B Vulkan, wait for /health == ok
 #   ./scripts/switch_disiri_model.sh status          # Show service states, active profile, GPU VRAM, and Host RAM
 set -euo pipefail
@@ -69,9 +69,9 @@ case "${1:-status}" in
     DROPIN_FILE="$DROPIN_DIR/profile.conf"
     if [[ -n "$PROFILE_ARG" ]]; then
       case "$PROFILE_ARG" in
-        speed-64k|ctx-96k|ctx-128k|dual-2x64k) ;;
+        speed-64k|ctx-96k|ctx-128k|ctx-160k|ctx-256k|dual-2x64k) ;;
         *)
-          echo "ERROR: unknown profile '$PROFILE_ARG' (expected speed-64k, ctx-96k, ctx-128k, or dual-2x64k)" >&2
+          echo "ERROR: unknown profile '$PROFILE_ARG' (expected speed-64k, ctx-96k, ctx-128k, ctx-160k, ctx-256k, or dual-2x64k)" >&2
           exit 2
           ;;
       esac
@@ -111,7 +111,7 @@ case "${1:-status}" in
     sed -n '2,8p' "$0"
     ;;
   *)
-    echo "Usage: $0 {125b [speed-64k|ctx-96k|ctx-128k|dual-2x64k]|35b|status}" >&2
+    echo "Usage: $0 {125b [speed-64k|ctx-96k|ctx-128k|ctx-160k|ctx-256k|dual-2x64k]|35b|status}" >&2
     exit 2
     ;;
 esac

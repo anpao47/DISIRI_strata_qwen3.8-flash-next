@@ -9,10 +9,9 @@ Environment=PROFILE=speed-64k
 Environment=DUAL_BAND=1
 Environment=HYBRID_CACHE_MIB=0
 Environment=LOAD_MODE=none
-Environment=KV_TYPE=q8_0
 Environment=DRAFT_MAX=3
 Environment=DRAFT_P_MIN=0.0
-Environment=DRAFT_UBATCH=256
+Environment=LLAMA_MTP_VOCAB_SHORTLIST=98304
 Environment=HOST=127.0.0.1
 Environment=PORT=8080
 Environment=ALIAS=Qwen3.8-Flash-Next-125B-DualBand-UD-IQ4XS-IQ3S
@@ -20,15 +19,16 @@ Environment=API_KEY_FILE=/home/asens/.config/disiri-llama/api.key
 Environment=REASONING_FORMAT=deepseek
 Environment=REASONING_BUDGET=512
 Environment=SLOT_SIMILARITY=0.50
-Environment=CACHE_RAM=0
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Selectable Track I profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
-#   speed-64k  (default): 1x64K, 3-slot ZC, 29,798 MiB VRAM, 75.7/72.7/64.1 t/s synth, 70.1 t/s prod (6/6)
-#   ctx-96k             : 1x96K, 3-slot ZC, ~30,580 MiB VRAM
-#   ctx-128k            : 1x128K, 3-slot ZC, 31,427 MiB VRAM, 918 t/s pp / 45.2 t/s tg @ 125K
-#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, 31,408 MiB VRAM, 69.8 t/s prod, 95.5-108.3 t/s combined 2-slot decode
+# Selectable Track J profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
+#   speed-64k  (default): 1x64K, 3-slot ZC, cache-ram=3072, 79.8/75.9/64.7 t/s synth, 72.7 t/s prod (6/6, peak 80.1), 78.6 t/s coding (peak 82.3), 29,719 MiB VRAM
+#   ctx-96k             : 1x96K, 3-slot ZC, cache-ram=2048
+#   ctx-128k            : 1x128K, 3-slot ZC, cache-ram=2048
+#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, 835 t/s pp / 40.3 t/s tg @ 153K
+#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, 663 t/s pp / 32.2 t/s tg @ 211K, 230K needle recall PASS
+#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, 98.8-113.0 t/s combined 2-slot decode, 31,422 MiB VRAM
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5

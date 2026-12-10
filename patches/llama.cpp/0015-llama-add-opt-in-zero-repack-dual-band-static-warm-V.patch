@@ -1,7 +1,7 @@
 From 0bdc3de71d53391b8489d1c465acc90c91a4794f Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 16:42:52 -0500
-Subject: [PATCH 15/16] llama: add opt-in zero-repack dual-band static warm
+Subject: [PATCH 15/20] llama: add opt-in zero-repack dual-band static warm
  VRAM slice
 
 Add LLAMA_DUAL_BAND_STATIC_WARM_MIB (default 0 = disabled) to slice the hottest

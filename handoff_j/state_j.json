@@ -1,8 +1,8 @@
 {
   "created_at": "2026-12-09T19:22:00-05:00",
-  "updated_at": "2026-12-09T19:22:00-05:00",
+  "updated_at": "2026-12-09T20:55:00-05:00",
   "track": "J",
-  "status": "ready",
+  "status": "completed",
   "title": "Breaking 80+ t/s Single-User Decode (Draft lm_head & Kernel Fusion), 110-120+ t/s 2x64K Multi-Agent (Zen 5 ny=6..8 & Adaptive Hot Band) & 160K-256K Context + Agentic Prefix Caching",
   "host": "DISIRI",
   "hardware": {
@@ -22,9 +22,11 @@
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "18708eb",
     "llama_cpp_base_tag": "strata-disiri-track-i",
+    "llama_cpp_head_commit": "5e179da",
+    "llama_cpp_head_tag": "strata-disiri-track-j",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "patch_count": 16
+    "patch_count": 20
   },
   "models": {
     "flagship_125b_db33_blend50": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
@@ -104,41 +106,95 @@
     "leave_legacy_service_untouched": true,
     "exact_q8_0_golden_sha_required": true
   },
+  "final_results": {
+    "speed_64k": {
+      "ctx": 65536,
+      "parallel": 1,
+      "zc_slots": 3,
+      "shortlist": 98304,
+      "pp_tps": [1263.2, 1525.71, 1296.33],
+      "tg_tps": [79.82, 75.92, 64.72],
+      "tg_256g_tps": 84.37,
+      "peak_vram_mib": 29718.9,
+      "eval_prod_6task_avg_tg_tps": 72.69,
+      "eval_prod_6task_peak_tg_tps": 80.10,
+      "coding_3prompt_raw_avg_tg_tps": 78.63,
+      "coding_3prompt_raw_peak_tg_tps": 82.33,
+      "cache_ram_3072_warm_ttft_s": [1.81, 1.87, 2.40],
+      "cache_ram_3072_peak_rss_gib": 35.39,
+      "cache_ram_3072_swap_delta_kib": 0
+    },
+    "ctx_160k": {
+      "ctx": 163840,
+      "kv": "q8_0/q8_0",
+      "draft_kv": "q8_0/q8_0",
+      "zc_slots": 3,
+      "pp_tps": [1225.59, 1467.63, 1235.16, 835.02],
+      "tg_tps": [78.40, 72.03, 65.46, 40.29],
+      "max_tested_prompt_tokens": 153052,
+      "host_rss_gib": 33.53
+    },
+    "ctx_256k": {
+      "ctx": 262144,
+      "kv": "q4_0/q4_0",
+      "draft_kv": "q4_0/q4_0",
+      "zc_slots": 3,
+      "pp_tps": [1224.63, 1250.15, 1105.52, 663.24],
+      "tg_tps": [73.35, 70.80, 62.72, 32.20],
+      "max_tested_prompt_tokens": 230259,
+      "needle_96k_pass": true,
+      "needle_230k_pass": true,
+      "eval_prod_6task_pass": true,
+      "eval_prod_6task_avg_tg_tps": 65.20,
+      "peak_vram_ubd64_mib": 32144.4,
+      "host_rss_gib": 33.52
+    },
+    "dual_2x64k": {
+      "ctx": 131072,
+      "parallel": 2,
+      "zc_slots": 3,
+      "parked_42k_cache_n": 42081,
+      "concurrent_512g_sum_decode_tps": 98.75,
+      "concurrent_256g_sum_decode_tps": 112.97,
+      "peak_vram_mib": 31421.8,
+      "host_rss_gib": 33.68
+    }
+  },
   "ordered_tasks": [
     {
       "id": "j0",
       "title": "Confirm clean host state, run quick Track I verify, and record speed-64k baseline",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "j1",
       "title": "Accelerate MTP draft lm_head (dedicated quantized & vocab-shortlisted output.weight) and fix ctx_dft dual-graph ping-pong",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "j2",
       "title": "Profile per-layer CPU/GPU tails, optimize RDNA4 vec_dot_iq3_xxs_q8_1, and test non-uniform per-layer hot-band packing",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "j3",
       "title": "Implement RDNA4 src1_q8_1 reuse and qwen4exp micro-op fusion to cut 3,600 kernels/step dispatch gaps",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "j4",
       "title": "Validate 1x160K (q8_0 3-slot ZC), 1x256K native (q4_0 KV + recall/quality check), and agentic --cache-ram prefix caching",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "j5",
       "title": "Extend Zen 5 AVX-512 cold-band multi-column kernels to ny=6..8 and benchmark 2x64K simultaneous 2-slot decode (110-125+ t/s)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "j6",
       "title": "Run full 6/6 prod & coding validation, update services/scripts, sync patches, pass 3-gate verify, write FINAL_REPORT_J.md, tag track-j-80tps-256k, and push",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }

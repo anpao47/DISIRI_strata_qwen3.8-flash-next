@@ -1,0 +1,143 @@
+From 7a675d9c1a3f8ce39c105fa23818681c2748f519 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Wed, 9 Dec 2026 20:53:32 -0500
+Subject: [PATCH 18/20] ggml-hip: replace emulated __vcmpne4/__vsub4 with 5-op
+ two's-complement negation for IQ2/IQ3 vec_dot
+
+---
+ ggml/src/ggml-cuda/vecdotq.cuh | 53 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 53 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/vecdotq.cuh b/ggml/src/ggml-cuda/vecdotq.cuh
+index d5ff93b..fe05ff5 100644
+--- a/ggml/src/ggml-cuda/vecdotq.cuh
++++ b/ggml/src/ggml-cuda/vecdotq.cuh
+@@ -103,6 +103,17 @@ static __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
+     return s * 0x01010101;
+ }
+ 
++#ifdef GGML_USE_HIP
++// Fast 4-byte two's-complement negation on HIP for grids whose bytes are all strictly positive [1..127]
++// (iq3xxs_grid bytes are in [4..62], iq3s_grid bytes are in [1..15]).
++// Because no byte is 0, (grid ^ (m * 0xFFu)) + m never carries across byte boundaries, replacing
++// emulated __vcmpne4 + __vsub4 (~16 VALU ops) with 5 VALU ops.
++static __device__ __forceinline__ int ggml_hip_neg4_pos(const int grid, const uint32_t sign4) {
++    const uint32_t m = ((sign4 & 0x0Fu) * 0x00204081u) & 0x01010101u;
++    return (int) (((uint32_t) grid ^ (m * 0xFFu)) + m);
++}
++#endif
++
+ // VDR = vec dot ratio, how many contiguous integers each thread processes when the vec dot kernel is called
+ // MMVQ = mul_mat_vec_q, MMQ = mul_mat_q
+ 
+@@ -1121,6 +1132,17 @@ static __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(
+ #pragma unroll
+     for (int k0 = 0; k0 < 8; k0 += 2) {
+         const uint2 grid_pos = ((const uint2*)iq2xxs_grid)[aux8[k0/2]];
++#ifdef GGML_USE_HIP
++        const uint32_t s7 = (aux32 >> (7 * k0 / 2)) & 0x7Fu;
++        const uint32_t s8 = s7 ^ ((__popc(s7) & 1u) << 7);
++        const int grid0 = ggml_hip_neg4_pos((int) grid_pos.x, s8);
++        const int u0 = get_int_b4(bq8_1[iqs/2].qs, k0 + 0);
++        sumi = ggml_cuda_dp4a(grid0, u0, sumi);
++
++        const int grid1 = ggml_hip_neg4_pos((int) grid_pos.y, s8 >> 4);
++        const int u1 = get_int_b4(bq8_1[iqs/2].qs, k0 + 1);
++        sumi = ggml_cuda_dp4a(grid1, u1, sumi);
++#else
+         const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
+ 
+         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
+@@ -1132,6 +1154,7 @@ static __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1(
+         const int grid1 = __vsub4(grid_pos.y ^ signs1, signs1);
+         const int u1 = get_int_b4(bq8_1[iqs/2].qs, k0 + 1);
+         sumi = ggml_cuda_dp4a(grid1, u1, sumi);
++#endif
+     }
+ 
+     const int ls = aux32 >> 27 | 1; // (scale * 2 + 1)
+@@ -1158,6 +1181,14 @@ static __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(
+ #pragma unroll
+     for (int l0 = 0; l0 < 8; l0 += 2) {
+         const uint2 grid_pos = ((const uint2*)iq2xs_grid)[q2[l0/2] & 0x1FF];
++#ifdef GGML_USE_HIP
++        const uint32_t s7 = (q2[l0/2] >> 9) & 0x7Fu;
++        const uint32_t s8 = s7 ^ ((__popc(s7) & 1u) << 7);
++        const int grid_l = ggml_hip_neg4_pos((int) grid_pos.x, s8);
++        const int u0 = get_int_b4(bq8_1[iqs/2].qs, l0 + 0);
++        const int grid_h = ggml_hip_neg4_pos((int) grid_pos.y, s8 >> 4);
++        const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
++#else
+         const uint32_t signs = unpack_ksigns(q2[l0/2] >> 9);
+ 
+         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
+@@ -1167,6 +1198,7 @@ static __device__ __forceinline__ float vec_dot_iq2_xs_q8_1(
+         const int signs1 = __vcmpne4(signs & 0x80402010, 0);
+         const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+         const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
++#endif
+ 
+         if (l0 < 4) {
+             sumi0 = ggml_cuda_dp4a(grid_l, u0, sumi0);
+@@ -1206,11 +1238,17 @@ static __device__ __forceinline__ float vec_dot_iq2_s_q8_1(
+     for (int l0 = 0; l0 < 8; l0 += 2) {
+         const int * grid_pos = (const int *)(iq2s_grid + (qs[l0/2] | ((qh << (8-l0)) & 0x300)));
+ 
++#ifdef GGML_USE_HIP
++        const uint32_t sp = signs_packed_8[l0/2];
++        const int grid_l = ggml_hip_neg4_pos(grid_pos[0], sp);
++        const int grid_h = ggml_hip_neg4_pos(grid_pos[1], sp >> 4);
++#else
+         const int signs0 = __vcmpne4(((signs_packed_8[l0/2] & 0x03) << 7) | ((signs_packed_8[l0/2] & 0x0C) << 21), 0x00000000);
+         const int signs1 = __vcmpne4(((signs_packed_8[l0/2] & 0x30) << 3) | ((signs_packed_8[l0/2] & 0xC0) << 17), 0x00000000);
+ 
+         const int grid_l = __vsub4(grid_pos[0] ^ signs0, signs0);
+         const int grid_h = __vsub4(grid_pos[1] ^ signs1, signs1);
++#endif
+ 
+         const int u0 = get_int_b4(bq8_1[iqs/2].qs, l0 + 0);
+         const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
+@@ -1245,6 +1283,14 @@ static __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(
+ #pragma unroll
+     for (int l0 = 0; l0 < 8; l0 += 2) {
+         const int2 grid_pos = make_int2(iq3xxs_grid[q3[l0 + 0]], iq3xxs_grid[q3[l0 + 1]]);
++#ifdef GGML_USE_HIP
++        const uint32_t s7 = (aux32 >> (7*l0/2)) & 0x7Fu;
++        const uint32_t s8 = s7 ^ ((__popc(s7) & 1u) << 7);
++        const int grid_l = ggml_hip_neg4_pos(grid_pos.x, s8);
++        const int u0 = get_int_b4(bq8_1[iqs/2].qs, l0 + 0);
++        const int grid_h = ggml_hip_neg4_pos(grid_pos.y, s8 >> 4);
++        const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
++#else
+         const uint32_t signs = unpack_ksigns(aux32 >> (7*l0/2));
+ 
+         const int signs0 = __vcmpne4(signs & 0x08040201, 0);
+@@ -1256,6 +1302,7 @@ static __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1(
+         const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
+ 
+         const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
++#endif
+ 
+         sumi = ggml_cuda_dp4a(grid_l, u0, sumi);
+         sumi = ggml_cuda_dp4a(grid_h, u1, sumi);
+@@ -1291,11 +1338,17 @@ static __device__ __forceinline__ float vec_dot_iq3_s_q8_1(
+             iq3s_grid[qs[l0 + 0] | ((qh << (8 - l0)) & 0x100)],
+             iq3s_grid[qs[l0 + 1] | ((qh << (7 - l0)) & 0x100)]);
+ 
++#ifdef GGML_USE_HIP
++        const uint32_t sp = signs_packed_8[l0/2];
++        const int grid_l = ggml_hip_neg4_pos(grid_pos.x, sp);
++        const int grid_h = ggml_hip_neg4_pos(grid_pos.y, sp >> 4);
++#else
+         const int signs0 = __vcmpne4(((signs_packed_8[l0/2] & 0x03) << 7) | ((signs_packed_8[l0/2] & 0x0C) << 21), 0x00000000);
+         const int signs1 = __vcmpne4(((signs_packed_8[l0/2] & 0x30) << 3) | ((signs_packed_8[l0/2] & 0xC0) << 17), 0x00000000);
+ 
+         const int grid_l = __vsub4(grid_pos.x ^ signs0, signs0);
+         const int grid_h = __vsub4(grid_pos.y ^ signs1, signs1);
++#endif
+ 
+         const int u0 = get_int_b4(bq8_1[iqs/2].qs, l0 + 0);
+         const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
+-- 
+2.53.0
+

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack
+import json
 import os
 import re
 import struct
@@ -282,6 +283,7 @@ def main() -> int:
     ap.add_argument("--cold-gguf", type=Path, nargs="+", default=None, help="Low-precision source GGUF shard(s) for cold experts (default: same as --hot-gguf)")
     ap.add_argument("--profile", type=Path, required=True, help="EPF1 router-frequency profile")
     ap.add_argument("--hot-frac", type=float, default=0.40, help="Fraction of experts per layer kept in hot VRAM band (default: 0.40)")
+    ap.add_argument("--per-layer-hot", type=Path, default=None, help="Optional JSON file mapping layer index (str) -> integer hot expert count (overrides --hot-frac for listed layers)")
     ap.add_argument("--out", type=Path, required=True, help="Output dual-band GGUF path")
     ap.add_argument("--max-layer", type=int, default=None, help="Exclusive upper layer index to split (default: trunk layers only, excludes MTP)")
     ap.add_argument("--fuse-gate-up", action="store_true", help="Interleave matching ffn_gate_exps + ffn_up_exps per expert into ffn_gate_up_exps[_cold].weight")
@@ -300,23 +302,36 @@ def main() -> int:
     epf_layers, epf_experts, epf_order = read_epf1(args.profile)
     n_expert = hot_meta.n_expert or epf_experts
     max_layer = args.max_layer if args.max_layer is not None else hot_meta.n_layer_trunk
-    n_hot = max(1, min(n_expert - 1, int(round(n_expert * args.hot_frac))))
-    n_cold = n_expert - n_hot
+    n_hot_default = max(1, min(n_expert - 1, int(round(n_expert * args.hot_frac))))
+    per_layer_hot_overrides: Dict[int, int] = {}
+    if args.per_layer_hot is not None:
+        raw_map = json.loads(args.per_layer_hot.read_text())
+        for k_str, v in raw_map.items():
+            per_layer_hot_overrides[int(k_str)] = max(1, min(n_expert - 1, int(v)))
+
+    n_hot_by_layer: Dict[int, int] = {
+        il: per_layer_hot_overrides.get(il, n_hot_default) for il in range(max_layer)
+    }
 
     print(f"=== Dual-Band Per-Expert GGUF Packer ===")
     print(f"Hot source : {', '.join(p.name for p in hot_paths)} ({hot_meta.n_tensors} tensors)")
     print(f"Cold source: {', '.join(p.name for p in cold_paths)} ({cold_meta.n_tensors} tensors)")
     print(f"EPF1 profile: {args.profile.name} ({epf_layers} layers, {epf_experts} experts)")
-    print(f"Split plan : layers [0..{max_layer - 1}] -> K={n_hot} hot ({100.0*n_hot/n_expert:.1f}%) + {n_cold} cold ({100.0*n_cold/n_expert:.1f}%)")
+    if per_layer_hot_overrides:
+        vals = list(n_hot_by_layer.values())
+        print(f"Split plan : layers [0..{max_layer - 1}] -> adaptive K_hot in [{min(vals)}..{max(vals)}] (mean {sum(vals)/len(vals):.1f}, {len(per_layer_hot_overrides)} overrides)")
+    else:
+        print(f"Split plan : layers [0..{max_layer - 1}] -> K={n_hot_default} hot ({100.0*n_hot_default/n_expert:.1f}%) + {n_expert - n_hot_default} cold ({100.0*(n_expert - n_hot_default)/n_expert:.1f}%)")
 
     # Build per-layer permutation & hot/cold index maps
     layer_hot_order: Dict[int, List[int]] = {}
     layer_cold_order: Dict[int, List[int]] = {}
     layer_maps: Dict[int, Tuple[bytes, bytes, bytes]] = {}
     for il in range(max_layer):
+        k_hot = n_hot_by_layer[il]
         order = epf_order.get(il, list(range(n_expert)))
-        hot_ids = order[:n_hot]
-        cold_ids = order[n_hot:]
+        hot_ids = order[:k_hot]
+        cold_ids = order[k_hot:]
         layer_hot_order[il] = hot_ids
         layer_cold_order[il] = cold_ids
 
@@ -327,7 +342,7 @@ def main() -> int:
             perm[orig_e] = idx
             map_hot[orig_e] = idx
         for idx, orig_e in enumerate(cold_ids):
-            perm[orig_e] = n_hot + idx
+            perm[orig_e] = k_hot + idx
             map_cold[orig_e] = idx
 
         layer_maps[il] = (
@@ -365,6 +380,8 @@ def main() -> int:
         if m and int(m.group(1)) < max_layer:
             il = int(m.group(1))
             base = m.group(2)  # ffn_gate_exps / ffn_up_exps / ffn_down_exps
+            n_hot = n_hot_by_layer[il]
+            n_cold = n_expert - n_hot
             cold_ti = cold_meta.tensor_map[ti.name]
             assert ti.dims == cold_ti.dims and ti.dims[2] == n_expert, f"Shape mismatch on {ti.name}: {ti.dims} vs {cold_ti.dims}"
 
