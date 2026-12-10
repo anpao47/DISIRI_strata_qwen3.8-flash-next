@@ -1,0 +1,144 @@
+{
+  "created_at": "2026-12-09T19:22:00-05:00",
+  "updated_at": "2026-12-09T19:22:00-05:00",
+  "track": "J",
+  "status": "ready",
+  "title": "Breaking 80+ t/s Single-User Decode (Draft lm_head & Kernel Fusion), 110-120+ t/s 2x64K Multi-Agent (Zen 5 ny=6..8 & Adaptive Hot Band) & 160K-256K Context + Agentic Prefix Caching",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 91.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "34691e4",
+    "project_base_tag": "track-i-mtp-gpu",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "18708eb",
+    "llama_cpp_base_tag": "strata-disiri-track-i",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "patch_count": 16
+  },
+  "models": {
+    "flagship_125b_db33_blend50": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
+    "local_125b_iq3s_shard1": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "mtp_default_iq4_nl_fused": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
+    "mtp_fallback_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "epf_blend50": "/home/asens/Projects/STRATA/profiles/qwen38_125b_blend50_coding_merged8k.epf1",
+    "mtp_dir": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP"
+  },
+  "service_reference": {
+    "untouched_legacy_service": "disiri-llama-server.service (qwen4-opt18-rc1 Vulkan — DO NOT MODIFY/START/STOP)",
+    "production_125b_service": "/home/asens/.config/systemd/user/strata-disiri-llama.service",
+    "api_key_file": "/home/asens/.config/disiri-llama/api.key",
+    "target_port": 8080
+  },
+  "starting_baselines": {
+    "track_i_speed_64k": {
+      "ctx": 65536,
+      "parallel": 1,
+      "zc_slots": 3,
+      "free_vram_post_init_mib": 5048.0,
+      "peak_vram_mib": 29797.6,
+      "host_rss_gib": 33.33,
+      "pp_tps": [1245.17, 1483.86, 1246.62],
+      "tg_tps": [75.67, 72.73, 64.12],
+      "eval_prod_6task_avg_tg_tps": 70.12,
+      "eval_prod_6task_peak_tg_tps": 77.34,
+      "coding_3prompt_raw_avg_tg_tps": 74.22,
+      "q8_0_golden_shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678", "d383e6a4f092f2d0"]
+    },
+    "track_i_ctx_128k": {
+      "zc_slots": 3,
+      "free_vram_post_init_mib": 3478.0,
+      "peak_vram_mib": 31426.6,
+      "host_rss_gib": 33.52,
+      "pp_tps": [1246.41, 1492.13, 1250.75, 917.67],
+      "tg_tps": [75.71, 72.42, 63.88, 45.15]
+    },
+    "track_i_dual_2x64k": {
+      "zc_slots": 3,
+      "free_vram_post_init_mib": 3428.0,
+      "peak_vram_mib": 31407.8,
+      "host_rss_gib": 33.67,
+      "single_slot_pp_tps": [1250.34, 1493.29, 1250.41],
+      "single_slot_tg_tps": [76.06, 72.65, 63.38],
+      "eval_prod_avg_tg_tps": 69.79,
+      "concurrent_512g_sum_decode_tps": 95.52,
+      "concurrent_256g_sum_decode_tps": 108.27,
+      "swap_delta_kib": 0
+    },
+    "track_i_rocprof_step_breakdown_ms": {
+      "target_mmvq_moe_hot_ms": 6.58,
+      "target_dense_q6k_q80_f32_ms": 9.71,
+      "target_elementwise_quantize_ms": 3.21,
+      "target_lm_head_ms": 0.89,
+      "target_deltanet_qsa_hc_norms_ms": 2.26,
+      "draft_lm_head_3x_q6k_ms": 2.47,
+      "draft_layer48_moe_attn_topk_ms": 2.23,
+      "non_kernel_cpu_tails_gaps_copies_ms": 11.95
+    }
+  },
+  "pre_audit_targets": [
+    "src/llama-model.cpp:4499-4527: llama_model_borrow_shared_tensors() only borrows output.weight when dft->output == nullptr — embedding a quantized (IQ4_XS 322 MiB / Q3_K ~255 MiB) or vocab-shortlisted (32K-64K, 64-128 MiB) output.weight in MTP attacks the 2.47 ms/step draft lm_head bottleneck directly",
+    "src/llama-context.cpp:2418-2455,3577-3579: gf_res_prev[0] (process n=4) and gf_res_prev[1] (draft n=1) ping-pong invalidate via gf_res_prev_active (~0.35-0.42 ms/step rebuild overhead)",
+    "src/models/qwen4exp.cpp:315-330 & tools/pack_dual_band.py: engine already supports per-layer variable n_hot/n_cold; shifting hot budget from peaked middle IQ3_XXS layers to high-entropy blk.0/1/46/47 crushes 723us/508us CPU tails and shrinks 3-slot ZC max_cold_tensor_bytes",
+    "ggml/src/ggml-cuda/vecdotq.cuh:1235: vec_dot_iq3_xxs_q8_1 uses 72 VGPRs and runs at 89.2 us (~210 GB/s) on gfx1201 vs 51.0 us for 47%-larger IQ4_NL",
+    "ggml/src/ggml-cuda/fusion.cu & mmvq.cu:1688: 596 quantize_q8_1 + 1,215 elementwise/copy kernels per verify step (~4.9 ms/step inter-kernel launch gaps); per-split src1_q8_1 reuse + qwen4exp micro-op fusion",
+    "KV scaling: +1,571 MiB per +64K (q8_0/q8_0); 1x160K q8_0 fits 3-slot ZC (~2,693 MiB free), 1x256K q4_0/q4_0 fits 2-3-slot ZC (~2,258-2,578 MiB free; q4_0-q4_0 already compiled in FlashAttention); test --cache-ram 2048-3072 for multi-repo agentic TTFT",
+    "ggml/src/ggml-cpu/ggml-cpu.c:1262,1670 & arch/x86/quants.c: extend Zen 5 AVX-512 cold-band multi-col kernels from ny=2..4 to ny=6..8 for 2x64K simultaneous 2-slot decode (n_tokens=8)"
+  ],
+  "guardrails": {
+    "device": "ROCm0",
+    "max_prod_host_rss_gib": 37.0,
+    "max_prod_peak_vram_mib": 32300.0,
+    "min_disk_free_gib": 25.0,
+    "zero_downloads": true,
+    "leave_legacy_service_untouched": true,
+    "exact_q8_0_golden_sha_required": true
+  },
+  "ordered_tasks": [
+    {
+      "id": "j0",
+      "title": "Confirm clean host state, run quick Track I verify, and record speed-64k baseline",
+      "status": "pending"
+    },
+    {
+      "id": "j1",
+      "title": "Accelerate MTP draft lm_head (dedicated quantized & vocab-shortlisted output.weight) and fix ctx_dft dual-graph ping-pong",
+      "status": "pending"
+    },
+    {
+      "id": "j2",
+      "title": "Profile per-layer CPU/GPU tails, optimize RDNA4 vec_dot_iq3_xxs_q8_1, and test non-uniform per-layer hot-band packing",
+      "status": "pending"
+    },
+    {
+      "id": "j3",
+      "title": "Implement RDNA4 src1_q8_1 reuse and qwen4exp micro-op fusion to cut 3,600 kernels/step dispatch gaps",
+      "status": "pending"
+    },
+    {
+      "id": "j4",
+      "title": "Validate 1x160K (q8_0 3-slot ZC), 1x256K native (q4_0 KV + recall/quality check), and agentic --cache-ram prefix caching",
+      "status": "pending"
+    },
+    {
+      "id": "j5",
+      "title": "Extend Zen 5 AVX-512 cold-band multi-column kernels to ny=6..8 and benchmark 2x64K simultaneous 2-slot decode (110-125+ t/s)",
+      "status": "pending"
+    },
+    {
+      "id": "j6",
+      "title": "Run full 6/6 prod & coding validation, update services/scripts, sync patches, pass 3-gate verify, write FINAL_REPORT_J.md, tag track-j-80tps-256k, and push",
+      "status": "pending"
+    }
+  ]
+}
