@@ -1,0 +1,119 @@
+{
+  "created_at": "2026-12-10T08:24:00-05:00",
+  "updated_at": "2026-12-10T08:24:00-05:00",
+  "track": "M",
+  "status": "ready",
+  "title": "Breaking 125-145+ t/s 2x64K Multi-Agent, 95-102+ t/s Sustained Single-User Decode, Deep HIP Fusions & GPU Draft Argmax, Offline DB33-v2 Non-Uniform Repack, and 160K-256K FlashAttention Acceleration",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 90.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "491c87c",
+    "project_base_tag": "track-l-95tps-q81-rebalance",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "29375f2",
+    "llama_cpp_base_tag": "strata-disiri-track-l",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 30
+  },
+  "track_l_baselines": {
+    "speed_64k": {
+      "static_warm_spec": "0:341,47:341,2:341,1:341",
+      "draft_max": 4,
+      "draft_lm_head_q4": "q4_0",
+      "splits": "90/134",
+      "pp_tps": [1280.88, 1540.86, 1278.37],
+      "tg_512g_tps": [87.91, 84.41, 67.02],
+      "tg_256g_tps": [89.52, 84.89, 73.13],
+      "tg_dmax3_warm3_512g_tps": [90.64, 77.56, 66.32],
+      "eval_prod_6task_avg_tg_tps": 78.13,
+      "eval_prod_6task_peak_tg_tps": 80.23,
+      "coding_3prompt_avg_tg_tps": 83.25,
+      "coding_3prompt_peak_tg_tps": 95.38,
+      "cache_ram_3072_warm_ttft_s": [1.79, 1.87, 1.87],
+      "cache_ram_3072_peak_rss_gib": 32.72,
+      "peak_vram_mib": 32158.2,
+      "host_rss_gib": 31.41
+    },
+    "dual_2x64k": {
+      "static_warm_spec": "0:341,47:341,22:100",
+      "draft_max": 3,
+      "draft_kv_type": "q8_0",
+      "omp_proc_bind": "spread",
+      "concurrent_512g_sum_decode_tps": 109.81,
+      "concurrent_512g_wall_tps": 64.24,
+      "concurrent_256g_sum_decode_tps": 107.66,
+      "single_slot_fresh_512g_tg_tps": 81.26,
+      "single_slot_fresh_256g_tg_tps": 84.32,
+      "parked_33k_retention": "33645/33664 (99.94%)",
+      "peak_vram_mib": 32226.6,
+      "host_rss_gib": 33.44
+    },
+    "ctx_160k": {
+      "draft_max": 4,
+      "draft_lm_head_q4": "q4_0",
+      "pp_tps": [1269.40, 1302.52, 1161.20, 811.99],
+      "tg_256g_tps": [92.15, 83.46, 70.48, 42.34],
+      "peak_vram_mib": 31525.8,
+      "host_rss_gib": 34.14
+    },
+    "ctx_256k": {
+      "draft_max": 3,
+      "pp_216k_tps": 699.59,
+      "tg_216k_tps": 26.93,
+      "needle_233k_pass": true,
+      "needle_233k_pp_tps": 663.39,
+      "needle_233k_tg_tps": 29.17,
+      "needle_233k_peak_vram_mib": 31993.9,
+      "eval_prod_6task_avg_tg_tps": 68.02,
+      "host_rss_gib": 33.35
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
+      "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
+      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "m0",
+      "title": "Confirm clean host, verify Track L quick gate on 29375f2, and capture fresh post-Track-L rocprofv3 traces (speed-64k, dual-2x64k d3/d4, ctx-160k)",
+      "status": "pending"
+    },
+    {
+      "id": "m1",
+      "title": "Unlock n=9..10 on RDNA4 (mul_mat_vec_q_moe, mmq-few, mmvf) to enable draft_max=4 on dual-2x64k without falling off fast paths",
+      "status": "pending"
+    },
+    {
+      "id": "m2",
+      "title": "Deep HIP fusions (mmvq<4,5> gate+up+swiglu, unary_bcast0_mul fix, fused hot+cold+moe_weighted_reduction+shexp, ssm_alpha/beta) and GPU-side MTP draft argmax",
+      "status": "pending"
+    },
+    {
+      "id": "m3",
+      "title": "Offline non-uniform DB33-v2 repack via pack_dual_band.py --per-layer-hot (and optional cold-tail IQ2_XXS/IQ2_XS compression gated on KLD & disk)",
+      "status": "pending"
+    },
+    {
+      "id": "m4",
+      "title": "Long-context 160K-256K QSA FlashAttention acceleration (eliminate redundant dequantize_block_q8_0_f16 & tune RDNA4 flash_attn_tile split-K)",
+      "status": "pending"
+    },
+    {
+      "id": "m5",
+      "title": "Validate all 4 profiles, deploy services/scripts, sync patches, pass unit tests + full 3-gate verify + live smoke test, write FINAL_REPORT_M.md, tag & push",
+      "status": "pending"
+    }
+  ]
+}
