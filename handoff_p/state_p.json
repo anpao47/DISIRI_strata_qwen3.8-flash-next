@@ -1,9 +1,9 @@
 {
   "created_at": "2026-12-10T17:45:00-05:00",
-  "updated_at": "2026-12-10T17:45:00-05:00",
+  "updated_at": "2026-12-10T20:22:00-05:00",
   "track": "P",
-  "status": "ready",
-  "title": "Breaking 100+ t/s Steady-State Decode (speed-64k), Direct Q4_0/Q8_0 Sparse flash_attn_tile (-1024 MiB VRAM, 80+ t/s @ 216K), & Zero-Realloc Adaptive MTP",
+  "status": "completed",
+  "title": "Breaking 100+ t/s Steady-State Decode (speed-64k), Direct Q4_0/Q8_0 Sparse flash_attn_tile & RDNA4 WMMA (-536 MiB VRAM, 80.8 t/s @ 216K, +42.6%-+71.1% Long Prefill), & Zero-Realloc Adaptive MTP",
   "host": "DISIRI",
   "hardware": {
     "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
@@ -22,11 +22,13 @@
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "76d7745",
+    "llama_cpp_head": "683abe4",
     "llama_cpp_base_tag": "strata-disiri-track-o",
     "llama_cpp_target_tag": "strata-disiri-track-p",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 42
+    "base_patch_count": 42,
+    "patch_count": 44
   },
   "track_o_baselines": {
     "speed_64k": {
@@ -88,6 +90,103 @@
       "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
     }
   },
+  "track_p_results": {
+    "commits": {
+      "p1": "83d305e",
+      "p2": "683abe4"
+    },
+    "speed_64k": {
+      "static_warm_spec": "0:341,47:341,2:341,1:341",
+      "adaptive_dmax": "1 (2..6)",
+      "draft_lm_head_q4": "q4_0",
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_peak_tg_tps": 85.15,
+      "coding_greedy_clean_avg_tg_tps": 91.31,
+      "coding_greedy_clean_peak_tg_tps": 108.30,
+      "coding_greedy_postprod_avg_tg_tps": 90.46,
+      "coding_greedy_postprod_peak_tg_tps": 104.65,
+      "coding_t06_avg_tg_tps": 85.07,
+      "coding_t06_peak_tg_tps": 93.01,
+      "synth_256g_admax_tps": [94.20, 86.20, 91.62],
+      "synth_256g_admax_pp_tps": [1373.43, 1551.73, 1373.71],
+      "peak_vram_mib": 32174.7,
+      "host_rss_gib": 33.75
+    },
+    "ctx_160k": {
+      "static_warm_spec": "0:341",
+      "dmax": 4,
+      "tg_256g_tps": [90.62, 92.89, 87.92, 87.23],
+      "pp_157k_tps": 1048.58,
+      "peak_vram_mib": 32250.3,
+      "host_rss_gib": 32.75
+    },
+    "ctx_256k": {
+      "static_warm_spec": "0:288",
+      "dmax": 4,
+      "compute_buf_mib": 1247.03,
+      "vram_reclaimed_mib": 536.0,
+      "tg_216k_tps": 80.78,
+      "pp_216k_tps": 1025.27,
+      "peak_vram_216k_mib": 32140.4,
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_peak_tg_tps": 88.47,
+      "needle_233k_pass": true,
+      "needle_233k_pp_tps": 1165.41,
+      "needle_233k_tg_tps": 46.16,
+      "needle_233k_peak_vram_mib": 32176.1,
+      "host_rss_gib": 33.47
+    },
+    "dual_2x128k": {
+      "static_warm_spec": "0:341",
+      "dmax": 3,
+      "pp_103k_tps": 1281.35,
+      "parked_103k_reuse_tg_tps": 83.97,
+      "concurrent_512g_sum_decode_tps": 101.38,
+      "retention_pct": 100.0,
+      "peak_vram_mib": 31998.7,
+      "host_rss_gib": 33.07
+    },
+    "dual_2x64k": {
+      "static_warm_spec": "0:341,47:341,22:100",
+      "dmax": 3,
+      "draft_lm_head_q4": "",
+      "pp_34k_tps": 1327.57,
+      "parked_34k_reuse_tg_tps": 86.19,
+      "concurrent_512g_sum_decode_tps": 110.94,
+      "retention_pct": 99.99,
+      "peak_vram_mib": 32229.2,
+      "host_rss_gib": 33.55
+    },
+    "quad_4x32k": {
+      "static_warm_spec": "0:256",
+      "dmax": 2,
+      "pp_25k_tps": 1344.71,
+      "parked_25k_reuse_tg_tps": 73.04,
+      "concurrent_4k_sum_decode_tps": 128.69,
+      "retention_pct": 99.98,
+      "peak_vram_mib": 32123.8,
+      "host_rss_gib": 34.19
+    },
+    "p3_kld_study": {
+      "target_types": "IQ2_S (20 layers)",
+      "mean_kld": 0.016049,
+      "same_top_p_pct": 98.255,
+      "gate_threshold": 0.008,
+      "accepted": false,
+      "action": "Deleted experimental GGUF, restored 88 GiB free, DB33-Blend50-Fused untouched"
+    },
+    "verify_3gate_pass": {
+      "gate1_control_d_n3": "PASS pp=921.8/1361.2 tg=75.20/83.26 RSS=33.39GiB sha=8d317a45e9a3dc94/ee74d132da05bfc0",
+      "gate2_control_p_n3": "PASS pp=862.7/1436.8 tg=76.97/80.49 RSS=35.02GiB sha=4c7b066d18d2bcac/f89727d27fbd9e72",
+      "gate3_db33_blend50_n3": "PASS pp=1344.8/1664.4 tg=82.37/80.06 RSS=33.33GiB sha=96602c52ea0bdc2e/ed16f9891ef8a678 zc=570"
+    },
+    "systemd_smoke": {
+      "response": "TRACK_P_SMOKE_OK",
+      "vram_mib": 31986.0,
+      "rss_gib": 30.47,
+      "stopped_cleanly": true
+    }
+  },
   "local_assets": {
     "db33_blend50_gguf": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
     "iq3_s_gguf": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
@@ -102,27 +201,27 @@
     {
       "id": "p0",
       "title": "Confirm clean host, verify Track O quick gate on 76d7745, and capture fresh post-Track-O rocprofv3 + GGML_SCHED_PROFILE traces (speed-64k, ctx-256k @ 216K)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "p1",
       "title": "Break 100+ t/s steady-state decode (speed-64k): cut <35us GPU gaps + hc_inject split-K, audit copyBuffer/cold_out sync, zero-realloc adaptive MTP graph buckets, optional confidence early-stop",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "p2",
-      "title": "Direct Q4_0/Q8_0 sparse flash_attn_tile (-1024 MiB f16_extra VRAM!), reinvest reclaimed VRAM into warm=0:341 on ctx-256k/ctx-160k/dual-2x128k (80+ t/s @ 216K), and eliminate prefill reallocs",
-      "status": "pending"
+      "title": "Direct Q4_0/Q8_0 sparse flash_attn_tile & RDNA4 WMMA (-536 MiB VRAM, +42.6%-+71.1% long prefill), reinvest reclaimed VRAM into warm layers on ctx-256k/ctx-160k/dual-2x128k (80.8 t/s @ 216K), and expand async host staging",
+      "status": "done"
     },
     {
       "id": "p3",
-      "title": "Optional quality-gated IQ2_S-only or coldest-tail-only clean Q8_0 -> imatrix Q2_K repack via stream_repack_cold.py (strict KLD <= +0.008 & >= 25 GiB free disk)",
-      "status": "pending"
+      "title": "Optional quality-gated IQ2_S-only clean Q8_0 -> imatrix Q2_K repack via stream_repack_cold.py (scientifically evaluated: Mean KLD 0.01605 > 0.008 -> rejected & deleted, DB33 untouched)",
+      "status": "done"
     },
     {
       "id": "p4",
       "title": "Full 6-profile validation matrix, deployment + authenticated systemd smoke test, patch sync, unit tests + full 3-gate verify, FINAL_REPORT_P.md, tag & push",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }

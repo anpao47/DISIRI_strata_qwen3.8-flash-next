@@ -1,7 +1,7 @@
 From fcca25adab856ba04512fc98adf2ab20fda658a0 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 20:53:32 -0500
-Subject: [PATCH 17/42] llama: KV-only MTP process fast path, dual-graph
+Subject: [PATCH 17/44] llama: KV-only MTP process fast path, dual-graph
  ctx_dft reuse, and zero-VRAM Q6_K vocab shortlist
 
 ---

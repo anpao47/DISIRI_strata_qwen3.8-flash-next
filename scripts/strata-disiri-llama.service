@@ -24,15 +24,15 @@ Environment=SLOT_SIMILARITY=0.50
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Selectable Track O profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
-#   speed-64k  (default): 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, admax=1[2..6]+q4_0, dwin=4096, gargmax=1, cache-ram=3072, 6/6 prod (86.9 peak), 90.6 t/s coding (105.2 greedy / 110.1 t=0.6 peak), 32,167 MiB VRAM
+# Selectable Track P profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
+#   speed-64k  (default): 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, admax=1[2..6]+q4_0, dwin=4096, gargmax=1, cache-ram=3072, 6/6 prod (85.2 peak), 91.3 t/s coding (108.3 peak), 94.2/86.2/91.6 (256g), 32,175 MiB VRAM
 #   ctx-96k             : 1x96K, 3-slot ZC, dmax=4+q4_0, dwin=4096, gargmax=1, cache-ram=2048
 #   ctx-128k            : 1x128K, 3-slot ZC, dmax=4+q4_0, dwin=4096, gargmax=1, cache-ram=2048
-#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, dmax=4+q4_0, dwin=4096, gargmax=1, 96.6/87.3/85.1/81.6 t/s tg @ 157K (+5.85 t/s vs N), 31,526 MiB VRAM
-#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, dmax=3+q4_0, dwin=4096, gargmax=1, 6/6 prod (73.8 peak), 70.46 t/s @ 216K (38.75 ms/c, -13.0%), 233K needle PASS @ 32,108 MiB VRAM
-#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, dwin=4096, gargmax=1, 117.33 t/s combined 2-slot decode, 83.47 t/s 33K reuse, 32,231 MiB VRAM
-#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, q8_0/q8_0, dmax=2+q4_0, spread, dwin=4096, gargmax=1, 154.97 t/s (1K) / 129.86 t/s (4K) combined 4-slot decode (2.03x), 31,592 MiB VRAM
-#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, q4_0/q4_0, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 105.43 t/s combined 2-slot decode, 73.38 t/s @ 101K reuse (100%), 31,605 MiB VRAM
+#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, warm=0:341, dmax=4+q4_0, dwin=4096, gargmax=1, 87.23 t/s tg & 1,048.6 t/s pp @ 157K, 32,250 MiB VRAM
+#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, warm=0:288, dmax=4+q4_0, dwin=4096, gargmax=1, 6/6 prod (88.5 peak), 80.78 t/s tg & 1,025.3 t/s pp @ 216K, 233K needle PASS (1,165.4 t/s pp) @ 32,176 MiB VRAM
+#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, dwin=4096, gargmax=1, 110.94 t/s combined 2-slot decode, 86.19 t/s 34K reuse, 32,229 MiB VRAM
+#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, q8_0/q8_0, warm=0:256, dmax=2+q4_0, spread, dwin=4096, gargmax=1, 128.69 t/s (4K) combined 4-slot decode, 73.04 t/s 25K reuse, 32,124 MiB VRAM
+#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, q4_0/q4_0, warm=0:341, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 101.38 t/s combined 2-slot decode, 83.97 t/s @ 102K reuse (100%) & 1,281.4 t/s pp, 31,999 MiB VRAM
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5

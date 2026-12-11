@@ -1,7 +1,7 @@
 From a962ea205e77fc30ed28926b6782c5ce2f25ec7c Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 12:05:18 -0500
-Subject: [PATCH 35/42] llama/hip: opt-in zero-VRAM MTP draft KV sink+window
+Subject: [PATCH 35/44] llama/hip: opt-in zero-VRAM MTP draft KV sink+window
  attention and 2-pass sparse mask compaction
 
 ---

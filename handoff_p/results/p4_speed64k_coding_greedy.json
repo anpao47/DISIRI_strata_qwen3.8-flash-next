@@ -1,0 +1,33 @@
+{
+  "temp": 0.0,
+  "coding_avg_tg_tps": 90.46,
+  "coding_peak_tg_tps": 104.65,
+  "coding_runs": [
+    {
+      "name": "eval_hip_uaf_debug",
+      "prompt_n": 101,
+      "predicted_n": 640,
+      "decode_tps": 81.58,
+      "draft_n": 883,
+      "draft_accepted": 416
+    },
+    {
+      "name": "eval_agentic_ci_tools",
+      "prompt_n": 101,
+      "predicted_n": 640,
+      "decode_tps": 85.14,
+      "draft_n": 746,
+      "draft_accepted": 475
+    },
+    {
+      "name": "eval_lruk_bash_bench",
+      "prompt_n": 86,
+      "predicted_n": 304,
+      "decode_tps": 104.65,
+      "draft_n": 292,
+      "draft_accepted": 250
+    }
+  ],
+  "rss_gib": 33.66,
+  "vram_mib": 32111.1
+}

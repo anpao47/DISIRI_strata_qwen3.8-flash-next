@@ -1,0 +1,18 @@
+{
+  "label": "p2_1_wmma_ctx256k_216k_w0",
+  "load_s": 30.39,
+  "runs": [
+    {
+      "prompt_n": 216016,
+      "prompt_tps": 475.05,
+      "predicted_n": 256,
+      "decode_tps": 71.85,
+      "draft_n": 290,
+      "draft_accepted": 158,
+      "rss_mib": 33464.8,
+      "vram_mib": 32481.2,
+      "output_sha256": "e95e89c8083afaad",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+    }
+  ]
+}
