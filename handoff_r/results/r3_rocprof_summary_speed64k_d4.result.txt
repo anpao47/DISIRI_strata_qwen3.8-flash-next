@@ -1,0 +1,18 @@
+{
+  "label": "r3_rocprof_summary_speed64k_d4",
+  "load_s": 25.44,
+  "runs": [
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1650.63,
+      "predicted_n": 256,
+      "decode_tps": 87.3,
+      "draft_n": 300,
+      "draft_accepted": 179,
+      "rss_mib": 31475.5,
+      "vram_mib": 32140.8,
+      "output_sha256": "36e078281bb5e310",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    }
+  ]
+}

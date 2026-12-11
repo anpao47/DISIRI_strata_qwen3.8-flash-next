@@ -1,7 +1,7 @@
 From ceb3ff21c13a188df891fc3ee307c72e9e8476d0 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 23:18:39 -0500
-Subject: [PATCH 25/50] qwen4exp: support KV Hadamard rotation in MTP kv_only
+Subject: [PATCH 25/53] qwen4exp: support KV Hadamard rotation in MTP kv_only
  fast path (fixes 160K/256K ctx_dft bloat)
 
 ---

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track Q Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP, hybrid prompt-lookup+MTP drafter, Zen 5 AVX-512-VNNI/VBMI cold-band microkernels, single-launch fused QSA radix top-k, decode-only direct Q4_0/Q8_0 WMMA+Tile FA, ADD+DSV4_HC_POST+RMS_NORM+MUL fusion, leaf-aliasing fusion fix):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 6/6 prod (84.94 peak; 86.00 w/ hngram=0), 90.72 t/s coding (110.26 peak), 109.51 t/s code-edit (127.64 peak), 97.04/87.06/92.36 (256g dmax=4), 32,274 MiB VRAM, 33.99 GiB RSS (cache-ram 3072)
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, dmax=4+q4_0, dwin=4096, gargmax=1, ~30,600 MiB VRAM
-#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, dmax=4+q4_0, dwin=4096, gargmax=1, ~31,450 MiB VRAM
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, warm=0:341, admax=1[2..6]+q4_0, dwin=4096, gargmax=1, 90.6/85.8/87.1/89.1 t/s tg & 1,040.4 t/s pp @ 157K, 32,107 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, warm=0:288, admax=1[2..6]+q4_0, dwin=4096, gargmax=1, 6/6 prod (81.15 peak), 81.06 t/s tg & 1,021.0 t/s pp @ 216K, 233K needle PASS @ 31,693 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, dwin=4096, gargmax=1, 111.04 t/s combined 2-slot decode, 88.59 t/s parked 34K reuse (99.99%), 32,235 MiB VRAM, 33.54 GiB RSS
-#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, q8_0/q8_0, warm=0:256, dmax=2+q4_0, spread, dwin=4096, gargmax=1, 129.39 t/s (4K) / 149.42 t/s (1K) combined 4-slot decode, 72.89 t/s 25K reuse (99.98%), 32,124 MiB VRAM, 34.20 GiB RSS
-#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, q4_0/q4_0, warm=0:341, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 105.35 t/s combined 2-slot decode, 81.55 t/s @ 102K parked reuse (100.0%) & 1,063.2 t/s pp, 31,999 MiB VRAM, 33.06 GiB RSS (-ub 1024, ubd=64)
+# Track R Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=1 DistillR1, R1.1 zero-copy mapped PCIe 5.0 Dual-Band splits, R2 flat open-addressed long-ctx & prefix-cache/corpus hybrid n-gram, R3 fused scale_silu+w_up(Q8_0)+dsv4_hc_pre_gated kernel):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, warm=0:341,47:341,2:341,1:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 6/6 prod (82.08 avg / 86.30 peak; 84.14 / 92.45 w/ MTP_DISTILL=1), 104.95/94.54/99.05 t/s (256g dmax=4 bit-exact), 99.31/121.29 t/s multi-turn cache-ram, 32,231 MiB VRAM, 34.23 GiB RSS
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, dmax=4+q4_0, dwin=4096, gargmax=1, ~30,600 MiB VRAM
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, dmax=4+q4_0, dwin=4096, gargmax=1, ~31,450 MiB VRAM
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, warm=0:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 97.99/93.42/94.10/96.72 t/s tg (h=0 bit-exact) & 1,040.0 t/s pp @ 157K, 32,090 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, warm=0:341,2:128, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 6/6 prod (84.45 avg / 98.54 peak), 89.79 t/s 53.6K repo-edit (+17.6%), 233K needle PASS (81.30 t/s) @ 31,873-32,095 MiB VRAM (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, warm=0:341,47:341,22:100, dmax=3, spread, dwin=4096, gargmax=1, 120.78 t/s combined 2-slot decode, 94.06 t/s parked 34K reuse (99.99%), 32,224 MiB VRAM, 33.55 GiB RSS
+#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, warm=0:256, dmax=2+q4_0, spread, dwin=4096, gargmax=1, 133.57 t/s (4K) / 161.77 t/s (1K) combined 4-slot decode, 81.74 t/s 25K reuse (99.98%), 32,113 MiB VRAM, 34.21 GiB RSS
+#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, warm=0:341, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 112.67 t/s combined 2-slot decode, 87.44 t/s @ 102K parked reuse (100.0%) & 1,063.6 t/s pp, 31,989 MiB VRAM, 33.07 GiB RSS (-ub 1024, ubd=64)
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -29,9 +29,13 @@ export LD_LIBRARY_PATH="$ROCM_LIBS/lib:$ROCM_CORE/lib:$ROCM_DEVEL/lib:${LD_LIBRA
 DEFAULT_CACHE_MODEL="/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
 DEFAULT_DB_MODEL="/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf"
 DEFAULT_MTP_IQ4NL="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf"
+DEFAULT_MTP_DISTILL="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf"
 DEFAULT_MTP_Q8="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
+MTP_DISTILL="${MTP_DISTILL:-0}"
 if [[ -n "${MTP:-}" ]]; then
   : # honor explicit MTP override
+elif [[ "$MTP_DISTILL" == "1" && -f "$DEFAULT_MTP_DISTILL" ]]; then
+  MTP="$DEFAULT_MTP_DISTILL"
 elif [[ -f "$DEFAULT_MTP_IQ4NL" ]]; then
   MTP="$DEFAULT_MTP_IQ4NL"
 else
@@ -64,9 +68,9 @@ case "$PROFILE" in
   ctx-128k)
     PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-160k)
-    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:341"; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:341"; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-256k)
-    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:288"; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:341,2:128"; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   dual-2x64k)
     PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=2048; PROF_STATIC_WARM_SPEC="0:341,47:341,22:100"; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4=""; PROF_OMP_PROC_BIND="spread" ;;
   quad-4x32k)
@@ -119,6 +123,8 @@ LOG_VERBOSITY="${LOG_VERBOSITY:-4}"
 
 export OMP_PROC_BIND="${OMP_PROC_BIND:-$PROF_OMP_PROC_BIND}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
+export GGML_SCHED_MAPPED_SPLIT="${GGML_SCHED_MAPPED_SPLIT:-1}"
+export GGML_CUDA_FUSE_HC_PRE_WUP="${GGML_CUDA_FUSE_HC_PRE_WUP:-1}"
 export LLAMA_MTP_VOCAB_SHORTLIST="${LLAMA_MTP_VOCAB_SHORTLIST:-98304}"
 export LLAMA_MTP_GPU_ARGMAX="${LLAMA_MTP_GPU_ARGMAX:-1}"
 export LLAMA_MTP_DRAFT_KV_WINDOW="${LLAMA_MTP_DRAFT_KV_WINDOW:-4096}"
@@ -134,6 +140,10 @@ if [[ -n "$HYBRID_NGRAM" && "$HYBRID_NGRAM" != "0" ]]; then
   export LLAMA_MTP_HYBRID_NGRAM="$HYBRID_NGRAM"
   export LLAMA_MTP_HYBRID_NGRAM_MIN="${HYBRID_NGRAM_MIN:-${LLAMA_MTP_HYBRID_NGRAM_MIN:-$PROF_HYBRID_NGRAM_MIN}}"
   export LLAMA_MTP_HYBRID_NGRAM_MAX="${HYBRID_NGRAM_MAX:-${LLAMA_MTP_HYBRID_NGRAM_MAX:-$PROF_HYBRID_NGRAM_MAX}}"
+fi
+HYBRID_NGRAM_CORPUS="${HYBRID_NGRAM_CORPUS-${LLAMA_MTP_HYBRID_NGRAM_CORPUS-}}"
+if [[ -n "$HYBRID_NGRAM_CORPUS" ]]; then
+  export LLAMA_MTP_HYBRID_NGRAM_CORPUS="$HYBRID_NGRAM_CORPUS"
 fi
 EARLY_STOP_MARGIN="${EARLY_STOP_MARGIN-${LLAMA_MTP_EARLY_STOP_MARGIN-}}"
 if [[ -n "$EARLY_STOP_MARGIN" && "$EARLY_STOP_MARGIN" != "0" ]]; then

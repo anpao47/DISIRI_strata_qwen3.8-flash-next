@@ -10,6 +10,8 @@ Environment=DUAL_BAND=1
 Environment=HYBRID_CACHE_MIB=0
 Environment=LOAD_MODE=none
 Environment=DRAFT_P_MIN=0.0
+Environment=GGML_SCHED_MAPPED_SPLIT=1
+Environment=GGML_CUDA_FUSE_HC_PRE_WUP=1
 Environment=LLAMA_MTP_VOCAB_SHORTLIST=98304
 Environment=LLAMA_MTP_GPU_ARGMAX=1
 Environment=LLAMA_MTP_DRAFT_KV_WINDOW=4096
@@ -24,15 +26,15 @@ Environment=SLOT_SIMILARITY=0.50
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Selectable Track Q profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=):
-#   speed-64k  (default): 1x64K, 3-slot ZC, warm=0:341,47:341,2:341,1:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, cache-ram=3072, 6/6 prod, 90.7 t/s coding (110.3 peak), 109.5 t/s code-edit (127.6 peak), 97.0/87.1/92.4 (256g dmax=4), 32,274 MiB VRAM
-#   ctx-96k             : 1x96K, 3-slot ZC, dmax=4+q4_0, dwin=4096, gargmax=1, cache-ram=2048
-#   ctx-128k            : 1x128K, 3-slot ZC, dmax=4+q4_0, dwin=4096, gargmax=1, cache-ram=2048
-#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, warm=0:341, admax=1[2..6]+q4_0, dwin=4096, gargmax=1, 89.10 t/s tg & 1,040.4 t/s pp @ 157K, 32,107 MiB VRAM
-#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, warm=0:288, admax=1[2..6]+q4_0, dwin=4096, gargmax=1, 6/6 prod (81.2 peak), 81.06 t/s tg & 1,021.0 t/s pp @ 216K, 233K needle PASS @ 31,693 MiB VRAM
-#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, warm=0:341,47:341,22:100, dmax=3, spread, dwin=4096, gargmax=1, 111.04 t/s combined 2-slot decode, 88.59 t/s 34K reuse, 32,235 MiB VRAM
-#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, q8_0/q8_0, warm=0:256, dmax=2+q4_0, spread, dwin=4096, gargmax=1, 129.39 t/s (4K) / 149.42 t/s (1K) combined 4-slot decode, 72.89 t/s 25K reuse, 32,124 MiB VRAM
-#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, q4_0/q4_0, warm=0:341, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 105.35 t/s combined 2-slot decode, 81.55 t/s @ 102K reuse (100%) & 1,063.2 t/s pp, 31,999 MiB VRAM
+# Selectable Track R profiles on the same DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=; opt-in MTP_DISTILL=1 for DistillR1):
+#   speed-64k  (default): 1x64K, 3-slot ZC, mapped-split=1, warm=0:341,47:341,2:341,1:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, cache-ram=3072, 6/6 prod (82.1 avg / 86.3 peak; 84.1 / 92.5 w/ MTP_DISTILL=1), 105.0/94.5/99.1 (256g dmax=4), 32,231 MiB VRAM
+#   ctx-96k             : 1x96K, 3-slot ZC, mapped-split=1, dmax=4+q4_0, dwin=4096, gargmax=1, cache-ram=2048
+#   ctx-128k            : 1x128K, 3-slot ZC, mapped-split=1, dmax=4+q4_0, dwin=4096, gargmax=1, cache-ram=2048
+#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, warm=0:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 96.72 t/s tg (h=0) & 1,040.0 t/s pp @ 157K, 32,090 MiB VRAM
+#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, warm=0:341,2:128, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 6/6 prod (84.5 avg / 98.5 peak), 89.8 t/s 53.6K repo-edit, 233K needle PASS (81.3 t/s) @ 31,873-32,095 MiB VRAM
+#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, mapped-split=1, warm=0:341,47:341,22:100, dmax=3, spread, dwin=4096, gargmax=1, 120.78 t/s combined 2-slot decode, 94.06 t/s 34K reuse, 32,224 MiB VRAM
+#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, warm=0:256, dmax=2+q4_0, spread, dwin=4096, gargmax=1, 133.57 t/s (4K) / 161.77 t/s (1K) combined 4-slot decode, 81.74 t/s 25K reuse, 32,113 MiB VRAM
+#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, warm=0:341, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 112.67 t/s combined 2-slot decode, 87.44 t/s @ 102K reuse (100%) & 1,063.6 t/s pp, 31,989 MiB VRAM
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5

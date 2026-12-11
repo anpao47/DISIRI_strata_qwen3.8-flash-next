@@ -1,0 +1,42 @@
+{
+  "speed64k_r2": {
+    "tag": "distillR2",
+    "all_passed": true,
+    "ep_avg_tps": 88.41,
+    "ep_ml": 4.006,
+    "gr_avg_tps": 80.28,
+    "gr_ml": 2.68,
+    "sp_avg_tps": 76.95,
+    "sp_ml": 2.503,
+    "ed_tps": 72.01,
+    "ed_ml": 2.63
+  },
+  "ctx256k_base": {
+    "short_code": {
+      "pred": 512,
+      "tps": 76.67,
+      "dn": 805,
+      "da": 317
+    },
+    "long_40k": {
+      "pred": 384,
+      "tps": 66.63,
+      "dn": 661,
+      "da": 221
+    }
+  },
+  "ctx256k_r2": {
+    "short_code": {
+      "pred": 512,
+      "tps": 80.67,
+      "dn": 770,
+      "da": 328
+    },
+    "long_40k": {
+      "pred": 384,
+      "tps": 70.78,
+      "dn": 616,
+      "da": 242
+    }
+  }
+}

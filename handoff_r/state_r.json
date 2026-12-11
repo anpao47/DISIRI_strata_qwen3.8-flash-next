@@ -1,0 +1,146 @@
+{
+  "created_at": "2026-12-11T03:58:00-05:00",
+  "updated_at": "2026-12-11T17:26:00-05:00",
+  "track": "R",
+  "status": "completed",
+  "title": "Breaking the Dual-Band Split Wall (Zero-Copy Mapped PCIe 5.0 + ctx-256k VRAM Reinvestment), Speculative Yield Multiplier (Long-Ctx/Repo Hybrid N-Gram + Self-Distilled MTP Head), and Second-Wave RDNA 4 Fusions",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 85.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "4e2e789",
+    "project_base_tag": "track-q-115tps-hybrid-mtp-zen5",
+    "project_target_tag": "track-r-mapped-split-distill-mtp-fusions",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "f2a0f4f",
+    "llama_cpp_head_commit": "a7e6c71",
+    "llama_cpp_base_tag": "strata-disiri-track-q",
+    "llama_cpp_target_tag": "strata-disiri-track-r",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 50,
+    "final_patch_count": 53,
+    "commits": [
+      "608671e",
+      "17df4f3",
+      "a7e6c71"
+    ]
+  },
+  "track_r_results": {
+    "rocprof_speed64k_d4": {
+      "r0_cycle_ms": 41.54,
+      "r1_cycle_ms": 39.52,
+      "r3_cycle_ms": 38.40,
+      "r0_dispatches_per_cycle": 2104.3,
+      "r1_dispatches_per_cycle": 2060.3,
+      "r3_dispatches_per_cycle": 1842.3,
+      "scale_silu_dispatches_before_after": [110.0, 0.0],
+      "dsv4_hc_pre_dispatches_before_after": [109.0, 0.0],
+      "mapped_h2d_d2h_count": [4180, 4180],
+      "host_read_sync_count": 0
+    },
+    "speed_64k": {
+      "static_warm_spec": "0:341,47:341,2:341,1:341",
+      "adaptive_dmax": "1 (2..6)",
+      "hybrid_ngram": "1 (min=4, max=12)",
+      "synth_256g_d4_tps": [104.95, 94.54, 99.05],
+      "eval_prod_6task_default_avg_peak_tps": [82.08, 86.30],
+      "eval_prod_6task_distillR1_avg_peak_tps": [84.14, 92.45],
+      "multiturn_cache_ram_h1_tps": [99.31, 121.29],
+      "peak_vram_mib": 32230.6,
+      "host_rss_gib": 34.23,
+      "hip_graph_fails": 0
+    },
+    "ctx_160k": {
+      "static_warm_spec": "0:341",
+      "adaptive_dmax": "1 (2..6)",
+      "hybrid_ngram": "1 (min=4, max=12)",
+      "tg_256g_h0_tps": [97.99, 93.42, 94.10, 96.72],
+      "pp_157k_tps": 1039.96,
+      "peak_vram_mib": 32089.7,
+      "host_rss_gib": 32.78,
+      "hip_graph_fails": 0
+    },
+    "ctx_256k": {
+      "static_warm_spec": "0:341,2:128",
+      "adaptive_dmax": "1 (2..6)",
+      "hybrid_ngram": "1 (min=4, max=12)",
+      "eval_prod_6task_avg_peak_tps": [84.45, 98.54],
+      "needle_233k_pass": true,
+      "needle_233k_prompt_n": 233274,
+      "needle_233k_tg_tps": 81.30,
+      "needle_233k_vram_mib": 31873.2,
+      "repo_edit_53k_h0_to_h1_tps": [76.37, 89.79],
+      "peak_vram_mib": 32094.5,
+      "host_rss_gib": 33.78,
+      "hip_graph_fails": 0
+    },
+    "dual_2x128k": {
+      "static_warm_spec": "0:341",
+      "parked_102k_reuse_tg_tps": 87.44,
+      "retention_pct": 100.0,
+      "concurrent_512g_sum_decode_tps": 112.67,
+      "peak_vram_mib": 31988.5,
+      "host_rss_gib": 33.07,
+      "hip_graph_fails": 0
+    },
+    "dual_2x64k": {
+      "static_warm_spec": "0:341,47:341,22:100",
+      "parked_34k_reuse_tg_tps": 94.06,
+      "retention_pct": 99.99,
+      "concurrent_512g_sum_decode_tps": 120.78,
+      "peak_vram_mib": 32223.5,
+      "host_rss_gib": 33.55,
+      "hip_graph_fails": 0
+    },
+    "quad_4x32k": {
+      "static_warm_spec": "0:256",
+      "parked_25k_reuse_tg_tps": 81.74,
+      "retention_pct": 99.98,
+      "concurrent_4k_sum_decode_tps": 133.57,
+      "concurrent_1k_sum_decode_tps": 161.77,
+      "peak_vram_mib": 32112.5,
+      "host_rss_gib": 34.21,
+      "hip_graph_fails": 0
+    },
+    "distill_r1_mtp": {
+      "path": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf",
+      "size_mib": 1457.48,
+      "promotion": "opt-in via MTP_DISTILL=1",
+      "val_kl_k1_drop_pct": -44.8,
+      "val_kl_k3_drop_pct": -52.1,
+      "live_greedy_coding_gain_pct": 8.76,
+      "live_warmed_eval_prod_gain_pct": 7.66,
+      "post_r3_eval_prod_avg_peak_tps": [84.14, 92.45]
+    },
+    "verify_3gate_results": {
+      "gate1_control_d_n3": {"tg_tps": [75.34, 83.81], "rss_gib": 33.45, "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "passed": true},
+      "gate2_control_p_n3": {"tg_tps": [79.16, 83.64], "rss_gib": 35.07, "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "passed": true},
+      "gate3_db33_blend50_n3": {"pp_tps": [1352.5, 1668.7], "tg_tps": [89.26, 87.47], "rss_gib": 33.36, "zc": 570, "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "passed": true}
+    },
+    "systemd_smoke": {
+      "passed": true,
+      "content": "TRACK_R_SMOKE_OK",
+      "vram_mib": 32005.9,
+      "rss_gib": 30.67,
+      "strata_service_final_state": "inactive",
+      "legacy_35b_service_final_state": "inactive"
+    }
+  },
+  "ordered_tasks": [
+    {"id": "r0", "title": "Confirm clean host, verify Track Q quick gate on f2a0f4f, and capture fresh post-Track-Q rocprofv3 + GGML_SCHED_PROFILE traces (speed-64k, ctx-256k @ 216K)", "status": "done"},
+    {"id": "r1", "title": "Break Dual-Band split wall: zero-copy hipHostMallocMapped PCIe 5.0 handoff (direct cold_out read in moe_weighted_reduction + mapped cold_ids/atomic wakeup) & reinvest ctx-256k/ctx-160k VRAM headroom", "status": "done"},
+    {"id": "r2", "title": "Speculative yield multiplier: long-context hybrid n-gram promotion (ctx-160k/ctx-256k), repo/prefix-cache-aware n-gram index, and 0-KLD self-distillation of 1-layer MTP draft head", "status": "done"},
+    {"id": "r3", "title": "Second-wave RDNA 4 kernel fusions: fused scale_silu + w_up(Q8_0) + dsv4_hc_pre_gated kernel (-218 dispatches/c, -262 total/c) & q8_1_cache T<=16", "status": "done"},
+    {"id": "r4", "title": "Full 6-profile validation matrix + short/long-ctx edit bench, deployment + authenticated systemd smoke test, patch sync, unit tests + full 3-gate verify, FINAL_REPORT_R.md, tag & push", "status": "done"}
+  ]
+}

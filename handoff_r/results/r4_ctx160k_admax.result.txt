@@ -1,0 +1,54 @@
+{
+  "label": "r4_ctx160k_admax",
+  "load_s": 22.1,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1334.18,
+      "predicted_n": 256,
+      "decode_tps": 101.88,
+      "draft_n": 329,
+      "draft_accepted": 196,
+      "rss_mib": 33271.8,
+      "vram_mib": 32054.2,
+      "output_sha256": "f3a61627e0446670",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1170.46,
+      "predicted_n": 256,
+      "decode_tps": 88.14,
+      "draft_n": 339,
+      "draft_accepted": 177,
+      "rss_mib": 33447.6,
+      "vram_mib": 32084.7,
+      "output_sha256": "f97e3f45c2814061",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1080.55,
+      "predicted_n": 256,
+      "decode_tps": 83.82,
+      "draft_n": 353,
+      "draft_accepted": 177,
+      "rss_mib": 33505.2,
+      "vram_mib": 32089.7,
+      "output_sha256": "9ac72869d2dedb2d",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: analyze the tradeoffs between "
+    },
+    {
+      "prompt_n": 156762,
+      "prompt_tps": 1039.72,
+      "predicted_n": 256,
+      "decode_tps": 86.66,
+      "draft_n": 336,
+      "draft_accepted": 175,
+      "rss_mib": 33609.3,
+      "vram_mib": 32089.7,
+      "output_sha256": "55b39e6b8cf61912",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "prompt_n": 233337,
+  "prompt_tps": 1003.2,
+  "decode_tps": 69.79,
+  "pass": true,
+  "response": "STRATA-NEEDLE-233K-7391-OMEGA",
+  "vram_mib": 32068.6,
+  "rss_gib": 32.82,
+  "swap_delta_kib": 0
+}

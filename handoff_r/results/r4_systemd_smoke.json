@@ -1,0 +1,10 @@
+{
+  "smoke_passed": true,
+  "content": "TRACK_R_SMOKE_OK",
+  "prompt_n": 67,
+  "predicted_n": 43,
+  "decode_tps": 72.72,
+  "vram_mib": 32005.9,
+  "rss_gib": 30.67,
+  "pid": 170072
+}

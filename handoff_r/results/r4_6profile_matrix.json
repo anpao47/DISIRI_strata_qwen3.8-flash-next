@@ -1,0 +1,736 @@
+{
+  "speed_64k_d4_synth": {
+    "label": "r4_speed64k_d4_synth",
+    "load_s": 24.66,
+    "runs": [
+      {
+        "prompt_n": 962,
+        "prompt_tps": 1377.01,
+        "predicted_n": 256,
+        "decode_tps": 104.95,
+        "draft_n": 287,
+        "draft_accepted": 183,
+        "rss_mib": 31250.0,
+        "vram_mib": 32096.5,
+        "output_sha256": "72e3060c34ce296d",
+        "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+      },
+      {
+        "prompt_n": 7722,
+        "prompt_tps": 1545.63,
+        "predicted_n": 256,
+        "decode_tps": 94.54,
+        "draft_n": 304,
+        "draft_accepted": 178,
+        "rss_mib": 31408.2,
+        "vram_mib": 32156.9,
+        "output_sha256": "36e078281bb5e310",
+        "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+      },
+      {
+        "prompt_n": 46757,
+        "prompt_tps": 1373.34,
+        "predicted_n": 256,
+        "decode_tps": 99.05,
+        "draft_n": 288,
+        "draft_accepted": 182,
+        "rss_mib": 31470.9,
+        "vram_mib": 32161.9,
+        "output_sha256": "b7608fb9fbf7a58a",
+        "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: analyze the tradeoffs between "
+      }
+    ],
+    "hip_graph_fails": 0
+  },
+  "ctx_160k": {
+    "label": "r4_ctx160k_admax",
+    "load_s": 22.1,
+    "runs": [
+      {
+        "prompt_n": 962,
+        "prompt_tps": 1334.18,
+        "predicted_n": 256,
+        "decode_tps": 101.88,
+        "draft_n": 329,
+        "draft_accepted": 196,
+        "rss_mib": 33271.8,
+        "vram_mib": 32054.2,
+        "output_sha256": "f3a61627e0446670",
+        "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+      },
+      {
+        "prompt_n": 7722,
+        "prompt_tps": 1170.46,
+        "predicted_n": 256,
+        "decode_tps": 88.14,
+        "draft_n": 339,
+        "draft_accepted": 177,
+        "rss_mib": 33447.6,
+        "vram_mib": 32084.7,
+        "output_sha256": "f97e3f45c2814061",
+        "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+      },
+      {
+        "prompt_n": 46757,
+        "prompt_tps": 1080.55,
+        "predicted_n": 256,
+        "decode_tps": 83.82,
+        "draft_n": 353,
+        "draft_accepted": 177,
+        "rss_mib": 33505.2,
+        "vram_mib": 32089.7,
+        "output_sha256": "9ac72869d2dedb2d",
+        "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: analyze the tradeoffs between "
+      },
+      {
+        "prompt_n": 156762,
+        "prompt_tps": 1039.72,
+        "predicted_n": 256,
+        "decode_tps": 86.66,
+        "draft_n": 336,
+        "draft_accepted": 175,
+        "rss_mib": 33609.3,
+        "vram_mib": 32089.7,
+        "output_sha256": "55b39e6b8cf61912",
+        "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+      }
+    ],
+    "hip_graph_fails": 0
+  },
+  "ctx_256k_216k": {
+    "label": "r4_ctx256k_216k",
+    "load_s": 22.21,
+    "runs": [
+      {
+        "prompt_n": 216016,
+        "prompt_tps": 1023.32,
+        "predicted_n": 256,
+        "decode_tps": 75.1,
+        "draft_n": 369,
+        "draft_accepted": 169,
+        "rss_mib": 33645.5,
+        "vram_mib": 32094.5,
+        "output_sha256": "8153e30bbe8d26ed",
+        "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+      }
+    ],
+    "hip_graph_fails": 0
+  },
+  "ctx_256k_prod_needle_edit": {
+    "eval_prod": {
+      "pass": "6/6",
+      "avg_tps": 84.45,
+      "peak_tps": 98.54,
+      "vram_after_mib": 31904.3
+    },
+    "needle_233k": {
+      "passed": true,
+      "prompt_n": 233274,
+      "predicted_n": 94,
+      "prompt_tps": 941.22,
+      "decode_tps": 81.3,
+      "vram_mib": 31873.2,
+      "rss_gib": 32.8,
+      "swap_delta_mib": 0.0,
+      "content": "STRATA-DISIRI-TRACK-R-OMEGA-9471",
+      "hip_graph_fails": 0
+    },
+    "long_ctx_edit": {
+      "prompt_n": 45522,
+      "predicted_n": 512,
+      "prompt_tps": 969.31,
+      "decode_tps": 77.95,
+      "draft_n": 766,
+      "draft_accepted": 362,
+      "sha256": "8344f74a03c77741"
+    },
+    "peak_vram_mib": 31940.0,
+    "peak_rss_gib": 33.78,
+    "swap_delta_mib": -0.4,
+    "hip_graph_fails": 0
+  },
+  "dual_2x128k": {
+    "runs": {
+      "main": {
+        "slots": 2,
+        "phase1_park_slot0": {
+          "slot_id": 0,
+          "prompt_n": 100985,
+          "cache_n": 0,
+          "predicted_n": 64,
+          "prompt_per_second": 1063.6,
+          "predicted_per_second": 72.87,
+          "draft_n": 67,
+          "draft_n_accepted": 40,
+          "wall_s": 95.835
+        },
+        "phase1_fresh_slot1": {
+          "slot_id": 1,
+          "prompt_n": 4237,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 1072.35,
+          "predicted_per_second": 80.26,
+          "draft_n": 592,
+          "draft_n_accepted": 312,
+          "wall_s": 10.32
+        },
+        "phase1_reuse_slot0": {
+          "slot_id": 0,
+          "prompt_n": 19,
+          "cache_n": 100981,
+          "predicted_n": 128,
+          "prompt_per_second": 110.48,
+          "predicted_per_second": 87.44,
+          "draft_n": 119,
+          "draft_n_accepted": 87,
+          "wall_s": 1.647
+        },
+        "phase1_retention_pct": 100.0,
+        "phase2_concurrent_slot0": {
+          "slot_id": 0,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 611.0,
+          "predicted_per_second": 52.23,
+          "draft_n": 582,
+          "draft_n_accepted": 316,
+          "wall_s": 16.905
+        },
+        "phase2_concurrent_slot1": {
+          "slot_id": 1,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 657.69,
+          "predicted_per_second": 60.44,
+          "draft_n": 552,
+          "draft_n_accepted": 326,
+          "wall_s": 16.631
+        },
+        "phase2_wall_s": 16.907,
+        "phase2_aggregate_wall_tps": 60.57,
+        "phase2_sum_slot_decode_tps": 112.67,
+        "vram_used_mib": 31988.5,
+        "server_rss_gib": 33.07,
+        "swap_start_mib": 1163.0,
+        "swap_end_mib": 1162.9
+      }
+    },
+    "hip_graph_fails": 0
+  },
+  "dual_2x64k": {
+    "runs": {
+      "main": {
+        "slots": 2,
+        "phase1_park_slot0": {
+          "slot_id": 0,
+          "prompt_n": 33649,
+          "cache_n": 0,
+          "predicted_n": 64,
+          "prompt_per_second": 1251.18,
+          "predicted_per_second": 83.05,
+          "draft_n": 63,
+          "draft_n_accepted": 41,
+          "wall_s": 27.662
+        },
+        "phase1_fresh_slot1": {
+          "slot_id": 1,
+          "prompt_n": 4237,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 1213.54,
+          "predicted_per_second": 90.67,
+          "draft_n": 516,
+          "draft_n_accepted": 337,
+          "wall_s": 9.215
+        },
+        "phase1_reuse_slot0": {
+          "slot_id": 0,
+          "prompt_n": 19,
+          "cache_n": 33645,
+          "predicted_n": 128,
+          "prompt_per_second": 121.91,
+          "predicted_per_second": 94.06,
+          "draft_n": 117,
+          "draft_n_accepted": 88,
+          "wall_s": 1.539
+        },
+        "phase1_retention_pct": 99.99,
+        "phase2_concurrent_slot0": {
+          "slot_id": 0,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 853.09,
+          "predicted_per_second": 55.98,
+          "draft_n": 518,
+          "draft_n_accepted": 338,
+          "wall_s": 14.333
+        },
+        "phase2_concurrent_slot1": {
+          "slot_id": 1,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 820.97,
+          "predicted_per_second": 64.8,
+          "draft_n": 534,
+          "draft_n_accepted": 332,
+          "wall_s": 14.578
+        },
+        "phase2_wall_s": 14.579,
+        "phase2_aggregate_wall_tps": 70.24,
+        "phase2_sum_slot_decode_tps": 120.78,
+        "vram_used_mib": 32223.5,
+        "server_rss_gib": 33.55,
+        "swap_start_mib": 1162.9,
+        "swap_end_mib": 1162.9
+      }
+    },
+    "hip_graph_fails": 0
+  },
+  "quad_4x32k": {
+    "runs": {
+      "4k": {
+        "slots": 4,
+        "phase1_park_slot0": {
+          "slot_id": 0,
+          "prompt_n": 25289,
+          "cache_n": 0,
+          "predicted_n": 64,
+          "prompt_per_second": 1344.97,
+          "predicted_per_second": 78.73,
+          "draft_n": 51,
+          "draft_n_accepted": 37,
+          "wall_s": 19.611
+        },
+        "phase1_fresh_slot1": {
+          "slot_id": 1,
+          "prompt_n": 4237,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 1306.38,
+          "predicted_per_second": 83.99,
+          "draft_n": 427,
+          "draft_n_accepted": 297,
+          "wall_s": 9.329
+        },
+        "phase1_reuse_slot0": {
+          "slot_id": 0,
+          "prompt_n": 19,
+          "cache_n": 25285,
+          "predicted_n": 128,
+          "prompt_per_second": 114.7,
+          "predicted_per_second": 81.74,
+          "draft_n": 103,
+          "draft_n_accepted": 75,
+          "wall_s": 1.726
+        },
+        "phase1_retention_pct": 99.98,
+        "phase2_concurrent_slot0": {
+          "slot_id": 0,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 671.13,
+          "predicted_per_second": 25.54,
+          "draft_n": 415,
+          "draft_n_accepted": 302,
+          "wall_s": 26.493
+        },
+        "phase2_concurrent_slot1": {
+          "slot_id": 1,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 514.92,
+          "predicted_per_second": 29.6,
+          "draft_n": 431,
+          "draft_n_accepted": 295,
+          "wall_s": 27.086
+        },
+        "phase2_concurrent_slot2": {
+          "slot_id": 2,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 477.92,
+          "predicted_per_second": 39.44,
+          "draft_n": 412,
+          "draft_n_accepted": 304,
+          "wall_s": 26.709
+        },
+        "phase2_concurrent_slot3": {
+          "slot_id": 3,
+          "prompt_n": 4349,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 715.06,
+          "predicted_per_second": 38.99,
+          "draft_n": 424,
+          "draft_n_accepted": 299,
+          "wall_s": 27.126
+        },
+        "phase2_wall_s": 27.128,
+        "phase2_aggregate_wall_tps": 75.49,
+        "phase2_sum_slot_decode_tps": 133.57,
+        "vram_used_mib": 32111.9,
+        "server_rss_gib": 34.21,
+        "swap_start_mib": 1162.9,
+        "swap_end_mib": 1162.9
+      },
+      "1k": {
+        "slots": 4,
+        "phase2_concurrent_slot0": {
+          "slot_id": 0,
+          "prompt_n": 1073,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 250.94,
+          "predicted_per_second": 38.13,
+          "draft_n": 433,
+          "draft_n_accepted": 293,
+          "wall_s": 17.682
+        },
+        "phase2_concurrent_slot1": {
+          "slot_id": 1,
+          "prompt_n": 1073,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 212.25,
+          "predicted_per_second": 41.49,
+          "draft_n": 423,
+          "draft_n_accepted": 299,
+          "wall_s": 17.385
+        },
+        "phase2_concurrent_slot2": {
+          "slot_id": 2,
+          "prompt_n": 1073,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 328.19,
+          "predicted_per_second": 40.31,
+          "draft_n": 438,
+          "draft_n_accepted": 292,
+          "wall_s": 17.744
+        },
+        "phase2_concurrent_slot3": {
+          "slot_id": 3,
+          "prompt_n": 1073,
+          "cache_n": 0,
+          "predicted_n": 512,
+          "prompt_per_second": 318.81,
+          "predicted_per_second": 41.84,
+          "draft_n": 422,
+          "draft_n_accepted": 300,
+          "wall_s": 17.385
+        },
+        "phase2_wall_s": 17.746,
+        "phase2_aggregate_wall_tps": 115.41,
+        "phase2_sum_slot_decode_tps": 161.77,
+        "vram_used_mib": 32112.5,
+        "server_rss_gib": 34.03,
+        "swap_start_mib": 1162.9,
+        "swap_end_mib": 1162.9
+      }
+    },
+    "hip_graph_fails": 0
+  },
+  "speed_64k_prod": {
+    "label": "r4_speed64k_prod",
+    "mtp": "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
+    "prod_pass": "6/6",
+    "prod_avg_tps": 82.08,
+    "prod_peak_tps": 86.3,
+    "coding_greedy": {
+      "avg_tps": 83.44,
+      "peak_tps": 88.91,
+      "runs": [
+        {
+          "name": "eval_hip_uaf_debug",
+          "prompt_n": 141,
+          "cache_n": 0,
+          "predicted_n": 640,
+          "prompt_tps": 207.34,
+          "decode_tps": 75.81,
+          "draft_n": 1066,
+          "draft_accepted": 378,
+          "sha256": "5ee55a385af4c004"
+        },
+        {
+          "name": "eval_agentic_ci_tools",
+          "prompt_n": 99,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 238.33,
+          "decode_tps": 85.6,
+          "draft_n": 932,
+          "draft_accepted": 434,
+          "sha256": "5f2fb3ba4a08d5c5"
+        },
+        {
+          "name": "eval_lruk_bash_bench",
+          "prompt_n": 84,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 214.78,
+          "decode_tps": 88.91,
+          "draft_n": 932,
+          "draft_accepted": 437,
+          "sha256": "c4f5b7c42910086f"
+        }
+      ]
+    },
+    "coding_t06": {
+      "avg_tps": 80.66,
+      "peak_tps": 88.8,
+      "runs": [
+        {
+          "name": "eval_hip_uaf_debug",
+          "prompt_n": 99,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 251.23,
+          "decode_tps": 68.26,
+          "draft_n": 1115,
+          "draft_accepted": 340,
+          "sha256": "6d39e240282a8bf4"
+        },
+        {
+          "name": "eval_agentic_ci_tools",
+          "prompt_n": 99,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 241.47,
+          "decode_tps": 84.93,
+          "draft_n": 908,
+          "draft_accepted": 414,
+          "sha256": "6e223ed3c21a32c6"
+        },
+        {
+          "name": "eval_lruk_bash_bench",
+          "prompt_n": 84,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 217.75,
+          "decode_tps": 88.8,
+          "draft_n": 928,
+          "draft_accepted": 421,
+          "sha256": "b6c64cf66dddfa66"
+        }
+      ]
+    },
+    "edit_greedy": {
+      "avg_tps": 89.56,
+      "peak_tps": 99.89,
+      "runs": [
+        {
+          "name": "edit_python_bench_refactor",
+          "prompt_n": 932,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 654.03,
+          "decode_tps": 92.9,
+          "draft_n": 844,
+          "draft_accepted": 484,
+          "sha256": "483698b8d5049b46"
+        },
+        {
+          "name": "edit_json_manifest_update",
+          "prompt_n": 1853,
+          "cache_n": 0,
+          "predicted_n": 640,
+          "prompt_tps": 1143.42,
+          "decode_tps": 78.35,
+          "draft_n": 956,
+          "draft_accepted": 457,
+          "sha256": "07b7e4ddbb8b8e8e"
+        },
+        {
+          "name": "edit_hip_header_refactor",
+          "prompt_n": 521,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 699.55,
+          "decode_tps": 87.12,
+          "draft_n": 914,
+          "draft_accepted": 491,
+          "sha256": "b41036e5d6a1a8e1"
+        },
+        {
+          "name": "edit_bash_verify_refactor",
+          "prompt_n": 1069,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 1079.29,
+          "decode_tps": 99.89,
+          "draft_n": 796,
+          "draft_accepted": 489,
+          "sha256": "3a619137bda2d7e9"
+        }
+      ]
+    },
+    "multiturn_cache_ram": {
+      "turn1": {
+        "prompt_n": 7259,
+        "cache_n": 42,
+        "predicted_n": 160,
+        "prompt_tps": 1282.48,
+        "decode_tps": 71.29,
+        "draft_n": 249,
+        "draft_accepted": 98,
+        "sha256": "6b52c12aff657bb0"
+      },
+      "turn2_hot": {
+        "prompt_n": 207,
+        "cache_n": 7297,
+        "predicted_n": 400,
+        "prompt_tps": 216.45,
+        "decode_tps": 85.46,
+        "draft_n": 534,
+        "draft_accepted": 329,
+        "sha256": "8b0d7817a7e5a6c9"
+      },
+      "turn2_restored": {
+        "prompt_n": 4,
+        "cache_n": 7500,
+        "predicted_n": 400,
+        "prompt_tps": 55.89,
+        "decode_tps": 86.23,
+        "draft_n": 534,
+        "draft_accepted": 329,
+        "sha256": "8b0d7817a7e5a6c9"
+      }
+    },
+    "peak_vram_mib": 32230.6,
+    "peak_rss_gib": 34.23,
+    "swap_delta_mib": 0.0,
+    "hip_graph_fails": 0
+  },
+  "speed_64k_distillR1": {
+    "label": "r4_speed64k_distillR1",
+    "mtp": "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf",
+    "prod_pass": "6/6",
+    "prod_avg_tps": 84.14,
+    "prod_peak_tps": 92.45,
+    "coding_greedy": {
+      "avg_tps": 86.54,
+      "peak_tps": 90.88,
+      "runs": [
+        {
+          "name": "eval_hip_uaf_debug",
+          "prompt_n": 141,
+          "cache_n": 0,
+          "predicted_n": 640,
+          "prompt_tps": 207.3,
+          "decode_tps": 81.49,
+          "draft_n": 996,
+          "draft_accepted": 397,
+          "sha256": "3700506a2058a5fc"
+        },
+        {
+          "name": "eval_agentic_ci_tools",
+          "prompt_n": 99,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 236.77,
+          "decode_tps": 87.26,
+          "draft_n": 927,
+          "draft_accepted": 439,
+          "sha256": "ed6d1953d8d97b39"
+        },
+        {
+          "name": "eval_lruk_bash_bench",
+          "prompt_n": 84,
+          "cache_n": 42,
+          "predicted_n": 640,
+          "prompt_tps": 214.11,
+          "decode_tps": 90.88,
+          "draft_n": 941,
+          "draft_accepted": 440,
+          "sha256": "4ca4af72e243154d"
+        }
+      ]
+    },
+    "peak_vram_mib": 32117.6,
+    "peak_rss_gib": 33.62,
+    "swap_delta_mib": 0.0,
+    "hip_graph_fails": 0
+  },
+  "ctx_160k_h0": {
+    "label": "r4_ctx160k_admax_h0",
+    "load_s": 23.44,
+    "runs": [
+      {
+        "prompt_n": 962,
+        "prompt_tps": 1335.93,
+        "predicted_n": 256,
+        "decode_tps": 97.99,
+        "draft_n": 308,
+        "draft_accepted": 177,
+        "rss_mib": 33242.6,
+        "vram_mib": 32029.6,
+        "output_sha256": "a88c34ab79dece8c",
+        "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+      },
+      {
+        "prompt_n": 7722,
+        "prompt_tps": 1141.73,
+        "predicted_n": 256,
+        "decode_tps": 93.42,
+        "draft_n": 316,
+        "draft_accepted": 182,
+        "rss_mib": 33405.4,
+        "vram_mib": 32081.4,
+        "output_sha256": "f97e3f45c2814061",
+        "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+      },
+      {
+        "prompt_n": 46757,
+        "prompt_tps": 1079.59,
+        "predicted_n": 256,
+        "decode_tps": 94.1,
+        "draft_n": 320,
+        "draft_accepted": 184,
+        "rss_mib": 33470.1,
+        "vram_mib": 32086.8,
+        "output_sha256": "b7608fb9fbf7a58a",
+        "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: analyze the tradeoffs between "
+      },
+      {
+        "prompt_n": 156762,
+        "prompt_tps": 1039.96,
+        "predicted_n": 256,
+        "decode_tps": 96.72,
+        "draft_n": 306,
+        "draft_accepted": 187,
+        "rss_mib": 33565.5,
+        "vram_mib": 32086.8,
+        "output_sha256": "448ec9eb3c0c7a92",
+        "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+      }
+    ],
+    "hip_graph_fails": 0
+  },
+  "ctx_256k_216k_h0": {
+    "label": "r4_ctx256k_216k_h0",
+    "load_s": 22.16,
+    "runs": [
+      {
+        "prompt_n": 216016,
+        "prompt_tps": 1023.87,
+        "predicted_n": 256,
+        "decode_tps": 81.77,
+        "draft_n": 331,
+        "draft_accepted": 172,
+        "rss_mib": 33584.5,
+        "vram_mib": 32077.0,
+        "output_sha256": "889487d537d6d60d",
+        "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+      }
+    ],
+    "hip_graph_fails": 0
+  }
+}

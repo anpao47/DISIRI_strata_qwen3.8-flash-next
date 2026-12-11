@@ -1,0 +1,18 @@
+{
+  "label": "r0_ctx256k_216k",
+  "load_s": 27.77,
+  "runs": [
+    {
+      "prompt_n": 216016,
+      "prompt_tps": 1018.69,
+      "predicted_n": 256,
+      "decode_tps": 73.17,
+      "draft_n": 311,
+      "draft_accepted": 177,
+      "rss_mib": 34519.5,
+      "vram_mib": 31703.3,
+      "output_sha256": "98c9a0cf14cc887b",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving 125B+ parameter MoE models, an"
+    }
+  ]
+}

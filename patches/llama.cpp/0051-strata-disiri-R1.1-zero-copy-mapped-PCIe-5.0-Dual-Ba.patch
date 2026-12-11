@@ -1,0 +1,931 @@
+From 608671eb9e9c5999879238135586fcedb4291f3c Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Fri, 11 Dec 2026 07:50:36 -0500
+Subject: [PATCH 51/53] strata-disiri: R1.1 zero-copy mapped PCIe 5.0 Dual-Band
+ split handoff (GGML_SCHED_MAPPED_SPLIT)
+
+---
+ ggml/src/ggml-backend.cpp       | 398 +++++++++++++++++++++++++++++++-
+ ggml/src/ggml-cuda/common.cuh   |  20 ++
+ ggml/src/ggml-cuda/dsv4-hc.cu   |  15 +-
+ ggml/src/ggml-cuda/fusion.cu    |   7 +
+ ggml/src/ggml-cuda/getrows.cu   |  38 +++
+ ggml/src/ggml-cuda/ggml-cuda.cu |  65 +++++-
+ ggml/src/ggml-cuda/graph.cuh    |   1 +
+ ggml/src/ggml-cuda/topk-moe.cu  |  39 +++-
+ ggml/src/ggml-cuda/topk-moe.cuh |   2 +
+ 9 files changed, 572 insertions(+), 13 deletions(-)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index deb0666..1ab6a47 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1193,6 +1193,8 @@ struct ggml_backend_sched_split_input {
+     struct ggml_tensor * copy; // copy of tensor when n_copies == 1, a host weight can have a copy in each split
+     bool is_split_copy;        // true if this split owns its own copy (not shared across splits)
+     bool requires_copy;        // for split-local copies, true if a computed node in this split reads it
++    bool mapped_h2d;           // R1.1: GPU split reads ROCm_Host CPU tensor directly over PCIe (zero-copy H2D)
++    bool mapped_d2h;           // R1.1: GPU split mirrors output directly into ROCm_Host CPU copy (zero-copy D2H)
+ };
+ 
+ struct ggml_backend_sched_split {
+@@ -1204,8 +1206,25 @@ struct ggml_backend_sched_split {
+     int inputs_capacity;
+     // graph view of this split
+     struct ggml_cgraph graph;
++    // R1.1: mapped D2H atomic spin-wait metadata (for CPU splits whose inputs are mirrored by GPU kernels)
++    int      mapped_d2h_gpu_backend_id;
++    int      mapped_d2h_prod_split;
++    int      mapped_d2h_sig_slot;
++    uint32_t mapped_d2h_sig_inc;
++    int64_t  last_exec_seq;
+ };
+ 
++typedef void * (*ggml_backend_mapped_host_ptr_fn)(void * host_ptr);
++typedef void (*ggml_backend_set_mapped_d2h_fn)(
++        ggml_backend_t backend,
++        const struct ggml_tensor * const * src_tensors,
++        void * const * dst_ptrs,
++        uint32_t * const * sig_ptrs,
++        const uint32_t * sig_incs,
++        int count);
++
++static constexpr int GGML_SCHED_MAX_MAPPED_SIGS = 128;
++
+ struct ggml_backend_sched {
+     bool is_reset; // true if the scheduler has been reset since the last graph split
+     bool is_alloc;
+@@ -1293,6 +1312,17 @@ struct ggml_backend_sched {
+     int n_prefetched;
+     int prefetch_split;     // the split that reads the prefetched inputs
+     int prefetch_backend_id; // the backend that copies them
++    int64_t prefetch_ev_seq;
++
++    // R1.1: zero-copy mapped PCIe split handoff (GGML_SCHED_MAPPED_SPLIT: 0=off, 1=H2D+D2H+spin, 2=H2D-only, 3=D2H-only)
++    int                             mapped_split_mode;
++    ggml_backend_buffer_type_t      host_bufts          [GGML_SCHED_MAX_BACKENDS];
++    ggml_backend_mapped_host_ptr_fn mapped_host_ptr_fn  [GGML_SCHED_MAX_BACKENDS];
++    ggml_backend_set_mapped_d2h_fn  set_mapped_d2h_fn   [GGML_SCHED_MAX_BACKENDS];
++    ggml_backend_buffer_t           mapped_sig_buf      [GGML_SCHED_MAX_BACKENDS];
++    uint32_t                        mapped_sig_expected [GGML_SCHED_MAX_BACKENDS][GGML_SCHED_MAX_MAPPED_SIGS];
++    int64_t                         mapped_h2d_pending_seq[GGML_SCHED_MAX_BACKENDS];
++    int64_t                         split_seq_counter;
+ };
+ 
+ static constexpr size_t GGML_SCHED_HOST_STAGE_HALF = 24 * 1024 * 1024; // 24 MiB per half (48 MiB total per GPU backend)
+@@ -1940,7 +1970,7 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+                         if (n_inputs >= split->inputs_capacity) {
+                             ggml_backend_sched_split_inputs_grow(split);
+                         }
+-                        split->inputs[n_inputs] = { src, tensor_id_copy(src_id, cur_backend_id, 0), is_split_host_copy, false };
++                        split->inputs[n_inputs] = { src, tensor_id_copy(src_id, cur_backend_id, 0), is_split_host_copy, false, false, false };
+                         split_input_id = n_inputs;
+                     }
+                     // inputs of nodes that are not computed (e.g. the unselected branches of ggml_build_forward_select)
+@@ -2210,6 +2240,293 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+     }
+ }
+ 
++static void ggml_backend_sched_setup_mapped_splits(ggml_backend_sched_t sched) {
++    // Reset per-split mapped flags
++    for (int s = 0; s < sched->n_splits; ++s) {
++        struct ggml_backend_sched_split * split = &sched->splits[s];
++        split->mapped_d2h_gpu_backend_id = -1;
++        split->mapped_d2h_prod_split     = -1;
++        split->mapped_d2h_sig_slot       = -1;
++        split->mapped_d2h_sig_inc        = 0;
++        for (int j = 0; j < split->n_inputs; ++j) {
++            split->inputs[j].mapped_h2d = false;
++            split->inputs[j].mapped_d2h = false;
++        }
++    }
++
++    if (sched->mapped_split_mode == 0) {
++        for (int b = 0; b < sched->n_backends; ++b) {
++            if (sched->set_mapped_d2h_fn[b] != NULL) {
++                sched->set_mapped_d2h_fn[b](sched->backends[b], nullptr, nullptr, nullptr, nullptr, 0);
++            }
++        }
++        return;
++    }
++
++    const bool enable_h2d = (sched->mapped_split_mode == 1 || sched->mapped_split_mode == 2);
++    const bool enable_d2h = (sched->mapped_split_mode == 1 || sched->mapped_split_mode == 3);
++
++    // Part 1: Zero-copy mapped H2D (CPU ROCm_Host cold_out -> GPU moe_weighted_reduction/ADD)
++    if (enable_h2d) {
++        for (int s = 0; s < sched->n_splits; ++s) {
++            struct ggml_backend_sched_split * split = &sched->splits[s];
++            const int gpu_id = split->backend_id;
++            if (sched->mapped_host_ptr_fn[gpu_id] == NULL || sched->host_bufts[gpu_id] == NULL ||
++                    sched->events[gpu_id][sched->cur_copy] != NULL) {
++                continue;
++            }
++            for (int j = 0; j < split->n_inputs; ++j) {
++                struct ggml_tensor * input = split->inputs[j].tensor;
++                if (!ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[j]) ||
++                        (input->flags & GGML_TENSOR_FLAG_INPUT) ||
++                        ggml_backend_sched_is_host_weight(input) ||
++                        input->view_src != NULL || input->data == NULL) {
++                    continue;
++                }
++                ggml_backend_t input_backend = ggml_backend_sched_get_tensor_backend(sched, input);
++                if (ggml_backend_dev_type(ggml_backend_get_device(input_backend)) != GGML_BACKEND_DEVICE_TYPE_CPU) {
++                    continue;
++                }
++                ggml_backend_buffer_t input_buf = input->buffer;
++                if (input_buf == NULL || input_buf->buft != sched->host_bufts[gpu_id]) {
++                    continue;
++                }
++                const size_t nbytes = ggml_nbytes(input);
++                if (nbytes == 0 || nbytes > 2 * 1024 * 1024) {
++                    continue;
++                }
++                struct ggml_tensor * input_cpy = ggml_backend_sched_split_input_copy(sched, split, j);
++                if (input_cpy == NULL || input_cpy->view_src != NULL) {
++                    continue;
++                }
++                // Verify input_cpy is only consumed read-only by GGML_OP_ADD (e.g. Dual-Band cold_out merge)
++                bool consumed = false;
++                bool safe_consumers = true;
++                for (int ni = 0; ni < split->graph.n_nodes && safe_consumers; ++ni) {
++                    const struct ggml_tensor * node = split->graph.nodes[ni];
++                    if (node == input_cpy || node->view_src == input_cpy) {
++                        safe_consumers = false;
++                        break;
++                    }
++                    for (int k = 0; k < GGML_MAX_SRC; ++k) {
++                        if (node->src[k] == input_cpy) {
++                            consumed = true;
++                            if (node->op != GGML_OP_ADD) {
++                                safe_consumers = false;
++                                break;
++                            }
++                        }
++                    }
++                }
++                if (!consumed || !safe_consumers) {
++                    continue;
++                }
++                void * dev_ptr = sched->mapped_host_ptr_fn[gpu_id](input->data);
++                if (dev_ptr != NULL) {
++                    input_cpy->data = dev_ptr;
++                    split->inputs[j].mapped_h2d = true;
++                }
++            }
++        }
++    }
++
++    // Part 2: Zero-copy mapped D2H (GPU dsv4_hc_pre cur + topk_moe cold_ids -> CPU ROCm_Host + atomic spin)
++    std::vector<const struct ggml_tensor *> d2h_srcs[GGML_SCHED_MAX_BACKENDS];
++    std::vector<void *>                     d2h_dsts[GGML_SCHED_MAX_BACKENDS];
++    std::vector<uint32_t *>                 d2h_sigs[GGML_SCHED_MAX_BACKENDS];
++    std::vector<uint32_t>                   d2h_incs[GGML_SCHED_MAX_BACKENDS];
++    int sig_slot_next[GGML_SCHED_MAX_BACKENDS] = {};
++
++    if (enable_d2h) {
++        for (int s_cpu = 1; s_cpu < sched->n_splits; ++s_cpu) {
++            struct ggml_backend_sched_split * split = &sched->splits[s_cpu];
++            ggml_backend_t cpu_backend = sched->backends[split->backend_id];
++            if (ggml_backend_dev_type(ggml_backend_get_device(cpu_backend)) != GGML_BACKEND_DEVICE_TYPE_CPU) {
++                continue;
++            }
++
++            int gpu_id = -1;
++            int prod_split = -1;
++            int cur_idx_in_prod = -1;
++            int ids_idx_in_prod = -1;
++            int ids_input_j = -1;
++            int cur_input_j = -1;
++            struct ggml_tensor * cur_base_t = nullptr;
++            struct ggml_tensor * ids_base_t = nullptr;
++            int n_gpu_inputs = 0;
++            bool ok = true;
++
++            for (int j = 0; j < split->n_inputs; ++j) {
++                struct ggml_tensor * input = split->inputs[j].tensor;
++                if (!ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[j]) ||
++                        ggml_backend_sched_is_host_weight(input)) {
++                    continue;
++                }
++                if (input->flags & GGML_TENSOR_FLAG_INPUT) {
++                    ok = false;
++                    break;
++                }
++                const int src_b = tensor_backend_id(input);
++                if (src_b < 0 || src_b == split->backend_id) {
++                    continue;
++                }
++                if (gpu_id < 0) {
++                    gpu_id = src_b;
++                } else if (gpu_id != src_b) {
++                    ok = false;
++                    break;
++                }
++                if (sched->set_mapped_d2h_fn[gpu_id] == NULL || sched->mapped_host_ptr_fn[gpu_id] == NULL ||
++                        sched->host_bufts[gpu_id] == NULL || sched->events[gpu_id][sched->cur_copy] != NULL) {
++                    ok = false;
++                    break;
++                }
++                if (!ggml_is_contiguous(input)) {
++                    ok = false;
++                    break;
++                }
++                // Unwrap zero-offset full-tensor reshape/view chains to find the producing compute op
++                struct ggml_tensor * base = input;
++                while (base->view_src != NULL) {
++                    if (base->view_offs != 0 || ggml_nbytes(base) != ggml_nbytes(base->view_src)) {
++                        ok = false;
++                        break;
++                    }
++                    base = base->view_src;
++                }
++                if (!ok || !ggml_is_contiguous(base)) {
++                    ok = false;
++                    break;
++                }
++                struct ggml_tensor * input_cpy = ggml_backend_sched_split_input_copy(sched, split, j);
++                if (input_cpy == NULL || input_cpy->view_src != NULL || input_cpy->buffer == NULL ||
++                        input_cpy->buffer->buft != sched->host_bufts[gpu_id] || input_cpy->data == NULL) {
++                    ok = false;
++                    break;
++                }
++                // Locate producer split (search up to 4 splits back)
++                int found_s = -1;
++                int found_n = -1;
++                for (int sp = s_cpu - 1; sp >= std::max(0, s_cpu - 4) && found_s < 0; --sp) {
++                    if (sched->splits[sp].backend_id != gpu_id) {
++                        continue;
++                    }
++                    const struct ggml_cgraph & pg = sched->splits[sp].graph;
++                    for (int ni = pg.n_nodes - 1; ni >= 0; --ni) {
++                        if (pg.nodes[ni] == base) {
++                            found_s = sp;
++                            found_n = ni;
++                            break;
++                        }
++                    }
++                }
++                if (found_s < 0 || (prod_split >= 0 && prod_split != found_s)) {
++                    ok = false;
++                    break;
++                }
++                prod_split = found_s;
++
++                if (base->op == GGML_OP_DSV4_HC_PRE && base->type == GGML_TYPE_F32 &&
++                        base->ne[2] == 1 && base->ne[3] == 1 &&
++                        ggml_nbytes(base) > 0 && ggml_nbytes(base) <= 256 * 1024 && cur_input_j < 0) {
++                    cur_input_j = j;
++                    cur_base_t  = base;
++                    cur_idx_in_prod = found_n;
++                    n_gpu_inputs++;
++                } else if (base->op == GGML_OP_GET_ROWS && base->type == GGML_TYPE_I32 &&
++                        base->src[0] != NULL && base->src[0]->ne[0] == 1 &&
++                        ggml_nbytes(base) > 0 && ggml_nbytes(base) <= 4096 &&
++                        input->ne[1] <= 32 && input->ne[2] == 1 && input->ne[3] == 1 && ids_input_j < 0) {
++                    ids_input_j = j;
++                    ids_base_t  = base;
++                    ids_idx_in_prod = found_n;
++                    n_gpu_inputs++;
++                } else {
++                    ok = false;
++                    break;
++                }
++            }
++
++            if (!ok || gpu_id < 0 || prod_split < 0 || ids_input_j < 0 || ids_base_t == nullptr || n_gpu_inputs == 0) {
++                continue;
++            }
++            if (cur_input_j >= 0 && ids_idx_in_prod <= cur_idx_in_prod) {
++                continue;
++            }
++            if (sig_slot_next[gpu_id] >= GGML_SCHED_MAX_MAPPED_SIGS) {
++                continue;
++            }
++
++            // Lazily allocate signal buffer in ROCm_Host (64B stride per slot)
++            if (sched->mapped_sig_buf[gpu_id] == NULL) {
++                ggml_backend_buffer_t sbuf = ggml_backend_buft_alloc_buffer(
++                        sched->host_bufts[gpu_id], (size_t) GGML_SCHED_MAX_MAPPED_SIGS * 64);
++                if (sbuf == NULL) {
++                    continue;
++                }
++                memset(ggml_backend_buffer_get_base(sbuf), 0, (size_t) GGML_SCHED_MAX_MAPPED_SIGS * 64);
++                sched->mapped_sig_buf[gpu_id] = sbuf;
++            }
++
++            const int slot = sig_slot_next[gpu_id]++;
++            uint32_t * host_sig = (uint32_t *) ((uint8_t *) ggml_backend_buffer_get_base(sched->mapped_sig_buf[gpu_id]) + (size_t) slot * 64);
++            uint32_t * dev_sig  = (uint32_t *) sched->mapped_host_ptr_fn[gpu_id](host_sig);
++            if (dev_sig == NULL) {
++                continue;
++            }
++
++            struct ggml_tensor * ids_t   = split->inputs[ids_input_j].tensor;
++            struct ggml_tensor * ids_cpy = ggml_backend_sched_split_input_copy(sched, split, ids_input_j);
++            void * ids_dev_dst = sched->mapped_host_ptr_fn[gpu_id](ids_cpy->data);
++            void * cur_dev_dst = nullptr;
++            if (cur_input_j >= 0) {
++                struct ggml_tensor * cur_cpy = ggml_backend_sched_split_input_copy(sched, split, cur_input_j);
++                cur_dev_dst = sched->mapped_host_ptr_fn[gpu_id](cur_cpy->data);
++            }
++            if (ids_dev_dst == NULL || (cur_input_j >= 0 && cur_dev_dst == NULL)) {
++                continue;
++            }
++
++            // Compute exact block count of topk_moe_cuda (TOPK_MOE_ROWS_PER_BLOCK = 8)
++            const int64_t n_rows = (cur_base_t != nullptr) ? cur_base_t->ne[1] : ids_t->ne[1];
++            if (n_rows <= 0 || n_rows > 32) {
++                continue;
++            }
++            const uint32_t sig_inc = (uint32_t) ((n_rows + 7) / 8);
++
++            if (cur_input_j >= 0) {
++                d2h_srcs[gpu_id].push_back(cur_base_t);
++                d2h_dsts[gpu_id].push_back(cur_dev_dst);
++                d2h_sigs[gpu_id].push_back(nullptr);
++                d2h_incs[gpu_id].push_back(0);
++                split->inputs[cur_input_j].mapped_d2h = true;
++            }
++            d2h_srcs[gpu_id].push_back(ids_base_t);
++            d2h_dsts[gpu_id].push_back(ids_dev_dst);
++            d2h_sigs[gpu_id].push_back(dev_sig);
++            d2h_incs[gpu_id].push_back(sig_inc);
++            split->inputs[ids_input_j].mapped_d2h = true;
++
++            split->mapped_d2h_gpu_backend_id = gpu_id;
++            split->mapped_d2h_prod_split     = prod_split;
++            split->mapped_d2h_sig_slot       = slot;
++            split->mapped_d2h_sig_inc        = sig_inc;
++        }
++    }
++
++    for (int b = 0; b < sched->n_backends; ++b) {
++        if (sched->set_mapped_d2h_fn[b] != NULL) {
++            sched->set_mapped_d2h_fn[b](
++                sched->backends[b],
++                d2h_srcs[b].empty() ? nullptr : d2h_srcs[b].data(),
++                d2h_dsts[b].empty() ? nullptr : d2h_dsts[b].data(),
++                d2h_sigs[b].empty() ? nullptr : d2h_sigs[b].data(),
++                d2h_incs[b].empty() ? nullptr : d2h_incs[b].data(),
++                (int) d2h_srcs[b].size());
++        }
++    }
++}
++
+ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
+     bool backend_ids_changed = false;
+     for (int i = 0; i < sched->graph.n_nodes; i++) {
+@@ -2269,11 +2586,17 @@ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
+         }
+     }
+ 
++    ggml_backend_sched_setup_mapped_splits(sched);
++
+     return true;
+ }
+ 
+ // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
+ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, int input_id) {
++    if (split->inputs[input_id].mapped_h2d || split->inputs[input_id].mapped_d2h) {
++        return false;
++    }
++
+     const int split_backend_id = split->backend_id;
+     ggml_backend_t split_backend = sched->backends[split_backend_id];
+     struct ggml_tensor * input = split->inputs[input_id].tensor;
+@@ -2285,6 +2608,10 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+         for (int i = 0; i < sched->n_prefetched; i++) {
+             if (sched->prefetched[i] == input) {
+                 ggml_backend_event_synchronize(sched->prefetch_events[sched->prefetch_backend_id]);
++                const int pb = sched->prefetch_backend_id;
++                if (sched->mapped_h2d_pending_seq[pb] >= 0 && sched->prefetch_ev_seq >= sched->mapped_h2d_pending_seq[pb]) {
++                    sched->mapped_h2d_pending_seq[pb] = -1;
++                }
+                 return false;
+             }
+         }
+@@ -2402,6 +2729,9 @@ static void ggml_backend_sched_prefetch_inputs(ggml_backend_sched_t sched, int s
+     }
+ 
+     for (int i = 0; i < next->n_inputs && sched->n_prefetched < GGML_SCHED_MAX_SPLIT_INPUTS; i++) {
++        if (next->inputs[i].mapped_d2h) {
++            continue;
++        }
+         struct ggml_tensor * input = next->inputs[i].tensor;
+         if ((input->flags & GGML_TENSOR_FLAG_INPUT) || tensor_backend_id(input) != backend_id) {
+             continue;
+@@ -2442,6 +2772,7 @@ static void ggml_backend_sched_prefetch_inputs(ggml_backend_sched_t sched, int s
+     if (sched->n_prefetched > 0) {
+         sched->prefetch_split      = split_id + 1;
+         sched->prefetch_backend_id = backend_id;
++        sched->prefetch_ev_seq     = sched->split_seq_counter;
+         ggml_backend_event_record(sched->prefetch_events[backend_id], backend);
+     }
+ }
+@@ -2463,6 +2794,9 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+     static int64_t prof_cpu_compute_us = 0;
+     static int64_t prof_cpu_splits = 0;
+     static int64_t prof_gpu_splits = 0;
++    static int64_t prof_mapped_h2d = 0;
++    static int64_t prof_mapped_d2h = 0;
++    static int64_t prof_mapped_spin_us = 0;
+ 
+     int prev_backend_id = -1;
+ 
+@@ -2479,6 +2813,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+                 ggml_backend_event_synchronize(sched->events[prev_backend_id][sched->cur_copy]);
+             } else {
+                 ggml_backend_synchronize(sched->backends[prev_backend_id]);
++                sched->mapped_h2d_pending_seq[prev_backend_id] = -1;
+             }
+         }
+ 
+@@ -2486,12 +2821,47 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
+         const int64_t t0 = sched_prof ? ggml_time_us() : 0;
+         bool host_read_pending = false;
++        bool split_has_mapped_h2d = false;
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id].tensor;
+             if (!ggml_backend_sched_is_host_weight(input) && ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[input_id])) {
++                if (split->inputs[input_id].mapped_h2d) {
++                    split_has_mapped_h2d = true;
++                    if (sched_prof) prof_mapped_h2d++;
++                }
+                 host_read_pending |= ggml_backend_sched_copy_input(sched, split, input_id);
+             }
+         }
++        if (is_cpu_split && split->mapped_d2h_sig_slot >= 0) {
++            const int gid  = split->mapped_d2h_gpu_backend_id;
++            const int slot = split->mapped_d2h_sig_slot;
++            uint32_t * host_sig = (uint32_t *) ((uint8_t *) ggml_backend_buffer_get_base(sched->mapped_sig_buf[gid]) + (size_t) slot * 64);
++            const uint32_t expected = sched->mapped_sig_expected[gid][slot] + split->mapped_d2h_sig_inc;
++            sched->mapped_sig_expected[gid][slot] = expected;
++            const int64_t ts0 = sched_prof ? ggml_time_us() : 0;
++            while ((int32_t) (__atomic_load_n(host_sig, __ATOMIC_ACQUIRE) - expected) < 0) {
++#if defined(__x86_64__) || defined(_M_X64)
++                __builtin_ia32_pause();
++#endif
++            }
++            if (sched_prof) {
++                prof_mapped_d2h++;
++                prof_mapped_spin_us += (ggml_time_us() - ts0);
++            }
++            const int ps = split->mapped_d2h_prod_split;
++            if (ps >= 0 && sched->mapped_h2d_pending_seq[gid] >= 0 &&
++                    sched->splits[ps].last_exec_seq >= sched->mapped_h2d_pending_seq[gid]) {
++                sched->mapped_h2d_pending_seq[gid] = -1;
++            }
++        }
++        if (is_cpu_split) {
++            for (int b = 0; b < sched->n_backends; ++b) {
++                if (sched->mapped_h2d_pending_seq[b] >= 0) {
++                    ggml_backend_synchronize(sched->backends[b]);
++                    sched->mapped_h2d_pending_seq[b] = -1;
++                }
++            }
++        }
+         const int64_t t1 = sched_prof ? ggml_time_us() : 0;
+         // the host data of async copies can be overwritten by later splits or by the user after this function returns
+         if (host_read_pending) {
+@@ -2552,6 +2922,11 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         if (ec != GGML_STATUS_SUCCESS) {
+             return ec;
+         }
++        const int64_t my_seq = ++sched->split_seq_counter;
++        split->last_exec_seq = my_seq;
++        if (!is_cpu_split && split_has_mapped_h2d) {
++            sched->mapped_h2d_pending_seq[split_backend_id] = my_seq;
++        }
+         const int64_t t5 = sched_prof ? ggml_time_us() : 0;
+ 
+         if (sched_prof) {
+@@ -2586,11 +2961,12 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+     if (sched_prof && sched->n_splits > 10) {
+         prof_graphs++;
+         if (prof_graphs % 50 == 0) {
+-            GGML_LOG_INFO("GGML_SCHED_PROFILE (graphs=%lld, splits=%lld, gpu=%lld, cpu=%lld): nonweight_copy=%.1fms, host_read_sync=%lld (%.1fms), prefetch=%lld/%lld, weight_copy=%.1fms, gpu_submit=%.1fms, cpu_compute=%.1fms\n",
++            GGML_LOG_INFO("GGML_SCHED_PROFILE (graphs=%lld, splits=%lld, gpu=%lld, cpu=%lld): nonweight_copy=%.1fms, host_read_sync=%lld (%.1fms), prefetch=%lld/%lld, mapped_h2d=%lld, mapped_d2h=%lld (spin=%.1fms), weight_copy=%.1fms, gpu_submit=%.1fms, cpu_compute=%.1fms\n",
+                 (long long) prof_graphs, (long long) prof_splits, (long long) prof_gpu_splits, (long long) prof_cpu_splits,
+                 prof_nonweight_copy_us / 1000.0,
+                 (long long) prof_host_read_syncs, prof_host_read_sync_us / 1000.0,
+                 (long long) prof_prefetch_calls, (long long) prof_prefetch_tensors,
++                (long long) prof_mapped_h2d, (long long) prof_mapped_d2h, prof_mapped_spin_us / 1000.0,
+                 prof_weight_copy_us / 1000.0,
+                 prof_gpu_compute_us / 1000.0,
+                 prof_cpu_compute_us / 1000.0);
+@@ -2661,6 +3037,17 @@ ggml_backend_sched_t ggml_backend_sched_new(
+         struct ggml_backend_dev_props props;
+         ggml_backend_dev_get_props(ggml_backend_get_device(backends[b]), &props);
+         sched->fast_async_host_input[b] = props.caps.fast_async_host_input && backends[b]->iface.set_tensor_async != NULL && !ggml_backend_is_meta(backends[b]);
++        sched->mapped_h2d_pending_seq[b] = -1;
++
++        ggml_backend_dev_t dev = ggml_backend_get_device(backends[b]);
++        if (dev != NULL && !ggml_backend_is_meta(backends[b])) {
++            sched->host_bufts[b] = ggml_backend_dev_host_buffer_type(dev);
++            ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
++            if (reg != NULL) {
++                sched->mapped_host_ptr_fn[b] = (ggml_backend_mapped_host_ptr_fn) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_mapped_host_ptr");
++                sched->set_mapped_d2h_fn[b]  = (ggml_backend_set_mapped_d2h_fn)  ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_set_mapped_d2h");
++            }
++        }
+ 
+         if (sched->n_copies > 1) {
+             for (int c = 0; c < sched->n_copies; c++) {
+@@ -2669,6 +3056,9 @@ ggml_backend_sched_t ggml_backend_sched_new(
+         }
+     }
+ 
++    const char * env_mapped_split = getenv("GGML_SCHED_MAPPED_SPLIT");
++    sched->mapped_split_mode = (env_mapped_split && env_mapped_split[0] != '\0') ? atoi(env_mapped_split) : 1;
++
+     sched->galloc = ggml_gallocr_new_n(sched->bufts, n_backends);
+     sched->op_offload = op_offload;
+ 
+@@ -2691,6 +3081,9 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
+         if (sched->host_stage_buf[b] != NULL) {
+             ggml_backend_buffer_free(sched->host_stage_buf[b]);
+         }
++        if (sched->mapped_sig_buf[b] != NULL) {
++            ggml_backend_buffer_free(sched->mapped_sig_buf[b]);
++        }
+     }
+     ggml_gallocr_free(sched->galloc);
+     ggml_free(sched->ctx);
+@@ -2801,6 +3194,7 @@ void ggml_backend_sched_synchronize(ggml_backend_sched_t sched) {
+     GGML_ASSERT(sched);
+     for (int i = 0; i < sched->n_backends; i++) {
+         ggml_backend_synchronize(sched->backends[i]);
++        sched->mapped_h2d_pending_seq[i] = -1;
+     }
+     if (!sched->is_alloc) {
+         // if the graph is not already allocated, always use copy 0 after a synchronization
+diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
+index ba39cd7..4600b8a 100644
+--- a/ggml/src/ggml-cuda/common.cuh
++++ b/ggml/src/ggml-cuda/common.cuh
+@@ -1623,6 +1623,26 @@ struct ggml_backend_cuda_context {
+     bool q8_1_slot7_from_prev_split = false;
+     bool q8_1_wrote_slot7 = false;
+ 
++    // R1.1: Zero-copy mapped D2H mirrors (VRAM dst ptr -> mapped host dst ptr + optional system-scope signal)
++    struct mapped_d2h_entry {
++        void *     mapped_dst = nullptr;
++        uint32_t * signal_ptr = nullptr;
++        uint32_t   sig_inc    = 0;
++        bool operator==(const mapped_d2h_entry & o) const {
++            return mapped_dst == o.mapped_dst && signal_ptr == o.signal_ptr && sig_inc == o.sig_inc;
++        }
++    };
++    std::unordered_map<const ggml_tensor *, mapped_d2h_entry> mapped_d2h_map;
++    uint64_t mapped_d2h_gen = 0;
++
++    mapped_d2h_entry lookup_mapped_d2h(const ggml_tensor * tensor) const {
++        if (mapped_d2h_map.empty() || tensor == nullptr) {
++            return {};
++        }
++        auto it = mapped_d2h_map.find(tensor);
++        return it != mapped_d2h_map.end() ? it->second : mapped_d2h_entry{};
++    }
++
+     void mmvf_splitk_ensure_alloc() {
+         if (mmvf_splitk_buf == nullptr) {
+             ggml_cuda_set_device(device);
+diff --git a/ggml/src/ggml-cuda/dsv4-hc.cu b/ggml/src/ggml-cuda/dsv4-hc.cu
+index be3c563..4a334c1 100644
+--- a/ggml/src/ggml-cuda/dsv4-hc.cu
++++ b/ggml/src/ggml-cuda/dsv4-hc.cu
+@@ -119,7 +119,8 @@ static __global__ void dsv4_hc_pre(
+         int64_t sd1,
+         float   scale,
+         block_q8_1 * __restrict__ q8_1_out = nullptr,
+-        int64_t q8_1_blocks_padded = 0) {
++        int64_t q8_1_blocks_padded = 0,
++        float * __restrict__ mapped_dst = nullptr) {
+     ggml_cuda_pdl_lc();
+     const int64_t ir = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+     const int64_t nr = n_embd * n_tokens;
+@@ -148,6 +149,9 @@ static __global__ void dsv4_hc_pre(
+     const float val = scale * sum;
+     dst[i0*sd0 + it*sd1] = ggml_cuda_cast<T>(val);
+     if constexpr (std::is_same_v<T, float>) {
++        if (mapped_dst != nullptr) {
++            mapped_dst[i0*sd0 + it*sd1] = val;
++        }
+         if (q8_1_out != nullptr) {
+             ggml_cuda_store_q8_1_1(q8_1_out, it, i0, n_embd, q8_1_blocks_padded, val);
+         }
+@@ -327,12 +331,19 @@ static void dsv4_hc_pre_cuda(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
+ 
+     block_q8_1 * q8_1_out = nullptr;
+     int64_t q8_1_blocks_padded = 0;
++    float * mapped_dst = nullptr;
+     if constexpr (std::is_same_v<T, float>) {
+         if (n_embd % QK8_1 == 0 && dst->ne[0] == n_embd && dst->ne[1] == n_tokens && dst->ne[2] == 1 && dst->ne[3] == 1 &&
+             nbd0 == sizeof(float) && nbd1 == (size_t) n_embd * sizeof(float)) {
+             const bool cross_split = (n_embd % MATRIX_ROW_PADDING == 0 && n_tokens <= 16);
+             q8_1_out = ctx.q8_1_cache_begin_producer(dst, q8_1_blocks_padded, cross_split);
+         }
++        if (nbd0 == sizeof(float) && nbd1 == (size_t) n_embd * sizeof(float)) {
++            const auto d2h = ctx.lookup_mapped_d2h(dst);
++            if (d2h.mapped_dst != nullptr) {
++                mapped_dst = (float *) d2h.mapped_dst;
++            }
++        }
+     }
+ 
+     auto kernel = gated ? dsv4_hc_pre<true, T> : dsv4_hc_pre<false, T>;
+@@ -342,7 +353,7 @@ static void dsv4_hc_pre_cuda(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
+             nbx0 / sizeof(T), nbx1 / sizeof(T), nbx2 / sizeof(T),
+             nbw0 / sizeof(T), nbw1 / sizeof(T), nbw2 / sizeof(T),
+             nbd0 / sizeof(T), nbd1 / sizeof(T),
+-            scale, q8_1_out, q8_1_blocks_padded);
++            scale, q8_1_out, q8_1_blocks_padded, mapped_dst);
+ }
+ 
+ void ggml_cuda_op_dsv4_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 6fd806e..9f4bdfb 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -3083,6 +3083,13 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+                                     ggml_tensor * gr = cgraph->nodes[gr_idxs[m]];
+                                     maps.map[m] = (const int32_t *) gr->src[0]->data;
+                                     maps.dst[m] = (int32_t *) gr->data;
++                                    const auto d2h = cuda_ctx->lookup_mapped_d2h(gr);
++                                    if (d2h.mapped_dst != nullptr) {
++                                        maps.mapped_dst[m] = (int32_t *) d2h.mapped_dst;
++                                        if (d2h.signal_ptr != nullptr) {
++                                            maps.signal_ptr = d2h.signal_ptr;
++                                        }
++                                    }
+                                 }
+                                 skip_extra = (last_gr - i) - ((int) ops.size() - 1);
+                             }
+diff --git a/ggml/src/ggml-cuda/getrows.cu b/ggml/src/ggml-cuda/getrows.cu
+index 2498e6f..cca52ea 100644
+--- a/ggml/src/ggml-cuda/getrows.cu
++++ b/ggml/src/ggml-cuda/getrows.cu
+@@ -441,6 +441,36 @@ void get_rows_cuda(
+     }
+ }
+ 
++#ifdef GGML_USE_HIP
++static __global__ void k_mapped_d2h_signal_fallback(const char * __restrict__ src, char * __restrict__ dst,
++                                                    const int64_t nbytes, uint32_t * __restrict__ sig, const uint32_t sig_inc) {
++    const int tid = threadIdx.x;
++    for (int64_t i = tid * 4; i < nbytes; i += (int64_t) blockDim.x * 4) {
++        if (i + 4 <= nbytes) {
++            *(int32_t *) (dst + i) = *(const int32_t *) (src + i);
++        } else {
++            for (int64_t k = i; k < nbytes; ++k) {
++                dst[k] = src[k];
++            }
++        }
++    }
++    __syncthreads();
++    if (tid == 0 && sig != nullptr) {
++        __threadfence_system();
++        __hip_atomic_fetch_add(sig, sig_inc, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
++    }
++}
++
++static void maybe_emit_mapped_d2h_fallback(ggml_backend_cuda_context & ctx, const ggml_tensor * dst, cudaStream_t stream) {
++    const auto d2h = ctx.lookup_mapped_d2h(dst);
++    if (d2h.mapped_dst != nullptr) {
++        const ggml_cuda_kernel_launch_params lp(dim3(1, 1, 1), dim3(64, 1, 1), 0, stream);
++        ggml_cuda_kernel_launch(k_mapped_d2h_signal_fallback, lp,
++            (const char *) dst->data, (char *) d2h.mapped_dst, (int64_t) ggml_nbytes(dst), d2h.signal_ptr, d2h.sig_inc);
++    }
++}
++#endif
++
+ void ggml_cuda_op_get_rows(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const ggml_tensor * src0 = dst->src[0];
+     const ggml_tensor * src1 = dst->src[1];
+@@ -458,6 +488,9 @@ void ggml_cuda_op_get_rows(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+ 
+     get_rows_cuda(src0->data, src0->type, (const int32_t *) src1->data, dst->data, dst->type,
+         ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
++#ifdef GGML_USE_HIP
++    maybe_emit_mapped_d2h_fallback(ctx, dst, stream);
++#endif
+ }
+ 
+ static __global__ void k_get_rows_multi_i32_scalar(
+@@ -539,6 +572,11 @@ void ggml_cuda_op_get_rows_multi(ggml_backend_cuda_context & ctx, ggml_tensor *
+             (const int32_t *) dsts[1]->src[0]->data, (int32_t *) dsts[1]->data,
+             n_dsts == 3 ? (const int32_t *) dsts[2]->src[0]->data : nullptr,
+             n_dsts == 3 ? (int32_t *) dsts[2]->data : nullptr);
++#ifdef GGML_USE_HIP
++        for (int k = 0; k < n_dsts; ++k) {
++            maybe_emit_mapped_d2h_fallback(ctx, dsts[k], stream);
++        }
++#endif
+         return;
+     }
+ 
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index a4f939a..a9f0fcc 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -3181,7 +3181,8 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
+     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
+ 
+     if (cgraph->uid != 0 &&
+-        cgraph->uid == graph->uid) {
++        cgraph->uid == graph->uid &&
++        graph->mapped_d2h_gen == cuda_ctx->mapped_d2h_gen) {
+         if (ggml_cuda_graph_debug_enabled()) {
+             GGML_LOG_DEBUG("CUDA Graph id %zu reused\n", cgraph->uid);
+         }
+@@ -3189,6 +3190,11 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
+         return false;
+     }
+ 
++    if (graph->mapped_d2h_gen != cuda_ctx->mapped_d2h_gen) {
++        graph->mapped_d2h_gen = cuda_ctx->mapped_d2h_gen;
++        res = true;
++    }
++
+     graph->uid = cgraph->uid;
+ 
+     // Check if the graph size has changed
+@@ -4951,8 +4957,65 @@ static ggml_backend_feature * ggml_backend_cuda_get_features(ggml_backend_reg_t
+     GGML_UNUSED(reg);
+ }
+ 
++static void * ggml_backend_cuda_mapped_host_ptr(void * host_ptr) {
++#ifdef GGML_USE_HIP
++    if (host_ptr == nullptr) {
++        return nullptr;
++    }
++    void * dev_ptr = nullptr;
++    if (cudaHostGetDevicePointer(&dev_ptr, host_ptr, 0) == cudaSuccess) {
++        return dev_ptr;
++    }
++    (void) cudaGetLastError();
++#else
++    GGML_UNUSED(host_ptr);
++#endif
++    return nullptr;
++}
++
++static void ggml_backend_cuda_set_mapped_d2h(
++        ggml_backend_t              backend,
++        const ggml_tensor * const * src_tensors,
++        void * const *              dst_ptrs,
++        uint32_t * const *          sig_ptrs,
++        const uint32_t *            sig_incs,
++        int                         count) {
++    if (backend == nullptr || !ggml_backend_is_cuda(backend)) {
++        return;
++    }
++    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
++    bool changed = ((int) cuda_ctx->mapped_d2h_map.size() != count);
++    if (!changed) {
++        for (int i = 0; i < count; ++i) {
++            auto it = cuda_ctx->mapped_d2h_map.find(src_tensors[i]);
++            ggml_backend_cuda_context::mapped_d2h_entry e{ dst_ptrs[i], sig_ptrs[i], sig_incs[i] };
++            if (it == cuda_ctx->mapped_d2h_map.end() || !(it->second == e)) {
++                changed = true;
++                break;
++            }
++        }
++    }
++    if (!changed) {
++        return;
++    }
++    cuda_ctx->mapped_d2h_map.clear();
++    cuda_ctx->mapped_d2h_map.reserve((size_t) count * 2 + 8);
++    for (int i = 0; i < count; ++i) {
++        cuda_ctx->mapped_d2h_map.emplace(
++            src_tensors[i],
++            ggml_backend_cuda_context::mapped_d2h_entry{ dst_ptrs[i], sig_ptrs[i], sig_incs[i] });
++    }
++    cuda_ctx->mapped_d2h_gen++;
++}
++
+ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+     GGML_UNUSED(reg);
++    if (strcmp(name, "ggml_backend_cuda_mapped_host_ptr") == 0) {
++        return (void *) ggml_backend_cuda_mapped_host_ptr;
++    }
++    if (strcmp(name, "ggml_backend_cuda_set_mapped_d2h") == 0) {
++        return (void *) ggml_backend_cuda_set_mapped_d2h;
++    }
+     if (strcmp(name, "ggml_backend_comm_init") == 0) {
+         return (void *)ggml_backend_cuda_comm_init;
+     }
+diff --git a/ggml/src/ggml-cuda/graph.cuh b/ggml/src/ggml-cuda/graph.cuh
+index 8ba283d..de01d3a 100644
+--- a/ggml/src/ggml-cuda/graph.cuh
++++ b/ggml/src/ggml-cuda/graph.cuh
+@@ -66,6 +66,7 @@ struct ggml_cuda_graph {
+     bool q8_1_wrote_slot7     = false;
+     ggml_backend_cuda_context::q8_1_cache_entry q8_1_slot7_req = {};
+     ggml_backend_cuda_context::q8_1_cache_entry q8_1_slot7_end = {};
++    uint64_t mapped_d2h_gen = 0;
+ 
+     bool is_enabled() const {
+         static const bool disable_cuda_graphs_due_to_env = (getenv("GGML_CUDA_DISABLE_GRAPHS") != nullptr);
+diff --git a/ggml/src/ggml-cuda/topk-moe.cu b/ggml/src/ggml-cuda/topk-moe.cu
+index ffa02e2..fd52762 100644
+--- a/ggml/src/ggml-cuda/topk-moe.cu
++++ b/ggml/src/ggml-cuda/topk-moe.cu
+@@ -169,16 +169,20 @@ __global__ void topk_moe_cuda(const float *         logits,
+ #if defined(GGML_USE_MUSA)
+     // MUSA: every warp of a partially filled block must reach the barrier below.
+     const int row = MIN(blockIdx.x * blockDim.y + threadIdx.y, n_rows - 1);
++    const bool valid_row = true;
+ #else
+     const int row = blockIdx.x * blockDim.y + threadIdx.y;
++    const bool valid_row = row < n_rows;
+ #endif // defined(GGML_USE_MUSA)
+-    if (row >= n_rows) {
++    if (!valid_row && maps.signal_ptr == nullptr) {
+         return;
+     }
+ 
+-    logits += n_experts * row;
+-    weights += n_expert_used * row;
+-    ids += n_experts * row;
++    if (valid_row) {
++        logits += n_experts * row;
++        weights += n_expert_used * row;
++        ids += n_experts * row;
++    }
+ 
+     constexpr int experts_per_thread = calc_experts_per_thread(n_experts, warp_size);
+ 
+@@ -191,15 +195,19 @@ __global__ void topk_moe_cuda(const float *         logits,
+     }
+ 
+     ggml_cuda_pdl_sync();
++    if (valid_row) {
+ #pragma unroll
+-    for (int i = 0; i < n_experts; i += warp_size) {
+-        const int expert  = i + threadIdx.x;
+-        wt[i / warp_size] = (n_experts % warp_size == 0 || expert < n_experts) ? logits[expert] : -INFINITY;
++        for (int i = 0; i < n_experts; i += warp_size) {
++            const int expert  = i + threadIdx.x;
++            wt[i / warp_size] = (n_experts % warp_size == 0 || expert < n_experts) ? logits[expert] : -INFINITY;
++        }
+     }
+ 
+     // Weights and IDs can alias logits, so wait until every row in the block reads its logits.
+     __syncthreads();
+ 
++    if (valid_row) {
++
+     if (!config.delayed_softmax) {
+         if (config.use_sigmoid) {
+            sigmoid_warp_inplace<experts_per_thread, false>(wt, n_experts, threadIdx.x);
+@@ -331,7 +339,11 @@ __global__ void topk_moe_cuda(const float *         logits,
+ #pragma unroll
+             for (int m = 0; m < ggml_cuda_topk_moe_maps::MAX_MAPS; ++m) {
+                 if (m < maps.n_maps) {
+-                    maps.dst[m][row * n_expert_used + k] = maps.map[m][max_expert];
++                    const int32_t mapped_id = maps.map[m][max_expert];
++                    maps.dst[m][row * n_expert_used + k] = mapped_id;
++                    if (maps.mapped_dst[m] != nullptr) {
++                        maps.mapped_dst[m][row * n_expert_used + k] = mapped_id;
++                    }
+                 }
+             }
+             if (config.with_norm) {
+@@ -361,6 +373,17 @@ __global__ void topk_moe_cuda(const float *         logits,
+             weights[idx] = output_weights[i] * scale_val;
+         }
+     }
++    } // end if (valid_row)
++
++#ifdef GGML_USE_HIP
++    if (maps.signal_ptr != nullptr) {
++        __syncthreads();
++        if (threadIdx.x == 0 && threadIdx.y == 0) {
++            __threadfence_system();
++            __hip_atomic_fetch_add(maps.signal_ptr, 1u, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
++        }
++    }
++#endif
+ }
+ 
+ template<bool has_bias>
+diff --git a/ggml/src/ggml-cuda/topk-moe.cuh b/ggml/src/ggml-cuda/topk-moe.cuh
+index 7e375e2..685c594 100644
+--- a/ggml/src/ggml-cuda/topk-moe.cuh
++++ b/ggml/src/ggml-cuda/topk-moe.cuh
+@@ -24,6 +24,8 @@ struct ggml_cuda_topk_moe_maps {
+     int n_maps = 0;
+     const int32_t * map[MAX_MAPS] = {};
+     int32_t *       dst[MAX_MAPS] = {};
++    int32_t *       mapped_dst[MAX_MAPS] = {};
++    uint32_t *      signal_ptr = nullptr;
+ };
+ 
+ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context &     ctx,
+-- 
+2.53.0
+

@@ -1,0 +1,18 @@
+{
+  "label": "r1_2_ctx160k_w0_341",
+  "load_s": 27.17,
+  "runs": [
+    {
+      "prompt_n": 156762,
+      "prompt_tps": 1234.41,
+      "predicted_n": 256,
+      "decode_tps": 91.75,
+      "draft_n": 311,
+      "draft_accepted": 185,
+      "rss_mib": 33517.5,
+      "vram_mib": 32034.8,
+      "output_sha256": "9fb7facd652884c9",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    }
+  ]
+}
