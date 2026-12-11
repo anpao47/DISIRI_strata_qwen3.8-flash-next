@@ -1,0 +1,231 @@
+From 4c42fb5b66cf2e2ab3b6bda206e543f11f1d868c Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 23:56:47 -0500
+Subject: [PATCH 48/50] strata-disiri: Q3.1 single-launch 1024-thread 8-copy
+ fused QSA radix top-k on RDNA4
+
+---
+ ggml/src/ggml-cuda/top-k.cu | 204 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 204 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/top-k.cu b/ggml/src/ggml-cuda/top-k.cu
+index 417eeb9..94b2d80 100644
+--- a/ggml/src/ggml-cuda/top-k.cu
++++ b/ggml/src/ggml-cuda/top-k.cu
+@@ -285,9 +285,213 @@ static __global__ void top_k_radix_gather(
+     }
+ }
+ 
++// Single-launch fused radix top-k (1 block per row, 4 radix passes + deterministic tie-breaking gather).
++// Eliminates 9 inter-pass kernel launches and all global histogram/state traffic per layer for QSA (ncols <= 65536).
++template<int BLOCK_SIZE, int RADIX_BITS, int NHIST_COPIES>
++static __global__ void top_k_radix_fused(
++        const float * __restrict__ src,
++        int * __restrict__ dst,
++        int ncols,
++        int k) {
++    if (k <= 0) {
++        return;
++    }
++
++    constexpr int NBINS      = 1 << RADIX_BITS;
++    constexpr int warp_size  = ggml_cuda_get_physical_warp_size();
++    constexpr int nwarps     = BLOCK_SIZE / warp_size;
++    constexpr int sel_nwarps = NBINS / warp_size;
++    static_assert(BLOCK_SIZE >= NBINS, "top_k_radix_fused expects BLOCK_SIZE >= NBINS");
++    static_assert((NHIST_COPIES & (NHIST_COPIES - 1)) == 0, "NHIST_COPIES must be a power of 2");
++
++    const int row   = blockIdx.x;
++    const int tid   = threadIdx.x;
++    const int warp  = tid / warp_size;
++    const int lane  = tid % warp_size;
++    const int hcopy = warp & (NHIST_COPIES - 1);
++
++    const float * row_src = src + (size_t) row * ncols;
++    int *         row_dst = dst + (size_t) row * k;
++
++    __shared__ int      hist[NHIST_COPIES][NBINS];
++    __shared__ int      warp_totals[sel_nwarps];
++    __shared__ int      warp_offsets[sel_nwarps];
++    __shared__ int      warp_ties[nwarps];
++    __shared__ uint32_t s_prefix;
++    __shared__ uint32_t s_prefix_mask;
++    __shared__ int      s_rank;
++    __shared__ int      s_greater_count;
++
++    if (tid == 0) {
++        s_prefix        = 0;
++        s_prefix_mask   = 0;
++        s_rank          = k;
++        s_greater_count = 0;
++    }
++    __syncthreads();
++
++    uint32_t prefix      = 0;
++    uint32_t prefix_mask = 0;
++    int      rank        = k;
++
++#pragma unroll
++    for (int shift = 32 - RADIX_BITS; shift >= 0; shift -= RADIX_BITS) {
++        for (int i = tid; i < NHIST_COPIES * NBINS; i += BLOCK_SIZE) {
++            hist[i >> RADIX_BITS][i & (NBINS - 1)] = 0;
++        }
++        __syncthreads();
++
++        if (shift == 32 - RADIX_BITS) {
++            for (int col = tid; col < ncols; col += BLOCK_SIZE) {
++                const uint32_t key = top_k_float_to_ordered(row_src[col]);
++                atomicAdd(&hist[hcopy][(key >> shift) & (NBINS - 1)], 1);
++            }
++        } else {
++            for (int col = tid; col < ncols; col += BLOCK_SIZE) {
++                const uint32_t key = top_k_float_to_ordered(row_src[col]);
++                if ((key & prefix_mask) == prefix) {
++                    atomicAdd(&hist[hcopy][(key >> shift) & (NBINS - 1)], 1);
++                }
++            }
++        }
++        __syncthreads();
++
++        int count = 0;
++        int w_inc = 0;
++        if (tid < NBINS) {
++            const int bin = (NBINS - 1) - tid;
++#pragma unroll
++            for (int c = 0; c < NHIST_COPIES; ++c) {
++                count += hist[c][bin];
++            }
++            w_inc = count;
++#pragma unroll
++            for (int delta = 1; delta < warp_size; delta <<= 1) {
++                const int up = ggml_cuda_shfl_up(w_inc, delta, warp_size);
++                if (lane >= delta) {
++                    w_inc += up;
++                }
++            }
++            if (lane == warp_size - 1) {
++                warp_totals[warp] = w_inc;
++            }
++        }
++        __syncthreads();
++
++        if (warp == 0) {
++            int val = (lane < sel_nwarps) ? warp_totals[lane] : 0;
++            int inc = val;
++#pragma unroll
++            for (int delta = 1; delta < sel_nwarps; delta <<= 1) {
++                const int up = ggml_cuda_shfl_up(inc, delta, warp_size);
++                if (lane >= delta) {
++                    inc += up;
++                }
++            }
++            if (lane < sel_nwarps) {
++                warp_offsets[lane] = inc - val;
++            }
++        }
++        __syncthreads();
++
++        if (tid < NBINS) {
++            const int bin = (NBINS - 1) - tid;
++            const int inc = w_inc + warp_offsets[warp];
++            const int exc = inc - count;
++            if (exc < rank && (inc >= rank || bin == 0)) {
++                s_rank        = rank - exc;
++                s_prefix      = prefix | ((uint32_t) bin << shift);
++                s_prefix_mask = prefix_mask | ((uint32_t) (NBINS - 1) << shift);
++            }
++        }
++        __syncthreads();
++
++        prefix      = s_prefix;
++        prefix_mask = s_prefix_mask;
++        rank        = s_rank;
++    }
++
++    const uint32_t threshold = prefix;
++
++    // Each warp scans a contiguous slice of columns so tie-breaking preserves lowest-column order.
++    const int warp_cols  = ((ncols + nwarps * warp_size - 1) / (nwarps * warp_size)) * warp_size;
++    const int warp_begin = warp * warp_cols;
++    const int warp_end   = min(warp_begin + warp_cols, ncols);
++
++    int nties = 0;
++    for (int tile = warp_begin; tile < warp_end; tile += warp_size) {
++        const int      col   = tile + lane;
++        const bool     valid = col < warp_end;
++        const uint32_t key   = valid ? top_k_float_to_ordered(row_src[col]) : 0u;
++        const bool     is_gt  = valid && (key > threshold);
++        const bool     is_tie = valid && (key == threshold);
++
++        const ggml_cuda_thread_mask_t gt_mask = ggml_cuda_ballot(is_gt);
++        const int gt_cnt = ggml_cuda_popc(gt_mask);
++        if (gt_cnt > 0) {
++            int base = 0;
++            if (lane == 0) {
++                base = atomicAdd(&s_greater_count, gt_cnt);
++            }
++            base = ggml_cuda_shfl(base, 0, warp_size);
++            if (is_gt) {
++                const int off = ggml_cuda_popc(gt_mask & (((ggml_cuda_thread_mask_t) 1 << lane) - 1));
++                row_dst[base + off] = col;
++            }
++        }
++        if (is_tie) {
++            nties++;
++        }
++    }
++
++    nties = warp_reduce_sum<warp_size>(nties);
++    if (lane == 0) {
++        warp_ties[warp] = nties;
++    }
++    __syncthreads();
++
++    if (rank <= 0) {
++        return;
++    }
++
++    int pos = 0;
++    for (int w = 0; w < warp; ++w) {
++        pos += warp_ties[w];
++    }
++    if (pos >= rank || nties == 0) {
++        return;
++    }
++
++    const int pos_end = min(pos + nties, rank);
++    for (int tile = warp_begin; tile < warp_end && pos < pos_end; tile += warp_size) {
++        const int  col    = tile + lane;
++        const bool is_tie = col < warp_end && top_k_float_to_ordered(row_src[col]) == threshold;
++
++        const ggml_cuda_thread_mask_t ties = ggml_cuda_ballot(is_tie);
++        const int tie_pos = pos + ggml_cuda_popc(ties & (((ggml_cuda_thread_mask_t) 1 << lane) - 1));
++        if (is_tie && tie_pos < pos_end) {
++            row_dst[k - rank + tie_pos] = col;
++        }
++        pos += ggml_cuda_popc(ties);
++    }
++}
++
+ static void top_k_radix_cuda(
+         ggml_cuda_pool & pool,
+         const float * src, int * dst, int ncols, int64_t nrows, int k, cudaStream_t stream) {
++    if (nrows <= 0 || k <= 0) {
++        return;
++    }
++
++    if (ncols <= 65536 || nrows >= 64) {
++        constexpr int FUSED_BLOCK_SIZE = 1024;
++        constexpr int FUSED_RADIX_BITS = 8;
++        constexpr int FUSED_NHIST      = 8;
++        top_k_radix_fused<FUSED_BLOCK_SIZE, FUSED_RADIX_BITS, FUSED_NHIST>
++            <<<(unsigned int) nrows, FUSED_BLOCK_SIZE, 0, stream>>>(src, dst, ncols, k);
++        return;
++    }
++
+     constexpr int BLOCK_SIZE = 256;
+     constexpr int RADIX_BITS = 8;
+     constexpr int NBINS = 1 << RADIX_BITS;
+-- 
+2.53.0
+

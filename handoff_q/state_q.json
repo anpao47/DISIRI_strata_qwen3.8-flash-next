@@ -1,9 +1,9 @@
 {
   "created_at": "2026-12-10T20:36:00-05:00",
-  "updated_at": "2026-12-10T20:36:00-05:00",
+  "updated_at": "2026-12-11T00:52:00-05:00",
   "track": "Q",
-  "status": "ready",
-  "title": "115-140+ t/s Hybrid Prompt-Lookup + Confidence-Gated MTP, Zero-KLD Zen 5 Cold-Band Multi-Row Microkernels & Mapped Split Handoff, and Next-Wave RDNA 4 Fusions",
+  "status": "completed",
+  "title": "110-128 t/s Hybrid Prompt-Lookup + MTP Speculative Decoding, Zero-KLD Zen 5 AVX-512-VNNI/VBMI Cold-Band Microkernels, Single-Launch Fused QSA Radix Top-K (-484 MiB @ 233K), & ADD+DSV4_HC_POST Fusion",
   "host": "DISIRI",
   "hardware": {
     "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
@@ -16,131 +16,171 @@
     "project_dir": "/home/asens/Projects/STRATA",
     "project_branch": "main",
     "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
-    "project_base_commit": "d4d0093",
+    "project_base_commit": "c584f15",
     "project_base_tag": "track-p-100tps-direct-q4-256k",
     "project_target_tag": "track-q-115tps-hybrid-mtp-zen5",
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "683abe4",
+    "llama_cpp_head": "f2a0f4f",
     "llama_cpp_base_tag": "strata-disiri-track-p",
     "llama_cpp_target_tag": "strata-disiri-track-q",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 44
+    "base_patch_count": 44,
+    "patch_count": 50
   },
-  "track_p_baselines": {
+  "track_q_results": {
+    "commits": {
+      "q1_hybrid_mtp_margin": "c876347",
+      "q2_1_zen5_vnni_vbmi": "231f4a4",
+      "q2_leaf_alias_guard": "ce5158f",
+      "q3_1_fused_qsa_topk": "4c42fb5",
+      "q3_2_direct_fa_add_hcpost": "6c44726",
+      "q4_3gate_bitexact_scope": "f2a0f4f"
+    },
     "speed_64k": {
       "static_warm_spec": "0:341,47:341,2:341,1:341",
       "adaptive_dmax": "1 (2..6)",
+      "hybrid_ngram": "1 (min=4, max=12)",
       "draft_lm_head_q4": "q4_0",
+      "edit_greedy_avg_tg_tps": 109.51,
+      "edit_greedy_peak_tg_tps": 127.64,
+      "edit_greedy_baseline_avg_tg_tps": 85.99,
+      "edit_greedy_baseline_peak_tg_tps": 90.90,
+      "coding_greedy_hybrid_avg_tg_tps": 90.72,
+      "coding_greedy_hybrid_peak_tg_tps": 110.26,
+      "coding_greedy_base_avg_tg_tps": 90.22,
+      "coding_greedy_base_peak_tg_tps": 106.76,
+      "coding_t06_avg_tg_tps": 81.93,
+      "coding_t06_peak_tg_tps": 90.43,
       "eval_prod_6task_pass": "6/6",
-      "eval_prod_6task_peak_tg_tps": 85.15,
-      "coding_greedy_clean_avg_tg_tps": 91.31,
-      "coding_greedy_clean_peak_tg_tps": 108.30,
-      "coding_greedy_postprod_avg_tg_tps": 90.46,
-      "coding_greedy_postprod_peak_tg_tps": 104.65,
-      "coding_t06_avg_tg_tps": 85.07,
-      "coding_t06_peak_tg_tps": 93.01,
-      "synth_256g_admax_tps": [94.20, 86.20, 91.62],
-      "synth_256g_admax_pp_tps": [1373.43, 1551.73, 1373.71],
-      "peak_vram_mib": 32174.7,
-      "host_rss_gib": 33.75
+      "eval_prod_6task_base_avg_peak_tps": [81.27, 86.00],
+      "eval_prod_6task_hybrid_avg_peak_tps": [78.93, 84.94],
+      "synth_256g_d4_tps": [97.04, 87.06, 92.36],
+      "synth_256g_admax_tps": [93.64, 86.13, 88.93],
+      "peak_vram_mib": 32274.3,
+      "host_rss_gib": 33.99
     },
     "ctx_160k": {
       "static_warm_spec": "0:341",
-      "dmax": 4,
-      "tg_256g_tps": [90.62, 92.89, 87.92, 87.23],
-      "pp_157k_tps": 1048.58,
-      "peak_vram_mib": 32250.3,
-      "host_rss_gib": 32.75
+      "adaptive_dmax": "1 (2..6)",
+      "tg_256g_tps": [90.56, 85.80, 87.11, 89.10],
+      "pp_157k_tps": 1040.38,
+      "peak_vram_mib": 32106.5,
+      "host_rss_gib": 33.56
     },
     "ctx_256k": {
       "static_warm_spec": "0:288",
-      "dmax": 4,
-      "compute_buf_mib": 1247.03,
-      "tg_216k_tps": 80.78,
-      "pp_216k_tps": 1025.27,
-      "peak_vram_216k_mib": 32140.4,
+      "adaptive_dmax": "1 (2..6)",
+      "tg_216k_tps": 81.06,
+      "pp_216k_tps": 1020.98,
+      "peak_vram_216k_mib": 31721.4,
       "eval_prod_6task_pass": "6/6",
-      "eval_prod_6task_peak_tg_tps": 88.47,
+      "eval_prod_6task_peak_tg_tps": 81.15,
+      "eval_prod_peak_vram_mib": 31811.6,
       "needle_233k_pass": true,
-      "needle_233k_pp_tps": 1165.41,
-      "needle_233k_tg_tps": 46.16,
-      "needle_233k_peak_vram_mib": 32176.1,
-      "host_rss_gib": 33.47
-    },
-    "dual_2x128k": {
-      "static_warm_spec": "0:341",
-      "dmax": 3,
-      "pp_103k_tps": 1281.35,
-      "parked_103k_reuse_tg_tps": 83.97,
-      "concurrent_512g_sum_decode_tps": 101.38,
-      "retention_pct": 100.0,
-      "peak_vram_mib": 31998.7,
-      "host_rss_gib": 33.07
+      "needle_233k_pp_tps": 1018.32,
+      "needle_233k_tg_tps": 46.22,
+      "needle_233k_peak_vram_mib": 31692.6,
+      "host_rss_gib": 33.50
     },
     "dual_2x64k": {
       "static_warm_spec": "0:341,47:341,22:100",
       "dmax": 3,
-      "draft_lm_head_q4": "",
-      "pp_34k_tps": 1327.57,
-      "parked_34k_reuse_tg_tps": 86.19,
-      "concurrent_512g_sum_decode_tps": 110.94,
+      "pp_34k_tps": 1248.61,
+      "parked_34k_reuse_tg_tps": 88.59,
+      "concurrent_512g_sum_decode_tps": 111.04,
       "retention_pct": 99.99,
-      "peak_vram_mib": 32229.2,
-      "host_rss_gib": 33.55
+      "peak_vram_mib": 32235.4,
+      "host_rss_gib": 33.54
     },
     "quad_4x32k": {
       "static_warm_spec": "0:256",
       "dmax": 2,
-      "pp_25k_tps": 1344.71,
-      "parked_25k_reuse_tg_tps": 73.04,
-      "concurrent_4k_sum_decode_tps": 128.69,
+      "pp_25k_tps": 1348.27,
+      "parked_25k_reuse_tg_tps": 72.89,
+      "concurrent_4k_sum_decode_tps": 129.39,
+      "concurrent_1k_sum_decode_tps": 149.42,
       "retention_pct": 99.98,
-      "peak_vram_mib": 32123.8,
-      "host_rss_gib": 34.19
+      "peak_vram_mib": 32124.3,
+      "host_rss_gib": 34.20
+    },
+    "dual_2x128k": {
+      "static_warm_spec": "0:341",
+      "dmax": 3,
+      "pp_102k_tps": 1063.16,
+      "parked_102k_reuse_tg_tps": 81.55,
+      "concurrent_512g_sum_decode_tps": 105.35,
+      "retention_pct": 100.0,
+      "peak_vram_mib": 31999.3,
+      "host_rss_gib": 33.06
+    },
+    "unit_tests": {
+      "test_moe_cache_ops_rocm0": "14/14",
+      "rocm0_argmax": "10/10",
+      "rocm0_top_k": "534/534",
+      "rocm0_mul_mat": "2883/2883",
+      "rocm0_flash_attn_ext": "4516/4516",
+      "cpu_argmax": "10/10",
+      "cpu_mul_mat_id": "1526/1526"
     },
     "verify_3gate_golden_shas": {
-      "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
-      "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
-      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+      "gate1_control_d_n3": {
+        "pass": true,
+        "pp_tps": [826.3, 1320.2],
+        "tg_tps": [75.01, 83.25],
+        "rss_gib": 33.42,
+        "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"]
+      },
+      "gate2_control_p_n3": {
+        "pass": true,
+        "pp_tps": [860.7, 1443.8],
+        "tg_tps": [77.13, 81.23],
+        "rss_gib": 34.98,
+        "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"]
+      },
+      "gate3_db33_blend50_n3": {
+        "pass": true,
+        "pp_tps": [1305.6, 1663.6],
+        "tg_tps": [81.33, 78.77],
+        "rss_gib": 32.96,
+        "zc": 570,
+        "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+      }
+    },
+    "systemd_smoke_test": {
+      "response": "TRACK_Q_SMOKE_OK",
+      "live_vram_mib": 32004.1,
+      "live_rss_gib": 30.67,
+      "stopped_cleanly": true
     }
-  },
-  "local_assets": {
-    "db33_blend50_gguf": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
-    "iq3_s_gguf": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
-    "mtp_iq4_nl_fused": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
-    "mtp_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
-    "db33_imatrix": "/home/asens/Projects/STRATA/profiles/qwen38_125b_db33.imatrix",
-    "blend50_epf1": "/home/asens/Projects/STRATA/profiles/qwen38_125b_blend50_coding_merged8k.epf1",
-    "multi_slot_bench": "/home/asens/Projects/STRATA/handoff_o/bench_multi_slot.py",
-    "eval_prod_suite": "/home/asens/Projects/STRATA/handoff_d/eval_prod_suite.py"
   },
   "ordered_tasks": [
     {
       "id": "q0",
       "title": "Confirm clean host, verify Track P quick gate on 683abe4, and capture fresh post-Track-P rocprofv3 + GGML_SCHED_PROFILE traces (speed-64k, ctx-256k @ 216K)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "q1",
       "title": "Higher-yield speculative decoding: opt-in hybrid prompt-lookup/n-gram + MTP, confidence-gated early-stop MTP (8-byte argmax+margin), and optional width-2 tree verification",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "q2",
-      "title": "Zero-KLD Zen 5 cold-band multi-row (nr=2..4 x ny=1..8) AVX-512 microkernels on native IQ3_S/IQ3_XXS/IQ2_S layout + optional capped shadow repack + mapped pinned split handoff (cut copyBuffer stalls)",
-      "status": "pending"
+      "title": "Zero-KLD Zen 5 cold-band multi-row AVX-512-VNNI/VBMI microkernels on native IQ3_S/IQ3_XXS/IQ2_S layout (100% DDR5 saturation) + shadow repack & mapped split handoff evaluation",
+      "status": "done"
     },
     {
       "id": "q3",
-      "title": "Next-wave RDNA 4 fusions: single-launch QSA radix top-k (histogram+select), GDN pre-step & remaining quantize_q8_1/add fusions, and long-context adaptive MTP (ctx-160k/ctx-256k -> 85-90 t/s)",
-      "status": "pending"
+      "title": "Next-wave RDNA 4 fusions: single-launch 1024-thread fused QSA radix top-k (-484 MiB @ 233K), decode direct KV FA (K>16384), ADD+DSV4_HC_POST+RMS_NORM+MUL fusion, leaf-aliasing fix, and long-context adaptive MTP",
+      "status": "done"
     },
     {
       "id": "q4",
       "title": "Full 6-profile validation matrix + code-edit hybrid-MTP bench, deployment + authenticated systemd smoke test, patch sync, unit tests + full 3-gate verify, FINAL_REPORT_Q.md, tag & push",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }

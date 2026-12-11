@@ -1,0 +1,216 @@
+From 6c447267fbaae8e5cf7c0d4a6d30a7e02cfbb3fb Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 23:56:47 -0500
+Subject: [PATCH 49/50] strata-disiri: Q3.2 decode-only direct Q4_0/Q8_0 WMMA
+ FA (K>=1024) and ADD+DSV4_HC_POST+RMS_NORM+MUL fusion
+
+---
+ ggml/src/ggml-cuda/dsv4-hc.cu  | 21 ++++++--
+ ggml/src/ggml-cuda/dsv4-hc.cuh |  5 +-
+ ggml/src/ggml-cuda/fattn.cu    |  6 ++-
+ ggml/src/ggml-cuda/fusion.cu   | 88 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 113 insertions(+), 7 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/dsv4-hc.cu b/ggml/src/ggml-cuda/dsv4-hc.cu
+index 20b79e5..be3c563 100644
+--- a/ggml/src/ggml-cuda/dsv4-hc.cu
++++ b/ggml/src/ggml-cuda/dsv4-hc.cu
+@@ -429,6 +429,7 @@ void ggml_cuda_op_dsv4_hc_post(ggml_backend_cuda_context & ctx, ggml_tensor * ds
+ template <int block_size>
+ static __global__ void dsv4_hc_post_rms_norm_mul_f32(
+         const float * __restrict__ x,
++        const float * __restrict__ x2,
+         const float *              residual,
+         const float * __restrict__ post,
+         const float * __restrict__ mul_w,
+@@ -437,6 +438,7 @@ static __global__ void dsv4_hc_post_rms_norm_mul_f32(
+         const int ncols,
+         const int hc,
+         const int64_t sx1,
++        const int64_t sx2_1,
+         const int64_t sr1,
+         const int64_t sr2,
+         const int64_t sp0,
+@@ -465,7 +467,14 @@ static __global__ void dsv4_hc_post_rms_norm_mul_f32(
+     float4 sum4 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+     float  tmp  = 0.0f;
+     if (tid < ncols4) {
+-        const float4 x4 = ((const float4 *) (x + it * sx1))[tid];
++        float4 x4 = ((const float4 *) (x + it * sx1))[tid];
++        if (x2 != nullptr) {
++            const float4 x2_4 = ((const float4 *) (x2 + it * sx2_1))[tid];
++            x4.x += x2_4.x;
++            x4.y += x2_4.y;
++            x4.z += x2_4.z;
++            x4.w += x2_4.w;
++        }
+         const float4 r4 = ((const float4 *) (residual + idst * sr1 + it * sr2))[tid];
+         sum4 = make_float4(x4.x * p + r4.x, x4.y * p + r4.y, x4.z * p + r4.z, x4.w * p + r4.w);
+         ((float4 *) (post_dst + idst * sd1 + it * sd2))[tid] = sum4;
+@@ -490,8 +499,10 @@ static __global__ void dsv4_hc_post_rms_norm_mul_f32(
+ 
+ void ggml_cuda_op_dsv4_hc_post_rms_norm_mul(ggml_backend_cuda_context & ctx,
+         ggml_tensor * post_dst, const ggml_tensor * gate_scale_in, const ggml_tensor * gate_scale_out,
+-        const ggml_tensor * rms_norm_node, ggml_tensor * mul_node) {
+-    const ggml_tensor * x        = post_dst->src[0];
++        const ggml_tensor * rms_norm_node, ggml_tensor * mul_node,
++        const ggml_tensor * add_src0, const ggml_tensor * add_src1) {
++    const ggml_tensor * x        = add_src0 != nullptr ? add_src0 : post_dst->src[0];
++    const ggml_tensor * x2       = add_src1;
+     const ggml_tensor * residual = post_dst->src[1];
+     const ggml_tensor * post     = gate_scale_in != nullptr ? gate_scale_in->src[0] : gate_scale_out->src[0]->src[0];
+     const ggml_tensor * mul_w    = (mul_node->src[0] == rms_norm_node) ? mul_node->src[1] : mul_node->src[0];
+@@ -521,11 +532,13 @@ void ggml_cuda_op_dsv4_hc_post_rms_norm_mul(ggml_backend_cuda_context & ctx,
+     const ggml_cuda_kernel_launch_params lp(grid_dims, block_dims, nbytes_shared, ctx.stream());
+ 
+     ggml_cuda_kernel_launch(dsv4_hc_post_rms_norm_mul_f32<1024>, lp,
+-            (const float *) x->data, (const float *) residual->data,
++            (const float *) x->data, x2 != nullptr ? (const float *) x2->data : nullptr,
++            (const float *) residual->data,
+             (const float *) post->data, (const float *) mul_w->data,
+             (float *) post_dst->data, (float *) mul_node->data,
+             ncols, hc,
+             (int64_t) (x->nb[1] / sizeof(float)),
++            x2 != nullptr ? (int64_t) (x2->nb[1] / sizeof(float)) : (int64_t) 0,
+             (int64_t) (residual->nb[1] / sizeof(float)), (int64_t) (residual->nb[2] / sizeof(float)),
+             (int64_t) (post->nb[0] / sizeof(float)),     (int64_t) (post->nb[1] / sizeof(float)),
+             (int64_t) (post_dst->nb[1] / sizeof(float)), (int64_t) (post_dst->nb[2] / sizeof(float)),
+diff --git a/ggml/src/ggml-cuda/dsv4-hc.cuh b/ggml/src/ggml-cuda/dsv4-hc.cuh
+index f91410e..7a826af 100644
+--- a/ggml/src/ggml-cuda/dsv4-hc.cuh
++++ b/ggml/src/ggml-cuda/dsv4-hc.cuh
+@@ -6,10 +6,11 @@ void ggml_cuda_op_dsv4_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+ // gate_scale_in/gate_scale_out: the SCALE nodes of a fused [SCALE ->] SIGMOID -> SCALE chain feeding src[2]
+ void ggml_cuda_op_dsv4_hc_post(ggml_backend_cuda_context & ctx, ggml_tensor * dst,
+         const ggml_tensor * gate_scale_in = nullptr, const ggml_tensor * gate_scale_out = nullptr);
+-// fused [SCALE ->] SIGMOID -> SCALE -> DSV4_HC_POST -> RMS_NORM -> MUL (writes both post_dst and mul_dst, seeds q8_1_cache for mul_dst)
++// fused [ADD(x, x2) ->] [SCALE ->] SIGMOID -> SCALE -> DSV4_HC_POST -> RMS_NORM -> MUL (writes both post_dst and mul_dst, seeds q8_1_cache for mul_dst)
+ void ggml_cuda_op_dsv4_hc_post_rms_norm_mul(ggml_backend_cuda_context & ctx,
+         ggml_tensor * post_dst, const ggml_tensor * gate_scale_in, const ggml_tensor * gate_scale_out,
+-        const ggml_tensor * rms_norm_node, ggml_tensor * mul_node);
++        const ggml_tensor * rms_norm_node, ggml_tensor * mul_node,
++        const ggml_tensor * add_src0 = nullptr, const ggml_tensor * add_src1 = nullptr);
+ // fused MUL(x, scale_in) -> ADD(base) -> SIGMOID -> SCALE, dst is the SCALE node
+ void ggml_cuda_op_dsv4_hc_weights(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * scale_in,
+         const ggml_tensor * base, ggml_tensor * dst);
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 1c91700..d63b674 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -782,9 +782,13 @@ static bool ggml_cuda_flash_attn_ext_mma_f16_supports_direct_kv(int device, cons
+     if (!amd_wmma_available(cc)) {
+         return false;
+     }
++    const ggml_tensor * Q = dst->src[0];
+     const ggml_tensor * K = dst->src[1];
+     const ggml_tensor * V = dst->src[2];
+-    if (K->ne[1] < 32768) {
++    // For decode (Q->ne[1] <= 32), K/V is read once per query tile so direct Q4_0/Q8_0 avoids full-cache
++    // dequantize_block_q*_f16 launches starting at K >= 1024; for large-batch prefill (Q->ne[1] > 32),
++    // keep the F16 dequant path below 32768 where K/V is reused across many query tiles.
++    if (K->ne[1] < 32768 && (Q->ne[1] > 32 || K->ne[1] < 1024)) {
+         return false;
+     }
+     const bool head_ok = (K->ne[0] == 256 && V->ne[0] == 256) || (K->ne[0] == 128 && V->ne[0] == 128);
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index ebb01d3..e16fbe9 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -3576,6 +3576,94 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+         }
+     }
+ 
++    // Fused ADD -> SCALE -> SIGMOID -> SCALE -> DSV4_HC_POST -> RMS_NORM -> MUL (qwen4exp MoE+shexp add -> hc_combine -> next hc_mix norm)
++    if (node->op == GGML_OP_ADD) {
++        auto next_compute = [&](int start) -> int {
++            for (int k = start; k < cgraph->n_nodes; ++k) {
++                if (!ggml_cuda_is_view_or_noop(cgraph->nodes[k])) {
++                    return k;
++                }
++            }
++            return -1;
++        };
++        const int i1 = next_compute(i + 1);
++        const int i2 = i1 >= 0 ? next_compute(i1 + 1) : -1;
++        const int i3 = i2 >= 0 ? next_compute(i2 + 1) : -1;
++        const int i4 = i3 >= 0 ? next_compute(i3 + 1) : -1;
++        const int i5 = i4 >= 0 ? next_compute(i4 + 1) : -1;
++        const int i6 = i5 >= 0 ? next_compute(i5 + 1) : -1;
++        if (i6 >= 0 &&
++            cgraph->nodes[i1]->op == GGML_OP_SCALE &&
++            cgraph->nodes[i2]->op == GGML_OP_UNARY &&
++            cgraph->nodes[i3]->op == GGML_OP_SCALE &&
++            cgraph->nodes[i4]->op == GGML_OP_DSV4_HC_POST &&
++            cgraph->nodes[i5]->op == GGML_OP_RMS_NORM &&
++            cgraph->nodes[i6]->op == GGML_OP_MUL) {
++            const ggml_tensor * add_node  = node;
++            const ggml_tensor * scale_in  = cgraph->nodes[i1];
++            const ggml_tensor * sigmoid   = cgraph->nodes[i2];
++            const ggml_tensor * scale_out = cgraph->nodes[i3];
++            ggml_tensor       * post_dst  = cgraph->nodes[i4];
++            const ggml_tensor * rn        = cgraph->nodes[i5];
++            ggml_tensor       * mul_node  = cgraph->nodes[i6];
++            if (post_dst->src[0] == add_node &&
++                ggml_get_unary_op(sigmoid) == GGML_UNARY_OP_SIGMOID &&
++                sigmoid->src[0] == scale_in &&
++                scale_out->src[0] == sigmoid &&
++                post_dst->src[2] == scale_out &&
++                post_dst->src[3] == nullptr &&
++                rn->src[0] == post_dst &&
++                (mul_node->src[0] == rn || mul_node->src[1] == rn) &&
++                ggml_get_op_params_f32(scale_in, 1) == 0.0f &&
++                ggml_get_op_params_f32(scale_out, 1) == 0.0f &&
++                add_node->type == GGML_TYPE_F32 &&
++                add_node->src[0]->type == GGML_TYPE_F32 &&
++                add_node->src[1]->type == GGML_TYPE_F32 &&
++                scale_in->src[0]->type == GGML_TYPE_F32 &&
++                post_dst->type == GGML_TYPE_F32 &&
++                post_dst->src[1]->type == GGML_TYPE_F32 &&
++                rn->type == GGML_TYPE_F32 &&
++                mul_node->type == GGML_TYPE_F32) {
++                const ggml_tensor * x0_t  = add_node->src[0];
++                const ggml_tensor * x1_t  = add_node->src[1];
++                const ggml_tensor * res_t = post_dst->src[1];
++                const ggml_tensor * mul_w = (mul_node->src[0] == rn) ? mul_node->src[1] : mul_node->src[0];
++                const int64_t ncols = add_node->ne[0];
++                const int64_t hc    = res_t->ne[1];
++                const int64_t nt    = add_node->ne[1];
++                if (mul_w->type == GGML_TYPE_F32 &&
++                    ggml_are_same_shape(x0_t, add_node) && ggml_are_same_shape(x1_t, add_node) &&
++                    add_node->ne[2] == 1 && add_node->ne[3] == 1 &&
++                    ncols % 4 == 0 && ncols / 4 > 512 && ncols / 4 <= 1024 &&
++                    post_dst->ne[0] == ncols && post_dst->ne[1] == hc && post_dst->ne[2] == nt && post_dst->ne[3] == 1 &&
++                    ggml_are_same_shape(post_dst, mul_node) &&
++                    ggml_are_same_shape(scale_in->src[0], scale_out) &&
++                    mul_w->ne[0] == ncols && (mul_w->ne[1] == 1 || mul_w->ne[1] == hc) && mul_w->ne[2] == 1 && mul_w->ne[3] == 1 &&
++                    ggml_is_contiguous(mul_w) && ggml_is_contiguous(mul_node) &&
++                    x0_t->nb[0] == sizeof(float) && x1_t->nb[0] == sizeof(float) &&
++                    res_t->nb[0] == sizeof(float) && post_dst->nb[0] == sizeof(float) &&
++                    ggml_cuda_is_aligned(x0_t, 16) && ggml_cuda_is_aligned(x1_t, 16) &&
++                    ggml_cuda_is_aligned(res_t, 16) && ggml_cuda_is_aligned(post_dst, 16) &&
++                    ggml_cuda_is_aligned(mul_w, 16) && ggml_cuda_is_aligned(mul_node, 16)) {
++                    const int nodes_7[7] = { i, i1, i2, i3, i4, i5, i6 };
++                    const ggml_op ops_7[7] = { GGML_OP_ADD, GGML_OP_SCALE, GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST, GGML_OP_RMS_NORM, GGML_OP_MUL };
++                    const int outs_2[2] = { i4, i6 };
++                    const ggml_tensor * may_alias = nullptr;
++                    if (ggml_is_contiguous(res_t) &&
++                        (mul_node->data == res_t->data || (post_dst->data == res_t->data && ggml_is_contiguous(post_dst)))) {
++                        may_alias = res_t;
++                    }
++                    if (ggml_can_fuse_subgraph_ext(cgraph, nodes_7, 7, ops_7, outs_2, 2) &&
++                        ggml_cuda_check_fusion_memory_ranges(cgraph, i, i6 - i + 1, outs_2, 2, may_alias) &&
++                        !ggml_cuda_tensors_overlap(post_dst, mul_node)) {
++                        ggml_cuda_op_dsv4_hc_post_rms_norm_mul(*cuda_ctx, post_dst, scale_in, scale_out, rn, mul_node, x0_t, x1_t);
++                        return i6 - i;
++                    }
++                }
++            }
++        }
++    }
++
+     // Fused SCALE -> SIGMOID -> SCALE -> DSV4_HC_POST -> RMS_NORM -> MUL (qwen4exp hc_combine -> next hc_mix norm)
+     // Allows intervening metadata-only VIEW/RESHAPE no-op nodes (e.g. w_norm reshape).
+     if (node->op == GGML_OP_SCALE) {
+-- 
+2.53.0
+

@@ -1,0 +1,18 @@
+{
+  "label": "q2_1_v3_speed64k_d4",
+  "load_s": 28.21,
+  "runs": [
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1550.14,
+      "predicted_n": 256,
+      "decode_tps": 88.21,
+      "draft_n": 300,
+      "draft_accepted": 179,
+      "rss_mib": 31387.0,
+      "vram_mib": 32146.8,
+      "output_sha256": "36e078281bb5e310",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    }
+  ]
+}

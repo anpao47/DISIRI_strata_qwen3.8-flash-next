@@ -1,0 +1,241 @@
+================================================================================
+ROCPROFV3 ANALYSIS: speed-64k dmax=4 (683abe4, warm=0,47,2,1, q4_0 head, dwin=4096, gargmax=1)
+CSV: /home/asens/.gemini/antigravity/brain/3665cb77-1381-44bf-8fef-b2a86ed5c5a4/scratch/q0_traces/q0_speed64k_d4/q0_speed64k_d4_kernel_trace.csv
+================================================================================
+Total kernel dispatches in trace: 241421
+Total gated_delta_net dispatches: 3816 (106 passes; 77 tail decode passes)
+Steady-state decode cycles analyzed: 74 / 77
+  Full cycle wall time  : med=  41.80 ms, mean=  41.69 ms, min=  36.55 ms
+
+Per-Cycle Time Budget (avg over 74 cycles, sum=41.69 ms, dispatches=2209.3/cycle):
+  GPU active kernel time  :  24.89 ms ( 59.7%)
+  Inter-kernel gap <35us  :   8.11 ms ( 19.5%)
+  Stall/sync gap >=35us   :   8.69 ms ( 20.8%)
+
+Top 40 GPU Kernels per cycle (sorted by Act_us + SGap_us):
+  Kernel                                                                 Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  mul_mat_vec_q<(ggml_type)14, 5, false, false, false>                 119.0   4473.5   37.60    358.5      0.0
+  mul_mat_vec_q<(ggml_type)8, 5, false, false, false>                  238.0   3080.2   12.94    720.3      0.0
+  mul_mat_vec_q_moe<(ggml_type)18, 2, false, false>                     29.0   2320.6   80.02    184.7      0.0
+  mul_mat_vec_q_moe<(ggml_type)6, 2, false, false>                      33.0   2089.3   63.31    114.6      0.0
+  mul_mat_vec_q_moe<(ggml_type)23, 2, false, false>                     18.0   1356.2   75.34    117.5      0.0
+  __amd_rocclr_copyBuffer                                               91.7    221.2    2.41   1139.2   2925.9
+  mul_mat_vec_q<(ggml_type)14, 1, false, false, false>                   7.9   1304.6  165.02     23.8      0.0
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, (ggml_type)1  12.0    975.4   81.29     37.4      0.0
+  mul_mat_vec_f_pair_kernel<5, 256>                                     84.0    732.5    8.72    259.7      0.0
+  mul_mat_vec_q<(ggml_type)8, 1, false, false, false>                   47.4    815.9   17.22    143.2      0.0
+  mul_mat_vec_q_moe<(ggml_type)20, 2, false, false>                     16.0    749.6   46.85     54.6      0.0
+  mul_mat_vec_q<(ggml_type)14, 5, true, false, false>                   47.0    639.3   13.60    159.2      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>                36.0    594.9   16.52    108.1      0.0
+  mul_mat_vec_q<(ggml_type)8, 5, true, false, false>                    49.0    517.2   10.56    168.8      0.0
+  mul_mat_vec_f_splitk_f32_kernel<5, 16, 64>                            96.0    388.3    4.04    291.6      0.0
+  topk_moe_cuda<512, false>                                             51.9    505.1    9.72    163.6      0.0
+  moe_weighted_reduction_f32                                            51.9    194.7    3.75    413.3   5747.6
+  dsv4_hc_pre<true, float>                                             108.8    244.7    2.25    329.3      0.0
+  dsv4_hc_post_rms_norm_mul_f32<1024>                                   97.6    218.1    2.23    296.4      0.0
+  scale_silu_f32_kernel                                                109.8    162.6    1.48    334.3      0.0
+  mul_mat_vec_q<(ggml_type)20, 1, false, false, false>                   7.9    367.5   46.57     23.6      0.0
+  dequantize_block_q8_0_f16<false, false>                               24.0    292.4   12.18     74.1      0.0
+  mul_mat_vec_q_moe<(ggml_type)22, 2, false, false>                      5.0    295.0   59.00     26.9      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                       55.9    107.2    1.92    190.2      0.0
+  quantize_q8_1<float>                                                  58.9     85.4    1.45    195.8      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                        36.0    152.4    4.23    110.9      0.0
+  mul_mat_f<__hip_bfloat162, 32, 5, 7>                                  24.0    174.8    7.28     73.8      0.0
+  top_k_radix_histogram<256, 8>                                         48.0     82.6    1.72    143.6      0.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quant  48.0     79.6    1.66    145.1      0.0
+  top_k_radix_select<256, 8>                                            48.0     74.6    1.55    143.7      0.0
+  k_bin_bcast<&(op_add(float, float)), float, float, float, float cons  45.9     72.5    1.58    139.3      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                         36.0     99.2    2.76    108.3      0.0
+  rms_norm_mul_sigmoid_f32<32>                                          36.0     74.3    2.06    110.4      0.0
+  k_get_rows_multi_copy<HIP_vector_type<int, 4u> >                      36.0     64.2    1.78    112.3      0.0
+  flash_attn_ext_vec<256, 1, (ggml_type)1, (ggml_type)1, false, false,   3.9    143.3   36.32     11.9      0.0
+  lightning_indexer_kernel_vec_mb<8, 64, 128l, 4l, (ggml_type)8, 8>     12.0     87.1    7.26     37.1      0.0
+  argmax_f32                                                             3.9    108.6   27.52     12.4      0.0
+  flash_attn_stream_k_fixup_general<256, 8, 4>                          12.0     81.9    6.82     37.6      0.0
+  mul_mat_vec_q_moe<(ggml_type)42, 2, false, false>                      3.0    109.1   36.36     10.3      0.0
+  fwht_cuda<256, float>                                                 24.0     32.8    1.37     73.0      0.0
+
+================================================================================
+GGML_SCHED_PROFILE & BUFFERS: q0_speed64k_d4
+================================================================================
+0.04.706.128 I load_tensors:        ROCm0 model buffer size = 25886.25 MiB
+0.29.963.874 I llama_kv_cache:      ROCm0 KV buffer size =   816.00 MiB
+0.29.970.405 I llama_kv_cache:      ROCm0 KV buffer size =   204.00 MiB
+0.30.031.560 I sched_reserve:      ROCm0 compute buffer size =  1097.07 MiB
+0.30.337.116 I load_tensors:        ROCm0 model buffer size =  1447.04 MiB
+0.30.932.879 I llama_kv_cache:      ROCm0 KV buffer size =   128.00 MiB
+0.30.933.460 I llama_kv_cache:      ROCm0 KV buffer size =    32.00 MiB
+0.30.938.530 I sched_reserve:      ROCm0 compute buffer size =    42.51 MiB
+0.30.940.566 I sched_reserve:      ROCm0 compute buffer size =    42.51 MiB
+0.31.106.271 I sched_reserve:      ROCm0 compute buffer size =  1097.07 MiB
+0.33.638.937 I slot print_timing: id  0 | task 0 |    graphs reused =         19
+0.33.638.938 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+0.33.638.942 I slot print_timing: id  0 | task 0 | draft acceptance = 0.48235 (   41 accepted /    85 generated), mean len =  2.86
+0.39.168.921 I GGML_SCHED_PROFILE (graphs=50, splits=6962, gpu=4691, cpu=2271): nonweight_copy=5699.5ms, host_read_sync=0 (0.0ms), prefetch=1980/3960, weight_copy=5.8ms, gpu_submit=1350.4ms, cpu_compute=573.7ms
+0.41.224.531 I GGML_SCHED_PROFILE (graphs=100, splits=14162, gpu=9391, cpu=4771): nonweight_copy=6714.7ms, host_read_sync=0 (0.0ms), prefetch=4180/8360, weight_copy=6.0ms, gpu_submit=1424.7ms, cpu_compute=1119.9ms
+0.41.471.730 I slot print_timing: id  0 | task 25 |    graphs reused =         92
+0.41.471.730 I slot print_timing: id  0 | task 25 |   graph reallocs =          6    /     0        (same size) / (changed size)
+0.41.471.734 I slot print_timing: id  0 | task 25 | draft acceptance = 0.59667 (  179 accepted /   300 generated), mean len =  3.39
+
+================================================================================
+ROCPROFV3 ANALYSIS: speed-64k admax=1[2..6] (683abe4, warm=0,47,2,1, q4_0 head, dwin=4096, gargmax=1)
+CSV: /home/asens/.gemini/antigravity/brain/3665cb77-1381-44bf-8fef-b2a86ed5c5a4/scratch/q0_traces/q0_speed64k_admax/q0_speed64k_admax_kernel_trace.csv
+================================================================================
+Total kernel dispatches in trace: 242253
+Total gated_delta_net dispatches: 3672 (102 passes; 73 tail decode passes)
+Steady-state decode cycles analyzed: 70 / 73
+  Full cycle wall time  : med=  43.78 ms, mean=  45.48 ms, min=  38.21 ms
+
+Per-Cycle Time Budget (avg over 70 cycles, sum=45.48 ms, dispatches=2347.4/cycle):
+  GPU active kernel time  :  26.74 ms ( 58.8%)
+  Inter-kernel gap <35us  :   8.41 ms ( 18.5%)
+  Stall/sync gap >=35us   :  10.33 ms ( 22.7%)
+
+Top 40 GPU Kernels per cycle (sorted by Act_us + SGap_us):
+  Kernel                                                                 Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  mul_mat_vec_q<(ggml_type)14, 5, false, false, false>                  79.9   3020.6   37.81    241.7      0.0
+  mul_mat_vec_q_moe<(ggml_type)18, 2, false, false>                     29.0   2574.7   88.78    186.2      0.0
+  mul_mat_vec_q<(ggml_type)8, 5, false, false, false>                  159.8   2082.3   13.03    485.7      0.0
+  mul_mat_vec_q_moe<(ggml_type)6, 2, false, false>                      33.0   2316.9   70.21    115.3      0.0
+  mul_mat_q_few_wmma<(ggml_type)14, true>                               70.0   1867.5   26.68    222.8     53.8
+  mul_mat_vec_q_moe<(ggml_type)23, 2, false, false>                     18.0   1486.2   82.57    118.2      0.0
+  mul_mat_vec_q<(ggml_type)14, 1, false, false, false>                   9.2   1522.0  165.17     27.7      0.0
+  mul_mat_vec_q<(ggml_type)8, 7, false, false, false>                   94.6   1248.7   13.20    291.4      0.0
+  __amd_rocclr_copyBuffer                                               96.2    235.0    2.44   1165.7   3435.0
+  mul_mat_vec_q<(ggml_type)8, 1, false, false, false>                   55.2    950.5   17.21    166.5      0.0
+  flash_attn_ext_f16<256, 256, 8, 4, false, false, false, (ggml_type)1  12.0    985.7   82.14     37.5      0.0
+  mul_mat_vec_q_moe<(ggml_type)20, 2, false, false>                     16.0    830.2   51.89     54.6      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>                36.0    633.6   17.60    108.6      0.0
+  topk_moe_cuda<512, false>                                             52.6    511.8    9.73    167.1      0.0
+  mul_mat_vec_f_pair_kernel<5, 256>                                     56.4    497.4    8.82    175.3      0.0
+  dsv4_hc_pre<true, float>                                             110.8    253.6    2.29    336.1      0.0
+  mul_mat_vec_q<(ggml_type)14, 5, true, false, false>                   31.6    433.0   13.72    107.4      0.0
+  dsv4_hc_post_rms_norm_mul_f32<1024>                                   98.6    225.2    2.28    300.6      0.0
+  scale_silu_f32_kernel                                                111.8    170.0    1.52    342.5      0.0
+  mul_mat_vec_q<(ggml_type)8, 5, true, false, false>                    32.9    349.7   10.63    113.9      0.0
+  mul_mat_vec_f_splitk_f32_kernel<5, 16, 64>                            64.5    264.9    4.11    197.6      0.0
+  mul_mat_vec_q<(ggml_type)20, 1, false, false, false>                   9.2    428.4   46.57     27.4      0.0
+  moe_weighted_reduction_f32                                            52.6    200.2    3.81    234.5   6756.5
+  unary_gated_op_kernel<&(op_silu(float)), float>                       72.4    144.1    1.99    244.0      0.0
+  dequantize_block_q8_0_f16<false, false>                               24.0    293.4   12.22     74.2      0.0
+  mul_mat_vec_q_moe<(ggml_type)22, 2, false, false>                      5.0    327.5   65.49     27.1      0.0
+  mul_mat_vec_f_pair_kernel<7, 256>                                     27.6    261.0    9.46     85.1      0.0
+  quantize_mmq_few_q8_1<float, (mmq_q8_1_ds_layout)0, true, false>      70.0     93.2    1.33    223.5      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                        36.0    162.1    4.50    111.3      0.0
+  mul_mat_vec_f_splitk_f32_kernel<7, 16, 64>                            31.5    133.5    4.23    100.4      0.0
+  _ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quant  48.0     81.3    1.69    145.9      0.0
+  top_k_radix_histogram<256, 8>                                         48.0     82.6    1.72    143.9      0.0
+  top_k_radix_select<256, 8>                                            48.0     74.2    1.55    144.1      0.0
+  k_bin_bcast<&(op_add(float, float)), float, float, float, float cons  46.6     74.4    1.60    141.6      0.0
+  quantize_q8_1<float>                                                  44.1     64.5    1.46    145.7      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                         36.0    100.4    2.79    108.7      0.0
+  rms_norm_mul_sigmoid_f32<32>                                          36.0     76.1    2.11    111.2      0.0
+  k_get_rows_multi_copy<HIP_vector_type<int, 4u> >                      36.0     68.5    1.90    112.9      0.0
+  flash_attn_ext_vec<256, 1, (ggml_type)1, (ggml_type)1, false, false,   4.6    167.1   36.32     13.9      0.0
+  mul_mat_f<__hip_bfloat162, 32, 5, 7>                                  16.1    118.6    7.36     49.9      0.0
+
+================================================================================
+GGML_SCHED_PROFILE & BUFFERS: q0_speed64k_admax
+================================================================================
+0.03.454.219 I load_tensors:        ROCm0 model buffer size = 25886.25 MiB
+0.27.412.779 I llama_kv_cache:      ROCm0 KV buffer size =   816.00 MiB
+0.27.414.927 I llama_kv_cache:      ROCm0 KV buffer size =   204.00 MiB
+0.27.455.375 I sched_reserve:      ROCm0 compute buffer size =  1097.07 MiB
+0.27.739.067 I load_tensors:        ROCm0 model buffer size =  1447.04 MiB
+0.28.620.621 I llama_kv_cache:      ROCm0 KV buffer size =   128.00 MiB
+0.28.620.965 I llama_kv_cache:      ROCm0 KV buffer size =    32.00 MiB
+0.28.625.084 I sched_reserve:      ROCm0 compute buffer size =    42.51 MiB
+0.28.626.515 I sched_reserve:      ROCm0 compute buffer size =    42.51 MiB
+0.28.832.941 I sched_reserve:      ROCm0 compute buffer size =  1097.07 MiB
+0.31.346.997 I slot print_timing: id  0 | task 0 |    graphs reused =         19
+0.31.346.998 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+0.31.347.003 I slot print_timing: id  0 | task 0 | draft acceptance = 0.48235 (   41 accepted /    85 generated), mean len =  2.86
+0.36.886.045 I GGML_SCHED_PROFILE (graphs=50, splits=6962, gpu=4691, cpu=2271): nonweight_copy=5717.9ms, host_read_sync=0 (0.0ms), prefetch=1980/3960, weight_copy=6.5ms, gpu_submit=1324.6ms, cpu_compute=580.6ms
+0.39.204.992 I GGML_SCHED_PROFILE (graphs=100, splits=14254, gpu=9437, cpu=4817): nonweight_copy=6770.2ms, host_read_sync=0 (0.0ms), prefetch=4180/8360, weight_copy=6.6ms, gpu_submit=1443.4ms, cpu_compute=1233.7ms
+0.39.285.240 I slot print_timing: id  0 | task 25 |    graphs reused =         86
+0.39.285.240 I slot print_timing: id  0 | task 25 |   graph reallocs =          7    /     0        (same size) / (changed size)
+0.39.285.245 I slot print_timing: id  0 | task 25 | draft acceptance = 0.55455 (  183 accepted /   330 generated), mean len =  3.58
+
+================================================================================
+ROCPROFV3 ANALYSIS: ctx-256k @ 216K (683abe4, q4_0/q4_0, warm=0:288, dmax=4+q4_0, dwin=4096, gargmax=1)
+CSV: /home/asens/.gemini/antigravity/brain/3665cb77-1381-44bf-8fef-b2a86ed5c5a4/scratch/q0_traces/q0_ctx256k_216k/q0_ctx256k_216k_kernel_trace.csv
+================================================================================
+Total kernel dispatches in trace: 1105468
+Total gated_delta_net dispatches: 11304 (314 passes; 79 tail decode passes)
+Steady-state decode cycles analyzed: 76 / 79
+  Full cycle wall time  : med=  42.97 ms, mean=  43.98 ms, min=  39.90 ms
+
+Per-Cycle Time Budget (avg over 76 cycles, sum=43.98 ms, dispatches=2228.2/cycle):
+  GPU active kernel time  :  26.52 ms ( 60.3%)
+  Inter-kernel gap <35us  :   8.13 ms ( 18.5%)
+  Stall/sync gap >=35us   :   9.33 ms ( 21.2%)
+
+Top 40 GPU Kernels per cycle (sorted by Act_us + SGap_us):
+  Kernel                                                                 Cnt   Act_us  Avg_us  SGap_us  BGap_us
+  mul_mat_vec_q<(ggml_type)14, 5, false, false, false>                 119.0   4563.5   38.35    360.4      0.0
+  mul_mat_vec_q<(ggml_type)8, 5, false, false, false>                  238.0   3099.3   13.02    724.5      0.0
+  mul_mat_vec_q_moe<(ggml_type)18, 2, false, false>                     29.0   2377.6   81.99    197.1      7.7
+  mul_mat_vec_q_moe<(ggml_type)6, 2, false, false>                      33.0   2141.7   64.90    115.3      0.0
+  mul_mat_vec_q_moe<(ggml_type)23, 2, false, false>                     17.0   1360.5   80.03    118.6      5.5
+  __amd_rocclr_copyBuffer                                               94.9    244.0    2.57   1199.9   3360.1
+  mul_mat_vec_q<(ggml_type)14, 1, false, false, false>                   8.0   1326.5  166.35     24.1      0.0
+  flash_attn_tile<256, 256, 4, 4, false, false, (ggml_type)2, (ggml_ty  12.0   1159.0   96.59     38.2      0.0
+  mul_mat_vec_f_pair_kernel<5, 256>                                     84.0    734.3    8.74    253.9      0.0
+  mul_mat_vec_q<(ggml_type)8, 1, false, false, false>                   47.8    832.0   17.39    142.6      0.0
+  mul_mat_vec_q<(ggml_type)14, 5, true, false, false>                   47.0    643.8   13.70    157.5      0.0
+  lightning_indexer_kernel_vec_mb<8, 64, 128l, 4l, (ggml_type)2, 8>     12.0    750.3   62.52     37.3      0.0
+  mul_mat_vec_q_moe<(ggml_type)20, 2, false, false>                     14.0    723.5   51.68     47.7      0.0
+  gated_delta_net_cuda<128, false, false, true, 4, true>                36.0    601.9   16.72    108.6      0.0
+  mul_mat_vec_q<(ggml_type)8, 5, true, false, false>                    49.0    520.0   10.61    167.9      0.0
+  mul_mat_vec_f_splitk_f32_kernel<5, 16, 64>                            96.0    391.9    4.08    295.4      0.0
+  topk_moe_cuda<512, false>                                             52.0    512.3    9.85    164.5      0.0
+  top_k_radix_select<256, 8>                                            48.0    477.7    9.95    146.3      0.0
+  dsv4_hc_pre<true, float>                                             109.0    242.0    2.22    331.2      0.0
+  dsv4_hc_post_rms_norm_mul_f32<1024>                                   98.0    213.3    2.18    299.1      0.0
+  scale_silu_f32_kernel                                                110.0    161.5    1.47    335.9      0.0
+  moe_weighted_reduction_f32                                            52.0    197.5    3.80    281.8   5944.9
+  mul_mat_vec_q<(ggml_type)20, 1, false, false, false>                   8.0    373.9   46.89     23.9      0.0
+  _ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quant  58.0    149.3    2.58    177.7      0.0
+  top_k_radix_histogram<256, 8>                                         48.0    161.8    3.37    146.8      0.0
+  unary_gated_op_kernel<&(op_silu(float)), float>                       53.0    103.4    1.95    180.5      0.0
+  quantize_q8_1<float>                                                  58.0     84.6    1.46    192.3      0.0
+  ssm_conv_state_f32<128ul, 4ul>                                        36.0    153.4    4.26    111.7      0.0
+  mul_mat_vec_q_moe<(ggml_type)22, 2, false, false>                      3.0    233.0   77.68     21.0      0.0
+  mul_mat_f<__hip_bfloat162, 32, 5, 7>                                  24.0    175.8    7.33     74.2      0.0
+  rms_norm_mul_rope_f32<64, false, float, true>                         37.0    108.0    2.92    112.1      0.0
+  k_bin_bcast<&(op_add(float, float)), float, float, float, float cons  47.0     74.9    1.59    143.1      0.0
+  flash_attn_ext_vec<256, 1, (ggml_type)2, (ggml_type)2, false, false,   4.0    175.8   44.09     12.5      0.0
+  rms_norm_mul_sigmoid_f32<32>                                          36.0     74.5    2.07    110.9      0.0
+  k_get_rows_multi_copy<HIP_vector_type<int, 4u> >                      36.0     63.8    1.77    112.9      0.0
+  flash_attn_mask_to_sparse_scatter<4, true, 16>                        12.0    125.9   10.50     37.5      0.0
+  flash_attn_mask_to_sparse_count<4, true, 16>                          12.0    118.0    9.83     38.1      0.0
+  fwht_cuda<256, float>                                                 33.0     45.1    1.37    100.3      0.0
+  fwht_cuda<64, float>                                                  33.0     39.9    1.21    102.0      0.0
+  argmax_f32                                                             4.0    110.4   27.70     12.5      0.0
+
+================================================================================
+GGML_SCHED_PROFILE & BUFFERS: q0_ctx256k_216k
+================================================================================
+0.03.670.907 I load_tensors:        ROCm0 model buffer size = 23180.56 MiB
+0.28.379.149 I llama_kv_cache:      ROCm0 KV buffer size =  1728.00 MiB
+0.28.383.291 I llama_kv_cache:      ROCm0 KV buffer size =   432.00 MiB
+0.28.423.661 I sched_reserve:      ROCm0 compute buffer size =  1247.03 MiB
+0.28.710.607 I load_tensors:        ROCm0 model buffer size =  1447.04 MiB
+0.29.302.817 I llama_kv_cache:      ROCm0 KV buffer size =   144.00 MiB
+0.29.304.749 I llama_kv_cache:      ROCm0 KV buffer size =    36.00 MiB
+0.29.307.953 I sched_reserve:      ROCm0 compute buffer size =    10.63 MiB
+0.29.309.905 I sched_reserve:      ROCm0 compute buffer size =    10.63 MiB
+0.29.443.368 I sched_reserve:      ROCm0 compute buffer size =  1247.03 MiB
+0.31.968.810 I slot print_timing: id  0 | task 0 |    graphs reused =         18
+0.31.968.810 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+0.31.968.814 I slot print_timing: id  0 | task 0 | draft acceptance = 0.50602 (   42 accepted /    83 generated), mean len =  3.00
+0.56.039.707 I GGML_SCHED_PROFILE (graphs=50, splits=6992, gpu=5344, cpu=1648): nonweight_copy=24104.7ms, host_read_sync=0 (0.0ms), prefetch=1104/2208, weight_copy=16.7ms, gpu_submit=1651.6ms, cpu_compute=402.5ms
+1.45.052.130 I GGML_SCHED_PROFILE (graphs=100, splits=13492, gpu=10994, cpu=2498): nonweight_copy=69458.6ms, host_read_sync=33 (1993.6ms), prefetch=1104/2208, weight_copy=41.3ms, gpu_submit=2518.5ms, cpu_compute=523.4ms
+2.35.779.580 I GGML_SCHED_PROFILE (graphs=150, splits=19992, gpu=16644, cpu=3348): nonweight_copy=115435.6ms, host_read_sync=83 (5042.8ms), prefetch=1104/2208, weight_copy=65.4ms, gpu_submit=3376.0ms, cpu_compute=643.0ms
+3.28.413.962 I GGML_SCHED_PROFILE (graphs=200, splits=26492, gpu=22294, cpu=4198): nonweight_copy=163293.3ms, host_read_sync=133 (8120.3ms), prefetch=1104/2208, weight_copy=89.0ms, gpu_submit=4207.1ms, cpu_compute=753.8ms
+4.07.239.761 I GGML_SCHED_PROFILE (graphs=250, splits=33436, gpu=27806, cpu=5630): nonweight_copy=198257.6ms, host_read_sync=168 (10289.9ms), prefetch=1824/3648, weight_copy=106.1ms, gpu_submit=4894.8ms, cpu_compute=1029.8ms
+4.09.454.726 I GGML_SCHED_PROFILE (graphs=300, splits=41236, gpu=32906, cpu=8330): nonweight_copy=199377.8ms, host_read_sync=168 (10289.9ms), prefetch=4224/8448, weight_copy=106.3ms, gpu_submit=4979.5ms, cpu_compute=1639.1ms
+4.10.050.266 I slot print_timing: id  0 | task 24 |    graphs reused =         93
+4.10.050.267 I slot print_timing: id  0 | task 24 |   graph reallocs =        213    /     0        (same size) / (changed size)
+4.10.050.270 I slot print_timing: id  0 | task 24 | draft acceptance = 0.56913 (  177 accepted /   311 generated), mean len =  3.27
+

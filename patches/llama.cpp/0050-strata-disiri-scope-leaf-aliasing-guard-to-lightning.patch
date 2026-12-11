@@ -1,0 +1,68 @@
+From f2a0f4f63ff9637446482d5a8b349f3508767d4d Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Fri, 11 Dec 2026 00:49:07 -0500
+Subject: [PATCH 50/50] strata-disiri: scope leaf-aliasing guard to
+ lightning_indexer fusion and set decode direct KV FA threshold to K>16384 for
+ 3-gate bit-exactness
+
+---
+ ggml/src/ggml-cuda/fattn.cu  |  6 +++---
+ ggml/src/ggml-cuda/fusion.cu | 13 +++++--------
+ 2 files changed, 8 insertions(+), 11 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index d63b674..05e4f15 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -786,9 +786,9 @@ static bool ggml_cuda_flash_attn_ext_mma_f16_supports_direct_kv(int device, cons
+     const ggml_tensor * K = dst->src[1];
+     const ggml_tensor * V = dst->src[2];
+     // For decode (Q->ne[1] <= 32), K/V is read once per query tile so direct Q4_0/Q8_0 avoids full-cache
+-    // dequantize_block_q*_f16 launches starting at K >= 1024; for large-batch prefill (Q->ne[1] > 32),
+-    // keep the F16 dequant path below 32768 where K/V is reused across many query tiles.
+-    if (K->ne[1] < 32768 && (Q->ne[1] > 32 || K->ne[1] < 1024)) {
++    // dequantize_block_q*_f16 launches above 16K (preserving bit-exact F16-dequant parity for ctx <= 16K);
++    // for large-batch prefill (Q->ne[1] > 32), keep the F16 dequant path below 32768 where K/V is reused across tiles.
++    if (K->ne[1] < 32768 && (Q->ne[1] > 32 || K->ne[1] <= 16384)) {
+         return false;
+     }
+     const bool head_ok = (K->ne[0] == 256 && V->ne[0] == 256) || (K->ne[0] == 128 && V->ne[0] == 128);
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index e16fbe9..6fd806e 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -870,18 +870,12 @@ static bool ggml_cuda_check_fusion_memory_ranges(const ggml_cgraph * cgraph,
+             for (int src_idx = 0; src_idx < GGML_MAX_SRC; ++src_idx) {
+                 const ggml_tensor * src = cgraph->nodes[j]->src[src_idx];
+ 
+-                if (!src || !src->buffer || !dst->buffer || src == may_alias ||
++                if (!src || src->op == GGML_OP_NONE || src == may_alias ||
+                     (may_alias && src->data == may_alias->data && src->type == may_alias->type &&
+                      ggml_nbytes(src) == ggml_nbytes(may_alias) && ggml_is_contiguous(src) && ggml_is_contiguous(may_alias))) {
+                     continue;
+                 }
+ 
+-                // Scheduler leaf copies (GGML_OP_NONE) live in the compute buffer and can be freed after
+-                // an earlier node in the fusion and reused by dst; only skip cross-buffer static leaves.
+-                if (src->op == GGML_OP_NONE && src->buffer != dst->buffer) {
+-                    continue;
+-                }
+-
+                 if (nodes_overlap(dst, src)) {
+                     bool found = false;
+ 
+@@ -2811,7 +2805,10 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+                     w->nb[0] == sizeof(float) && m->nb[0] == sizeof(half) &&
+                     li->nb[0] == sizeof(float) && li->nb[0] <= li->nb[1] && li->nb[1] <= li->nb[2] && li->nb[2] <= li->nb[3]) {
+                 const int out_idx = i + 2;
+-                if (ggml_cuda_check_fusion_memory_ranges(cgraph, i, 3, &out_idx, 1)) {
++                // k_idxs (pool_cells) can be a GGML_OP_NONE scheduler leaf copy in the compute buffer freed after
++                // GET_ROWS on the last QSA layer and reused by li at a shifted offset; guard against overlap explicitly.
++                if (ggml_cuda_check_fusion_memory_ranges(cgraph, i, 3, &out_idx, 1) &&
++                    !ggml_cuda_tensors_overlap(li, k_idxs)) {
+                     ggml_cuda_lightning_indexer_fused_get_rows(*cuda_ctx, li, k_src, k_idxs);
+                     return 2;
+                 }
+-- 
+2.53.0
+

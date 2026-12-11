@@ -1,0 +1,819 @@
+From c876347ba0579d2f32bc1cd4bbdba66e7d60fe9f Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Thu, 10 Dec 2026 23:02:31 -0500
+Subject: [PATCH 45/50] strata-disiri: Q1 opt-in hybrid prompt-lookup + MTP
+ drafter (80.5% acc, 128 t/s code edit) and 8-byte argmax+margin confidence
+ early-stop
+
+---
+ common/common.h              |  13 +-
+ common/speculative.cpp       | 322 ++++++++++++++++++++++++++++++++++-
+ ggml/src/ggml-cpu/ops.cpp    |  30 ++++
+ ggml/src/ggml-cuda/argmax.cu |  95 ++++++++++-
+ include/llama.h              |   3 +
+ src/llama-context.cpp        |  67 +++++++-
+ src/llama-context.h          |  12 +-
+ src/models/qwen4exp.cpp      |  18 +-
+ 8 files changed, 547 insertions(+), 13 deletions(-)
+
+diff --git a/common/common.h b/common/common.h
+index 1c2b692..44b4624 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -430,7 +430,18 @@ struct common_params_speculative {
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
+         });
+ 
+-        return needs_rs_seq ? draft.n_max : 0u;
++        if (!needs_rs_seq) {
++            return 0u;
++        }
++        uint32_t n_rs = (uint32_t) draft.n_max;
++        if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM"); e && e[0] != '\0' && std::atoi(e) != 0) {
++            int hmax = 8;
++            if (const char * em = std::getenv("LLAMA_MTP_HYBRID_NGRAM_MAX"); em && em[0] != '\0') {
++                hmax = std::clamp(std::atoi(em), 1, 16);
++            }
++            n_rs = std::max<uint32_t>(n_rs, (uint32_t) hmax);
++        }
++        return n_rs;
+     }
+ };
+ 
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 169ed1f..34e0895 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -18,6 +18,7 @@
+ #include <iomanip>
+ #include <map>
+ #include <random>
++#include <unordered_map>
+ #include <cinttypes>
+ 
+ #define SPC_DBG(fmt, ...) LOG_DBG("spec %12.*s: " fmt, 12, __func__, __VA_ARGS__)
+@@ -1999,6 +2000,76 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     int32_t n_batch_tgt = 0;
+     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
+ 
++    // Q1.1: Opt-in zero-copy hybrid prompt/history suffix-lookup front-end (LLAMA_MTP_HYBRID_NGRAM=1).
++    // Indexes prompt once in begin() and appends accepted tokens incrementally via process()+dp.pos0,
++    // skipping GPU MTP drafting whenever a high-confidence verbatim suffix match exists.
++    bool    hybrid_ngram_enabled = false;
++    int32_t hybrid_ngram_min     = 4;
++    int32_t hybrid_ngram_max     = 8;
++
++    struct hybrid_ngram_seq {
++        std::vector<llama_token>              hist;
++        std::vector<int32_t>                  prev_occ;
++        std::unordered_map<uint64_t, int32_t> head;
++        int32_t                               prompt_len      = 0;
++        int32_t                               last_batch_pos0 = -1;
++        std::vector<llama_token>              last_batch_tokens;
++        bool                                  synced          = false;
++        bool                                  last_was_ngram  = false;
++        int32_t                               consec_zero     = 0;
++        uint64_t                              n_hits          = 0;
++        uint64_t                              n_drafted       = 0;
++        uint64_t                              n_accepted      = 0;
++        uint32_t                              req_hits        = 0;
++        uint32_t                              req_drafted     = 0;
++        uint32_t                              req_accepted    = 0;
++    };
++    std::vector<hybrid_ngram_seq> hybrid_seqs;
++
++    static inline uint64_t hybrid_hash_mix(uint64_t h, uint64_t x) {
++        h ^= x + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
++        return h;
++    }
++
++    uint64_t hybrid_ngram_hash(const llama_token * ptr, int32_t n) const {
++        uint64_t h = 0x517cc1b727220a95ULL ^ (uint64_t) n;
++        for (int32_t i = 0; i < n; ++i) {
++            h = hybrid_hash_mix(h, (uint64_t) (uint32_t) ptr[i]);
++        }
++        return h;
++    }
++
++    uint64_t hybrid_suffix_hash(const std::vector<llama_token> & hist, llama_token id_last, int32_t n) const {
++        uint64_t h = 0x517cc1b727220a95ULL ^ (uint64_t) n;
++        const size_t start = hist.size() - (size_t) (n - 1);
++        for (int32_t i = 0; i < n - 1; ++i) {
++            h = hybrid_hash_mix(h, (uint64_t) (uint32_t) hist[start + (size_t) i]);
++        }
++        h = hybrid_hash_mix(h, (uint64_t) (uint32_t) id_last);
++        return h;
++    }
++
++    void hybrid_index_pos(hybrid_ngram_seq & st, int32_t pos) const {
++        if (pos < hybrid_ngram_min - 1) {
++            return;
++        }
++        const uint64_t h = hybrid_ngram_hash(st.hist.data() + (pos - hybrid_ngram_min + 1), hybrid_ngram_min);
++        auto it = st.head.find(h);
++        if (it == st.head.end()) {
++            st.prev_occ[pos] = -1;
++            st.head.emplace(h, pos);
++        } else {
++            st.prev_occ[pos] = it->second;
++            it->second = pos;
++        }
++    }
++
++    // Q1.2: Opt-in confidence-gated early-stop MTP using 8-byte (top1_id, top1-top2 margin) D2H.
++    float    early_stop_margin = 0.0f;
++    int32_t  early_stop_min_k  = 1;
++    uint64_t early_stop_triggers    = 0;
++    uint64_t early_stop_steps_saved = 0;
++
+     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
+         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
+         , params(params.draft)
+@@ -2040,6 +2111,33 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             LOG_INF("%s: MTP GPU in-graph greedy argmax enabled (LLAMA_MTP_GPU_ARGMAX=1, n_seq=%u)\n", __func__, n_seq);
+         }
+ 
++        if (const char * env_hng = std::getenv("LLAMA_MTP_HYBRID_NGRAM"); env_hng && env_hng[0] != '\0' && std::atoi(env_hng) != 0) {
++            hybrid_ngram_enabled = true;
++            if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM_MIN"); e && e[0] != '\0') {
++                hybrid_ngram_min = std::clamp(std::atoi(e), 2, 12);
++            }
++            if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM_MAX"); e && e[0] != '\0') {
++                hybrid_ngram_max = std::clamp(std::atoi(e), 1, 16);
++            }
++            hybrid_seqs.resize(n_seq);
++            LOG_INF("%s: MTP hybrid prompt-lookup n-gram front-end enabled (min=%d, max=%d, n_seq=%u)\n",
++                    __func__, hybrid_ngram_min, hybrid_ngram_max, n_seq);
++        }
++
++        if (gpu_argmax) {
++            if (const char * env_esm = std::getenv("LLAMA_MTP_EARLY_STOP_MARGIN"); env_esm && env_esm[0] != '\0') {
++                const float m = (float) std::atof(env_esm);
++                if (m > 0.0f) {
++                    early_stop_margin = m;
++                    if (const char * ek = std::getenv("LLAMA_MTP_EARLY_STOP_MIN_K"); ek && ek[0] != '\0') {
++                        early_stop_min_k = std::clamp(std::atoi(ek), 1, 16);
++                    }
++                    LOG_INF("%s: MTP confidence early-stop enabled (margin=%.3f, min_k=%d)\n",
++                            __func__, early_stop_margin, early_stop_min_k);
++                }
++            }
++        }
++
+         // offload draft sampling to the backend
+         backend_chains.assign(n_seq, nullptr);
+         if (!gpu_argmax && this->params.backend_sampling) {
+@@ -2070,7 +2168,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 c.reserve((size_t) (this->params.n_max + 1) * n_embd);
+             }
+         }
+-        this->n_max = this->params.n_max;
++        this->n_max = hybrid_ngram_enabled ? std::max(this->params.n_max, hybrid_ngram_max) : this->params.n_max;
+ 
+         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
+ 
+@@ -2096,6 +2194,23 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     }
+ 
+     ~common_speculative_impl_draft_mtp() override {
++        if (hybrid_ngram_enabled) {
++            uint64_t tot_hits = 0, tot_drafted = 0, tot_acc = 0;
++            for (const auto & st : hybrid_seqs) {
++                tot_hits    += st.n_hits;
++                tot_drafted += st.n_drafted;
++                tot_acc     += st.n_accepted;
++            }
++            if (tot_hits > 0) {
++                LOG_INF("%s: hybrid-ngram summary: hits=%" PRIu64 ", drafted=%" PRIu64 ", accepted=%" PRIu64 " (%.1f%%)\n",
++                        __func__, tot_hits, tot_drafted, tot_acc,
++                        tot_drafted > 0 ? 100.0 * (double) tot_acc / (double) tot_drafted : 0.0);
++            }
++        }
++        if (early_stop_margin > 0.0f && early_stop_triggers > 0) {
++            LOG_INF("%s: early-stop summary: triggers=%" PRIu64 ", draft_steps_saved=%" PRIu64 "\n",
++                    __func__, early_stop_triggers, early_stop_steps_saved);
++        }
+         auto * ctx_dft = this->params.ctx_dft;
+         if (dev_rows) {
+             llama_set_ctx_state_src(ctx_dft, nullptr);
+@@ -2132,6 +2247,26 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     "Drafts may degrade.\n",
+                     (int) pos_max, N - 1);
+         }
++
++        if (hybrid_ngram_enabled && seq_id >= 0 && seq_id < (llama_seq_id) hybrid_seqs.size()) {
++            auto & st = hybrid_seqs[seq_id];
++            st.hist = prompt;
++            st.prev_occ.assign(st.hist.size(), -1);
++            st.head.clear();
++            st.head.reserve(std::min<size_t>(st.hist.size() * 2 + 64, (size_t) 1 << 20));
++            for (int32_t p = hybrid_ngram_min - 1; p < (int32_t) st.hist.size(); ++p) {
++                hybrid_index_pos(st, p);
++            }
++            st.prompt_len      = (int32_t) st.hist.size();
++            st.last_batch_pos0 = -1;
++            st.last_batch_tokens.clear();
++            st.synced         = true;
++            st.last_was_ngram = false;
++            st.consec_zero    = 0;
++            st.req_hits       = 0;
++            st.req_drafted    = 0;
++            st.req_accepted   = 0;
++        }
+     }
+ 
+     bool process(const common_batch & batch_in) override {
+@@ -2245,6 +2380,30 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 continue;
+             }
+ 
++            if (hybrid_ngram_enabled && seq_id < (llama_seq_id) hybrid_seqs.size()) {
++                const int32_t beg = i_batch_beg[seq_id];
++                const int32_t end = i_batch_end[seq_id];
++                const int32_t n_seq_toks = end - beg + 1;
++                if (n_seq_toks > 0 && n_seq_toks <= 32) {
++                    auto & st = hybrid_seqs[seq_id];
++                    st.last_batch_pos0 = batch_in.tokens[beg].pos[0];
++                    st.last_batch_tokens.resize((size_t) n_seq_toks);
++                    bool all_valid = true;
++                    for (int32_t j = 0; j < n_seq_toks; ++j) {
++                        const auto & tk = batch_in.tokens[beg + j];
++                        if (tk.id == LLAMA_TOKEN_NULL || tk.pos[0] != st.last_batch_pos0 + j) {
++                            all_valid = false;
++                            break;
++                        }
++                        st.last_batch_tokens[(size_t) j] = tk.id;
++                    }
++                    if (!all_valid) {
++                        st.last_batch_pos0 = -1;
++                        st.last_batch_tokens.clear();
++                    }
++                }
++            }
++
+             const int32_t n_rows = i_batch_end[seq_id] - i_batch_beg[seq_id] + 1;
+             if (is_mem_shared && !batch_in.tokens[i_batch_end[seq_id]].output) {
+                 verify_h_rows[seq_id] = 0;
+@@ -2297,6 +2456,129 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 continue;
+             }
+ 
++            // Q1.1: Fast O(1) prompt/history suffix lookup before invoking GPU MTP.
++            if (hybrid_ngram_enabled && !dp.result_q && seq_id < (llama_seq_id) hybrid_seqs.size()) {
++                auto & st = hybrid_seqs[seq_id];
++                if (st.synced) {
++                    if (st.last_batch_pos0 >= 0 && st.last_batch_pos0 == (int32_t) st.hist.size() && dp.pos0 >= st.last_batch_pos0) {
++                        const int32_t n_keep = dp.pos0 - st.last_batch_pos0;
++                        if (n_keep <= (int32_t) st.last_batch_tokens.size()) {
++                            const int32_t old_sz = (int32_t) st.hist.size();
++                            st.hist.insert(st.hist.end(), st.last_batch_tokens.begin(), st.last_batch_tokens.begin() + n_keep);
++                            st.prev_occ.resize(st.hist.size(), -1);
++                            for (int32_t p = old_sz; p < (int32_t) st.hist.size(); ++p) {
++                                hybrid_index_pos(st, p);
++                            }
++                            st.last_batch_pos0 = -1;
++                        } else {
++                            st.synced = false;
++                        }
++                    } else if (dp.pos0 != (int32_t) st.hist.size()) {
++                        st.synced = false;
++                    }
++                }
++
++                bool hybrid_hit = false;
++                if (st.synced && (int32_t) st.hist.size() >= hybrid_ngram_min) {
++                    const int32_t hist_len = (int32_t) st.hist.size();
++                    const int32_t eff_min  = hybrid_ngram_min + std::min<int32_t>(st.consec_zero, 3);
++                    const uint64_t h = hybrid_suffix_hash(st.hist, dp.id_last, hybrid_ngram_min);
++                    auto it = st.head.find(h);
++                    if (it != st.head.end()) {
++                        int32_t best_p    = -1;
++                        int32_t best_mlen = 0;
++                        int32_t steps     = 0;
++                        for (int32_t p = it->second; p >= hybrid_ngram_min - 1 && steps < 32; p = st.prev_occ[p], ++steps) {
++                            if (p + 1 >= hist_len) {
++                                continue;
++                            }
++                            if (st.hist[p] != dp.id_last) {
++                                continue;
++                            }
++                            bool ok = true;
++                            for (int32_t j = 1; j < hybrid_ngram_min; ++j) {
++                                if (st.hist[p - j] != st.hist[hist_len - j]) {
++                                    ok = false;
++                                    break;
++                                }
++                            }
++                            if (!ok) {
++                                continue;
++                            }
++                            int32_t mlen = hybrid_ngram_min;
++                            const int32_t max_ext = std::min<int32_t>({ 16, p + 1, hist_len + 1 });
++                            while (mlen < max_ext && st.hist[p - mlen] == st.hist[hist_len - mlen]) {
++                                ++mlen;
++                            }
++                            // Require >=8 tokens when matching inside self-generated text, and >=5 on
++                            // short prompts (<256 tok) or when this request's n-gram acceptance is low
++                            // (<40% after >=2 hits), preventing prose/math <think> false positives while
++                            // preserving full-speed verbatim prompt-copying for code editing/JSON/RAG.
++                            int32_t req_min = (p < st.prompt_len)
++                                ? ((st.prompt_len < 256) ? std::max<int32_t>(eff_min, 5) : eff_min)
++                                : std::max<int32_t>(eff_min + 4, 8);
++                            if (st.req_hits >= 2 && st.req_accepted * 5u < st.req_drafted * 2u) {
++                                req_min = std::max<int32_t>(req_min, 8);
++                            }
++                            if (mlen >= req_min && mlen > best_mlen) {
++                                best_p    = p;
++                                best_mlen = mlen;
++                                if (best_mlen >= 12) {
++                                    break;
++                                }
++                            }
++                        }
++
++                        if (best_p >= 0) {
++                            int32_t avail = hist_len - (best_p + 1);
++                            const uint32_t n_rs = llama_n_rs_seq(params.ctx_tgt);
++                            int32_t cap = hybrid_ngram_max;
++                            if (n_rs > 0) {
++                                cap = std::min<int32_t>(cap, (int32_t) n_rs);
++                            }
++                            const int32_t ctx_rem = (int32_t) llama_n_ctx_seq(params.ctx_tgt) - dp.pos0 - 2;
++                            cap = (ctx_rem > 0) ? std::min<int32_t>(cap, ctx_rem) : 0;
++
++                            // Snap hybrid draft lengths to discrete buckets (cap or 6) so HIP-Graph
++                            // cache keys stay hot without thrashing across arbitrary batch sizes.
++                            int32_t n_copy = 0;
++                            const int32_t mid_bucket = std::min<int32_t>(cap, std::max<int32_t>(params.n_max, 4));
++                            if (best_mlen >= hybrid_ngram_min + 2 && avail >= cap && cap >= 2) {
++                                n_copy = cap;
++                            } else if (avail >= mid_bucket && mid_bucket >= 2) {
++                                n_copy = mid_bucket;
++                            } else if (best_mlen >= hybrid_ngram_min + 2 && avail >= std::max<int32_t>(4, params.n_min)) {
++                                n_copy = std::min(avail, cap);
++                            }
++
++                            if (n_copy >= std::max<int32_t>(2, params.n_min)) {
++                                dp.result->assign(
++                                        st.hist.begin() + (best_p + 1),
++                                        st.hist.begin() + (best_p + 1 + n_copy));
++                                if (dp.n_max > 0 && n_copy > dp.n_max) {
++                                    dp.n_max = n_copy;
++                                }
++                                if (!params.probabilistic) {
++                                    dp.result_q = nullptr;
++                                }
++                                st.last_was_ngram = true;
++                                st.n_hits++;
++                                st.n_drafted += (uint64_t) n_copy;
++                                st.req_hits++;
++                                st.req_drafted += (uint32_t) n_copy;
++                                hybrid_hit = true;
++                            }
++                        }
++                    }
++                }
++
++                if (hybrid_hit) {
++                    continue;
++                }
++                st.last_was_ngram = false;
++                st.consec_zero    = 0;
++            }
++
+             n_drafting++;
+             drafting[seq_id] = true;
+             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
+@@ -2363,8 +2645,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 llama_token id = LLAMA_TOKEN_NULL;
+                 const float * h_row = nullptr;
+ 
++                float argmax_margin = INFINITY;
+                 if (gpu_argmax && !dparams.at(seq_id).result_q) {
+                     id    = llama_get_sampled_token_ith(ctx_dft, i_last[seq_id]);
++                    if (early_stop_margin > 0.0f) {
++                        argmax_margin = llama_get_mtp_argmax_margin_ith(ctx_dft, i_last[seq_id]);
++                    }
+                     h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
+                 }
+ 
+@@ -2411,6 +2697,14 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     continue;
+                 }
+ 
++                if (early_stop_margin > 0.0f && (int) result.size() >= early_stop_min_k && argmax_margin < early_stop_margin) {
++                    early_stop_triggers++;
++                    early_stop_steps_saved += (uint64_t) (n_draft_limit - (int) result.size());
++                    drafting[seq_id] = false;
++                    n_drafting--;
++                    continue;
++                }
++
+                 if (chain_heads) {
+                     // ref: https://github.com/ggml-org/llama.cpp/pull/24340#discussion_r3448031546
+                     chain_h[seq_id].insert(chain_h[seq_id].end(), h_row, h_row + n_embd);
+@@ -2463,6 +2757,21 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             return;
+         }
+ 
++        if (hybrid_ngram_enabled && seq_id < (llama_seq_id) hybrid_seqs.size()) {
++            auto & st = hybrid_seqs[seq_id];
++            if (st.last_was_ngram) {
++                st.n_accepted += (uint64_t) n_accepted;
++                st.req_accepted += (uint32_t) n_accepted;
++                if (n_accepted == 0) {
++                    st.consec_zero++;
++                } else if (n_accepted >= 2) {
++                    st.consec_zero = 0;
++                } else {
++                    st.consec_zero = std::max<int32_t>(0, st.consec_zero - 1);
++                }
++            }
++        }
++
+         const int32_t n_rows = verify_h_rows[seq_id];
+         if (n_rows <= 0) {
+             return;
+@@ -3076,9 +3385,18 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
+ 
+     for (const auto type : spec->types) {
+         switch (type) {
++            case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:
++                n_max = std::max(n_max, std::max(0, spec->draft.n_max));
++                if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM"); e && e[0] != '\0' && std::atoi(e) != 0) {
++                    int hmax = 8;
++                    if (const char * em = std::getenv("LLAMA_MTP_HYBRID_NGRAM_MAX"); em && em[0] != '\0') {
++                        hmax = std::clamp(std::atoi(em), 1, 16);
++                    }
++                    n_max = std::max(n_max, hmax);
++                }
++                break;
+             case COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3:
+-            case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2:
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 07480c6..a305634 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -1615,6 +1615,36 @@ static void ggml_compute_forward_argmax_f32(
+ 
+     const size_t nb01 = src0->nb[1];
+     const size_t nb0 = dst->nb[0];
++    const bool with_margin = (ggml_get_op_params_i32(dst, 0) == 1 && dst->ne[0] == 2);
++
++    if (with_margin) {
++        const size_t nb1 = dst->nb[1];
++        for (int64_t i1 = 0; i1 < ne01; i1++) {
++            const float * src = (const float *) ((const char *) src0->data + i1*nb01);
++            int32_t * dst_ = (int32_t *) ((char *) dst->data + i1*nb1);
++            float max1 = -INFINITY;
++            float max2 = -INFINITY;
++            int32_t argmax = -1;
++            for (int64_t col = 0; col < ne00; ++col) {
++                const float val = src[col];
++                if (val > max1 || (argmax < 0 && val == max1)) {
++                    if (argmax >= 0) {
++                        max2 = max1;
++                    }
++                    max1 = val;
++                    argmax = (int32_t) col;
++                } else if (val > max2) {
++                    max2 = val;
++                }
++            }
++            const float margin = (max2 > -INFINITY) ? (max1 - max2) : INFINITY;
++            int32_t margin_bits = 0;
++            memcpy(&margin_bits, &margin, sizeof(margin_bits));
++            dst_[0] = argmax;
++            dst_[1] = margin_bits;
++        }
++        return;
++    }
+ 
+     for (int64_t i1 = 0; i1 < ne01; i1++) {
+         float * src = (float *) ((char *) src0->data + i1*nb01);
+diff --git a/ggml/src/ggml-cuda/argmax.cu b/ggml/src/ggml-cuda/argmax.cu
+index 6881bb7..120d293 100644
+--- a/ggml/src/ggml-cuda/argmax.cu
++++ b/ggml/src/ggml-cuda/argmax.cu
+@@ -69,6 +69,94 @@ static __global__ void argmax_f32(const float * __restrict__ x, int32_t * __rest
+     }
+ }
+ 
++static __global__ void argmax_margin_f32(const float * __restrict__ x, int32_t * __restrict__ dst, const int64_t ncols) {
++    const int64_t row = blockIdx.x;
++
++    float max1   = -INFINITY;
++    float max2   = -INFINITY;
++    int   argmax = -1;
++    const float * rowx = x + row * ncols;
++
++    for (int32_t col = threadIdx.x; col < ncols; col += blockDim.x) {
++        const float val = rowx[col];
++        if (val > max1 || (argmax < 0 && val == max1)) {
++            if (argmax >= 0) {
++                max2 = max1;
++            }
++            max1   = val;
++            argmax = col;
++        } else if (val > max2) {
++            max2 = val;
++        }
++    }
++
++#pragma unroll
++    for (int offset = WARP_SIZE/2; offset > 0; offset >>= 1) {
++        const float o_max1 = ggml_cuda_shfl_xor(max1,   offset, WARP_SIZE);
++        const int   o_col  = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++        const float o_max2 = ggml_cuda_shfl_xor(max2,   offset, WARP_SIZE);
++        if (o_col >= 0) {
++            if (o_max1 > max1 || (o_max1 == max1 && (argmax < 0 || o_col < argmax))) {
++                max2   = fmaxf(max1, o_max2);
++                max1   = o_max1;
++                argmax = o_col;
++            } else if (o_col != argmax) {
++                max2   = fmaxf(max2, o_max1);
++            }
++        }
++    }
++
++    const int n_warps = blockDim.x / WARP_SIZE;
++    const int lane_id = threadIdx.x % WARP_SIZE;
++    const int warp_id = threadIdx.x / WARP_SIZE;
++    if (n_warps > 1) {
++        constexpr int    max_warps = 1024 / WARP_SIZE;
++        __shared__ float shared_max1[max_warps];
++        __shared__ float shared_max2[max_warps];
++        __shared__ int   shared_argmax[max_warps];
++        if (lane_id == 0) {
++            shared_max1[warp_id]   = max1;
++            shared_max2[warp_id]   = max2;
++            shared_argmax[warp_id] = argmax;
++        }
++
++        __syncthreads();
++
++        if (warp_id == 0) {
++            if (lane_id < n_warps) {
++                max1   = shared_max1[lane_id];
++                max2   = shared_max2[lane_id];
++                argmax = shared_argmax[lane_id];
++            } else {
++                max1   = -INFINITY;
++                max2   = -INFINITY;
++                argmax = -1;
++            }
++#pragma unroll
++            for (int offset = WARP_SIZE/2; offset > 0; offset >>= 1) {
++                const float o_max1 = ggml_cuda_shfl_xor(max1,   offset, WARP_SIZE);
++                const int   o_col  = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++                const float o_max2 = ggml_cuda_shfl_xor(max2,   offset, WARP_SIZE);
++                if (o_col >= 0) {
++                    if (o_max1 > max1 || (o_max1 == max1 && (argmax < 0 || o_col < argmax))) {
++                        max2   = fmaxf(max1, o_max2);
++                        max1   = o_max1;
++                        argmax = o_col;
++                    } else if (o_col != argmax) {
++                        max2   = fmaxf(max2, o_max1);
++                    }
++                }
++            }
++        }
++    }
++
++    if (warp_id == 0 && lane_id == 0) {
++        const float margin = (max2 > -INFINITY) ? (max1 - max2) : INFINITY;
++        dst[2 * row + 0] = argmax;
++        dst[2 * row + 1] = __float_as_int(margin);
++    }
++}
++
+ void ggml_cuda_argmax(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const ggml_tensor * src0 = dst->src[0];
+ 
+@@ -90,5 +178,10 @@ void ggml_cuda_argmax(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const dim3 blocks_dim(num_threads, 1, 1);
+     const dim3 blocks_num(num_blocks, 1, 1);
+ 
+-    argmax_f32<<<blocks_num, blocks_dim, 0, stream>>>(src0_d, dst_d, ne00);
++    const bool with_margin = (ggml_get_op_params_i32(dst, 0) == 1 && dst->ne[0] == 2);
++    if (with_margin) {
++        argmax_margin_f32<<<blocks_num, blocks_dim, 0, stream>>>(src0_d, dst_d, ne00);
++    } else {
++        argmax_f32<<<blocks_num, blocks_dim, 0, stream>>>(src0_d, dst_d, ne00);
++    }
+ }
+diff --git a/include/llama.h b/include/llama.h
+index 83c0a5e..b7f9427 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1246,6 +1246,9 @@ extern "C" {
+     // Returns LLAMA_TOKEN_NULL if no token was sampled.
+     LLAMA_API llama_token llama_get_sampled_token_ith(struct llama_context * ctx, int32_t i);
+ 
++    // Get the top1 - top2 logit margin for the ith GPU-argmax MTP draft output (INFINITY if unavailable).
++    LLAMA_API float llama_get_mtp_argmax_margin_ith(struct llama_context * ctx, int32_t i);
++
+     // Get the backend sampled probabilities for the ith token
+     // The index matches llama_get_sampled_token_ith().
+     // Returns NULL if no probabilities were generated.
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 9e08958..c95c889 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1561,6 +1561,23 @@ void llama_context::synchronize() {
+         ggml_backend_sched_synchronize(active_sched);
+     }
+ 
++    if (pending_mtp_argmax_pairs > 0) {
++        if (mtp_argmax_margins.size() < (size_t) pending_mtp_argmax_pairs) {
++            mtp_argmax_margins.resize((size_t) pending_mtp_argmax_pairs, INFINITY);
++        }
++        for (int32_t r = 0; r < pending_mtp_argmax_pairs; ++r) {
++            const int32_t id          = mtp_argmax_pairs[(size_t) r * 2 + 0];
++            const int32_t margin_bits = mtp_argmax_pairs[(size_t) r * 2 + 1];
++            float margin = INFINITY;
++            std::memcpy(&margin, &margin_bits, sizeof(margin));
++            if (sampling.sampled.has_data() && (size_t) r < sampling.sampled.size) {
++                sampling.sampled.data[r] = id;
++            }
++            mtp_argmax_margins[r] = margin;
++        }
++        pending_mtp_argmax_pairs = 0;
++    }
++
+     if (pending_shortlist_head > 0) {
+         const int64_t head       = pending_shortlist_head;
+         const int64_t tail_start = pending_shortlist_tail_start;
+@@ -1929,6 +1946,25 @@ llama_token llama_context::get_sampled_token_ith(int32_t idx) {
+     }
+ }
+ 
++float llama_context::get_mtp_argmax_margin_ith(int32_t idx) {
++    output_reorder();
++
++    if (mtp_argmax_margins.empty()) {
++        return INFINITY;
++    }
++
++    try {
++        const int64_t row = output_resolve_row(idx);
++        if (row < 0 || row >= (int64_t) mtp_argmax_margins.size()) {
++            return INFINITY;
++        }
++        return mtp_argmax_margins[row];
++    } catch (const std::exception & err) {
++        LLAMA_LOG_ERROR("%s: invalid mtp argmax margin id %d, reason: %s\n", __func__, idx, err.what());
++        return INFINITY;
++    }
++}
++
+ float * llama_context::get_sampled_probs_ith(int32_t idx) {
+     output_reorder();
+ 
+@@ -3041,6 +3077,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+     pending_shortlist_n_short    = 0;
+     pending_shortlist_outputs    = 0;
+     shortlist_raw_logits.clear();
++    pending_mtp_argmax_pairs     = 0;
+ 
+     sched_reserve();
+ 
+@@ -3213,14 +3250,24 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+ 
+         ggml_backend_sched_t cur_sched = active_sched ? active_sched : sched.get();
+ 
+-        // extract logits (or fast 4-byte/row GPU MTP argmax token IDs when LLAMA_MTP_GPU_ARGMAX=1)
++        // extract logits (or fast 4-byte/8-byte per row GPU MTP argmax when LLAMA_MTP_GPU_ARGMAX=1)
+         if (res->t_mtp_argmax && sampling.sampled.has_data() && n_outputs > 0) {
+             ggml_backend_t backend_am = ggml_backend_sched_get_tensor_backend(cur_sched, res->t_mtp_argmax);
+             GGML_ASSERT(backend_am != nullptr);
+             GGML_ASSERT((size_t) (n_outputs_prev + n_outputs) <= sampling.sampled.size);
+-            ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
+-                    sampling.sampled.data + n_outputs_prev,
+-                    0, (size_t) n_outputs * sizeof(llama_token));
++            if (res->t_mtp_argmax->ne[0] == 2 && res->t_mtp_argmax->op_params[0] == 1) {
++                if (mtp_argmax_pairs.size() < (size_t) n_outputs_all * 2) {
++                    mtp_argmax_pairs.resize((size_t) n_outputs_all * 2, 0);
++                }
++                ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
++                        mtp_argmax_pairs.data() + (size_t) n_outputs_prev * 2,
++                        0, (size_t) n_outputs * 2 * sizeof(int32_t));
++                pending_mtp_argmax_pairs = n_outputs_all;
++            } else {
++                ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
++                        sampling.sampled.data + n_outputs_prev,
++                        0, (size_t) n_outputs * sizeof(llama_token));
++            }
+         } else if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
+             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(cur_sched, t_logits);
+             GGML_ASSERT(backend_res != nullptr);
+@@ -3706,6 +3753,12 @@ void llama_context::output_reorder() {
+             std::swap(sampling.logits_count[i0],     sampling.logits_count[i1]);
+             std::swap(sampling.probs_count[i0],      sampling.probs_count[i1]);
+             std::swap(sampling.candidates_count[i0], sampling.candidates_count[i1]);
++        } else if (sampling.sampled.has_data() && i0 < sampling.sampled.size && i1 < sampling.sampled.size) {
++            std::swap(sampling.sampled.data[i0], sampling.sampled.data[i1]);
++        }
++
++        if (i0 < mtp_argmax_margins.size() && i1 < mtp_argmax_margins.size()) {
++            std::swap(mtp_argmax_margins[i0], mtp_argmax_margins[i1]);
+         }
+     }
+ 
+@@ -5703,6 +5756,12 @@ llama_token llama_get_sampled_token_ith(llama_context * ctx, int32_t i) {
+     return ctx->get_sampled_token_ith(i);
+ }
+ 
++float llama_get_mtp_argmax_margin_ith(llama_context * ctx, int32_t i) {
++    ctx->synchronize();
++
++    return ctx->get_mtp_argmax_margin_ith(i);
++}
++
+ float * llama_get_sampled_probs_ith(llama_context * ctx, int32_t i) {
+     ctx->synchronize();
+ 
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 2e8425e..73e1794 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -99,6 +99,7 @@ struct llama_context {
+ 
+     llama_token * get_sampled_tokens() const;
+     llama_token   get_sampled_token_ith(int32_t idx);
++    float         get_mtp_argmax_margin_ith(int32_t idx);
+ 
+     float * get_sampled_logits_ith(int32_t idx);
+     size_t  get_sampled_logits_count(int32_t idx);
+@@ -476,15 +477,15 @@ private:
+     // Per-token-count decode output graph arenas (n_tokens = 1..8) sharing the single main scheduler,
+     // so adaptive MTP draft_max transitions (e.g. d=2 <-> d=4 <-> d=6) keep distinct HIP/CUDA Graph cache keys
+     // with zero extra VRAM and zero HIP-Graph recapture.
+-    static constexpr size_t N_DECODE_OUT_SLOTS = 8;
++    static constexpr size_t N_DECODE_OUT_SLOTS = 16;
+     std::array<llm_graph_result_ptr, N_DECODE_OUT_SLOTS> gf_res_decode_out;
+ 
+     llm_graph_result * gf_res_prev_active = nullptr;
+ 
+     // Dedicated small-batch no-output graph + scheduler slots for MTP draft contexts (ctx_dft),
+-    // preventing process() (n_outputs == 0, n_tokens = 1..8) and draft() (n_outputs > 0, n_tokens = 1)
++    // preventing process() (n_outputs == 0, n_tokens = 1..16) and draft() (n_outputs > 0, n_tokens = 1)
+     // from invalidating each other's graph allocation and HIP/CUDA Graph cache on every verify step.
+-    static constexpr size_t N_DFT_NO_OUT_SLOTS = 8;
++    static constexpr size_t N_DFT_NO_OUT_SLOTS = 16;
+     std::array<llm_graph_result_ptr,   N_DFT_NO_OUT_SLOTS> gf_res_dft_no_out;
+     std::array<ggml_backend_sched_ptr, N_DFT_NO_OUT_SLOTS> sched_dft_no_out;
+     ggml_backend_sched_t active_sched = nullptr;
+@@ -496,6 +497,11 @@ private:
+     int32_t pending_shortlist_outputs    = 0;
+     std::vector<float> shortlist_raw_logits;
+ 
++    // Pending 8-byte (top1_id, float_as_int(margin)) D2H staging when LLAMA_MTP_EARLY_STOP_MARGIN > 0.
++    int32_t              pending_mtp_argmax_pairs = 0;
++    std::vector<int32_t> mtp_argmax_pairs;
++    std::vector<float>   mtp_argmax_margins;
++
+     // host buffer for the model output (logits and embeddings)
+     ggml_backend_buffer_ptr buf_output;
+ 
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index e3c59c0..b789bc2 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -837,13 +837,27 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+ 
+     // Optional GPU-side in-graph greedy argmax for MTP draft (env: LLAMA_MTP_GPU_ARGMAX=1):
+     // avoids copying 394 KB logits D2H and CPU top-k sorting on every draft step.
++    // When LLAMA_MTP_EARLY_STOP_MARGIN > 0, emits 8-byte (top1_id, float_as_int(top1-top2 margin)) per row.
+     static const bool mtp_gpu_argmax = []() -> bool {
+         const char * env = std::getenv("LLAMA_MTP_GPU_ARGMAX");
+         return env && env[0] != '\0' && std::atoi(env) != 0;
+     }();
++    static const bool mtp_gpu_argmax_margin = []() -> bool {
++        const char * env = std::getenv("LLAMA_MTP_EARLY_STOP_MARGIN");
++        return env && env[0] != '\0' && std::atof(env) > 0.0;
++    }();
+     if (mtp_gpu_argmax && !cparams.training) {
+-        ggml_tensor * am = ggml_argmax(ctx0, cur);
+-        ggml_set_name(am, "mtp_gpu_argmax");
++        ggml_tensor * am = nullptr;
++        if (mtp_gpu_argmax_margin) {
++            am = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, 2, cur->ne[1]);
++            am->op     = GGML_OP_ARGMAX;
++            am->src[0] = cur;
++            am->op_params[0] = 1;
++            ggml_set_name(am, "mtp_gpu_argmax_margin");
++        } else {
++            am = ggml_argmax(ctx0, cur);
++            ggml_set_name(am, "mtp_gpu_argmax");
++        }
+         ggml_build_forward_expand(gf, am);
+         res->t_mtp_argmax = am;
+     }
+-- 
+2.53.0
+

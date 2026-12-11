@@ -1,0 +1,116 @@
+{
+  "label": "q1_hybrid_v2_m4_x10",
+  "coding_greedy": {
+    "avg_tps": 84.42,
+    "peak_tps": 95.5,
+    "runs": [
+      {
+        "name": "eval_hip_uaf_debug",
+        "prompt_n": 101,
+        "predicted_n": 640,
+        "decode_tps": 75.64,
+        "draft_n": 972,
+        "draft_accepted": 402,
+        "sha256": "050f5a905c181f50"
+      },
+      {
+        "name": "eval_agentic_ci_tools",
+        "prompt_n": 101,
+        "predicted_n": 640,
+        "decode_tps": 82.13,
+        "draft_n": 840,
+        "draft_accepted": 475,
+        "sha256": "42c18332572cb071"
+      },
+      {
+        "name": "eval_lruk_bash_bench",
+        "prompt_n": 86,
+        "predicted_n": 418,
+        "decode_tps": 95.5,
+        "draft_n": 520,
+        "draft_accepted": 341,
+        "sha256": "fbc377c5be078b69"
+      }
+    ]
+  },
+  "edit_greedy": {
+    "avg_tps": 104.3,
+    "peak_tps": 119.69,
+    "runs": [
+      {
+        "name": "edit_hip_kernel_refactor",
+        "prompt_n": 892,
+        "predicted_n": 640,
+        "decode_tps": 90.28,
+        "draft_n": 728,
+        "draft_accepted": 545,
+        "sha256": "6d888342f9554bed"
+      },
+      {
+        "name": "edit_python_bench_refactor",
+        "prompt_n": 787,
+        "predicted_n": 314,
+        "decode_tps": 119.69,
+        "draft_n": 292,
+        "draft_accepted": 283,
+        "sha256": "9bf56a22918c4517"
+      },
+      {
+        "name": "edit_json_manifest_update",
+        "prompt_n": 1669,
+        "predicted_n": 640,
+        "decode_tps": 104.04,
+        "draft_n": 602,
+        "draft_accepted": 583,
+        "sha256": "19622ca7b63a6c8e"
+      },
+      {
+        "name": "edit_cpp_bugfix_full",
+        "prompt_n": 365,
+        "predicted_n": 325,
+        "decode_tps": 103.17,
+        "draft_n": 314,
+        "draft_accepted": 290,
+        "sha256": "e960ccc3c62f3d64"
+      }
+    ]
+  },
+  "coding_t06": {
+    "avg_tps": 85.45,
+    "peak_tps": 97.32,
+    "runs": [
+      {
+        "name": "eval_hip_uaf_debug",
+        "prompt_n": 101,
+        "predicted_n": 640,
+        "decode_tps": 74.34,
+        "draft_n": 966,
+        "draft_accepted": 397,
+        "sha256": "597e92330455c9fc"
+      },
+      {
+        "name": "eval_agentic_ci_tools",
+        "prompt_n": 101,
+        "predicted_n": 640,
+        "decode_tps": 84.68,
+        "draft_n": 792,
+        "draft_accepted": 462,
+        "sha256": "dd85339fd9146e2b"
+      },
+      {
+        "name": "eval_lruk_bash_bench",
+        "prompt_n": 86,
+        "predicted_n": 640,
+        "decode_tps": 97.32,
+        "draft_n": 749,
+        "draft_accepted": 479,
+        "sha256": "6fa83a7ce8265cac"
+      }
+    ]
+  },
+  "prod_pass": "6/6",
+  "prod_avg_tps": 73.68,
+  "prod_peak_tps": 77.91,
+  "peak_vram_mib": 32172.4,
+  "peak_rss_gib": 34.16
+}

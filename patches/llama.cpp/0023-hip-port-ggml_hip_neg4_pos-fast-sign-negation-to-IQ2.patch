@@ -1,7 +1,7 @@
 From 3552eaeb915ed4fe1cda2294e53da9eeb3688b5a Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 22:52:12 -0500
-Subject: [PATCH 23/44] hip: port ggml_hip_neg4_pos fast sign negation to
+Subject: [PATCH 23/50] hip: port ggml_hip_neg4_pos fast sign negation to
  IQ2/IQ3 MMQ prefill tile loaders
 
 ---
