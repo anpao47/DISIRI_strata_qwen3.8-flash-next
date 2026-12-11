@@ -1,0 +1,146 @@
+{
+  "created_at": "2026-12-10T20:36:00-05:00",
+  "updated_at": "2026-12-10T20:36:00-05:00",
+  "track": "Q",
+  "status": "ready",
+  "title": "115-140+ t/s Hybrid Prompt-Lookup + Confidence-Gated MTP, Zero-KLD Zen 5 Cold-Band Multi-Row Microkernels & Mapped Split Handoff, and Next-Wave RDNA 4 Fusions",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 88.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "d4d0093",
+    "project_base_tag": "track-p-100tps-direct-q4-256k",
+    "project_target_tag": "track-q-115tps-hybrid-mtp-zen5",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "683abe4",
+    "llama_cpp_base_tag": "strata-disiri-track-p",
+    "llama_cpp_target_tag": "strata-disiri-track-q",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 44
+  },
+  "track_p_baselines": {
+    "speed_64k": {
+      "static_warm_spec": "0:341,47:341,2:341,1:341",
+      "adaptive_dmax": "1 (2..6)",
+      "draft_lm_head_q4": "q4_0",
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_peak_tg_tps": 85.15,
+      "coding_greedy_clean_avg_tg_tps": 91.31,
+      "coding_greedy_clean_peak_tg_tps": 108.30,
+      "coding_greedy_postprod_avg_tg_tps": 90.46,
+      "coding_greedy_postprod_peak_tg_tps": 104.65,
+      "coding_t06_avg_tg_tps": 85.07,
+      "coding_t06_peak_tg_tps": 93.01,
+      "synth_256g_admax_tps": [94.20, 86.20, 91.62],
+      "synth_256g_admax_pp_tps": [1373.43, 1551.73, 1373.71],
+      "peak_vram_mib": 32174.7,
+      "host_rss_gib": 33.75
+    },
+    "ctx_160k": {
+      "static_warm_spec": "0:341",
+      "dmax": 4,
+      "tg_256g_tps": [90.62, 92.89, 87.92, 87.23],
+      "pp_157k_tps": 1048.58,
+      "peak_vram_mib": 32250.3,
+      "host_rss_gib": 32.75
+    },
+    "ctx_256k": {
+      "static_warm_spec": "0:288",
+      "dmax": 4,
+      "compute_buf_mib": 1247.03,
+      "tg_216k_tps": 80.78,
+      "pp_216k_tps": 1025.27,
+      "peak_vram_216k_mib": 32140.4,
+      "eval_prod_6task_pass": "6/6",
+      "eval_prod_6task_peak_tg_tps": 88.47,
+      "needle_233k_pass": true,
+      "needle_233k_pp_tps": 1165.41,
+      "needle_233k_tg_tps": 46.16,
+      "needle_233k_peak_vram_mib": 32176.1,
+      "host_rss_gib": 33.47
+    },
+    "dual_2x128k": {
+      "static_warm_spec": "0:341",
+      "dmax": 3,
+      "pp_103k_tps": 1281.35,
+      "parked_103k_reuse_tg_tps": 83.97,
+      "concurrent_512g_sum_decode_tps": 101.38,
+      "retention_pct": 100.0,
+      "peak_vram_mib": 31998.7,
+      "host_rss_gib": 33.07
+    },
+    "dual_2x64k": {
+      "static_warm_spec": "0:341,47:341,22:100",
+      "dmax": 3,
+      "draft_lm_head_q4": "",
+      "pp_34k_tps": 1327.57,
+      "parked_34k_reuse_tg_tps": 86.19,
+      "concurrent_512g_sum_decode_tps": 110.94,
+      "retention_pct": 99.99,
+      "peak_vram_mib": 32229.2,
+      "host_rss_gib": 33.55
+    },
+    "quad_4x32k": {
+      "static_warm_spec": "0:256",
+      "dmax": 2,
+      "pp_25k_tps": 1344.71,
+      "parked_25k_reuse_tg_tps": 73.04,
+      "concurrent_4k_sum_decode_tps": 128.69,
+      "retention_pct": 99.98,
+      "peak_vram_mib": 32123.8,
+      "host_rss_gib": 34.19
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
+      "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
+      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+    }
+  },
+  "local_assets": {
+    "db33_blend50_gguf": "/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf",
+    "iq3_s_gguf": "/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "mtp_iq4_nl_fused": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
+    "mtp_q8_0": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+    "db33_imatrix": "/home/asens/Projects/STRATA/profiles/qwen38_125b_db33.imatrix",
+    "blend50_epf1": "/home/asens/Projects/STRATA/profiles/qwen38_125b_blend50_coding_merged8k.epf1",
+    "multi_slot_bench": "/home/asens/Projects/STRATA/handoff_o/bench_multi_slot.py",
+    "eval_prod_suite": "/home/asens/Projects/STRATA/handoff_d/eval_prod_suite.py"
+  },
+  "ordered_tasks": [
+    {
+      "id": "q0",
+      "title": "Confirm clean host, verify Track P quick gate on 683abe4, and capture fresh post-Track-P rocprofv3 + GGML_SCHED_PROFILE traces (speed-64k, ctx-256k @ 216K)",
+      "status": "pending"
+    },
+    {
+      "id": "q1",
+      "title": "Higher-yield speculative decoding: opt-in hybrid prompt-lookup/n-gram + MTP, confidence-gated early-stop MTP (8-byte argmax+margin), and optional width-2 tree verification",
+      "status": "pending"
+    },
+    {
+      "id": "q2",
+      "title": "Zero-KLD Zen 5 cold-band multi-row (nr=2..4 x ny=1..8) AVX-512 microkernels on native IQ3_S/IQ3_XXS/IQ2_S layout + optional capped shadow repack + mapped pinned split handoff (cut copyBuffer stalls)",
+      "status": "pending"
+    },
+    {
+      "id": "q3",
+      "title": "Next-wave RDNA 4 fusions: single-launch QSA radix top-k (histogram+select), GDN pre-step & remaining quantize_q8_1/add fusions, and long-context adaptive MTP (ctx-160k/ctx-256k -> 85-90 t/s)",
+      "status": "pending"
+    },
+    {
+      "id": "q4",
+      "title": "Full 6-profile validation matrix + code-edit hybrid-MTP bench, deployment + authenticated systemd smoke test, patch sync, unit tests + full 3-gate verify, FINAL_REPORT_Q.md, tag & push",
+      "status": "pending"
+    }
+  ]
+}
