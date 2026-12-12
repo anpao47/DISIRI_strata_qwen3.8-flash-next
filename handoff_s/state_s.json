@@ -1,0 +1,132 @@
+{
+  "created_at": "2026-12-11T14:22:00-05:00",
+  "updated_at": "2026-12-12T00:30:00-05:00",
+  "track": "S",
+  "status": "completed",
+  "title": "Full Zero-Copy Mapped Splits, Global Cross-Layer Warm Expert Pool, Third-Wave RDNA 4 Fusions, Hybrid N-Gram+MTP Chaining & Live Repo Corpus, and Production-Scale Self-Distilled MTP (DistillS1)",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 84.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "b15de95",
+    "project_base_tag": "track-r-mapped-split-distill-mtp-fusions",
+    "project_target_tag": "track-s-full-mapped-global-warm-distill-s1",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "a7e6c71",
+    "llama_cpp_base_tag": "strata-disiri-track-r",
+    "llama_cpp_final_commit": "fc09103",
+    "llama_cpp_target_tag": "strata-disiri-track-s",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 53,
+    "final_patch_count": 57
+  },
+  "track_r_baselines": {
+    "rocprof_speed64k_d4": {
+      "cycle_wall_ms": 38.40,
+      "dispatches_per_cycle": 1842.3,
+      "gpu_active_ms": 25.22,
+      "inter_kernel_gap_lt35us_ms": 6.43,
+      "stall_gap_ge35us_ms": 6.73,
+      "moe_weighted_reduction_bgap_ms": 3.89,
+      "copy_buffer_count": 48.0,
+      "copy_buffer_bgap_ms": 2.82
+    },
+    "speed_64k": {
+      "static_warm_spec": "0:341,47:341,2:341,1:341",
+      "adaptive_dmax": "1 (2..6)",
+      "hybrid_ngram": "1 (min=4, max=12)",
+      "synth_256g_d4_tps": [104.95, 94.54, 99.05],
+      "eval_prod_6task_default_avg_peak_tps": [82.08, 86.30],
+      "eval_prod_6task_distillR1_avg_peak_tps": [84.14, 92.45],
+      "multiturn_cache_ram_h1_tps": [99.31, 121.29],
+      "peak_vram_mib": 32230.6,
+      "host_rss_gib": 34.23
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": ["8d317a45e9a3dc94", "ee74d132da05bfc0"],
+      "gate2_control_p_n3": ["4c7b066d18d2bcac", "f89727d27fbd9e72"],
+      "gate3_db33_blend50_n3": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+    }
+  },
+  "track_s_results": {
+    "commits": {
+      "s1_1": "f778e6c",
+      "s1_2": "296669f",
+      "s1_3": "b6c0a6e",
+      "s2_1": "fc09103"
+    },
+    "rocprof_speed64k_d4": {
+      "cycle_wall_ms": 34.23,
+      "dispatches_per_cycle": 1687.3,
+      "gpu_active_ms": 24.54,
+      "inter_kernel_gap_lt35us_ms": 6.17,
+      "stall_gap_ge35us_ms": 3.53,
+      "moe_weighted_reduction_bgap_ms": 2.40,
+      "copy_buffer_count": 11.6,
+      "copy_buffer_bgap_ms": 0.0
+    },
+    "distill_s1": {
+      "gguf_path": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS1.gguf",
+      "size_mib": 1457.48,
+      "parity_top1_agree": 0.97704,
+      "parity_h_nextn_cos": 0.99929,
+      "val_quant_kl_k1_k3_k6": [0.3903, 0.8431, 1.0924],
+      "val_quant_mean_len_d6": 4.2462,
+      "val_base_mean_len_d6": 3.7997,
+      "deployment_mode": "opt-in MTP_DISTILL=s1 (default IQ4_NL-exps-Fused preserved)"
+    },
+    "profiles_6matrix": {
+      "speed_64k": {"gwarm_mib": 2580, "eval_prod_avg_peak_tps": [89.78, 99.29], "code_edit_tps": 146.17, "multiturn_t2_tps": 140.76, "synth_256g_d4_tps": [112.39, 106.37, 113.44], "peak_vram_mib": 32151.1, "host_rss_gib": 35.31, "graph_fails": 0, "swap_delta_mib": 0.0},
+      "speed_64k_distillS1": {"gwarm_mib": 2580, "eval_prod_avg_peak_tps": [90.49, 97.64], "peak_vram_mib": 32106.3, "host_rss_gib": 35.22, "graph_fails": 0, "swap_delta_mib": 0.0},
+      "ctx_160k": {"gwarm_mib": 920, "pp_145k_tps": 1263.0, "needle_pass": true, "peak_vram_mib": 31841.1, "host_rss_gib": 32.54, "graph_fails": 0, "swap_delta_mib": 0.0},
+      "ctx_256k": {"gwarm_mib": 1000, "eval_prod_avg_peak_tps": [76.41, 84.74], "repo57k_tg_tps": 92.76, "needle233k_pass": true, "needle233k_pp_tps": 1224.6, "peak_vram_mib": 31849.6, "host_rss_gib": 33.85, "graph_fails": 0, "swap_delta_mib": 0.0},
+      "dual_2x64k": {"gwarm_mib": 1350, "concurrent_2slot_comb_tps": 151.06, "parked38k_reuse_tg_tps": 75.19, "peak_vram_mib": 32160.3, "host_rss_gib": 34.10, "graph_fails": 0, "swap_delta_mib": 0.0},
+      "quad_4x32k": {"gwarm_mib": 870, "concurrent_4slot_comb_tps": 163.93, "reuse28k_tg_tps": 84.76, "peak_vram_mib": 32155.2, "host_rss_gib": 33.56, "graph_fails": 0, "swap_delta_mib": 0.0},
+      "dual_2x128k": {"gwarm_mib": 920, "concurrent_2slot_comb_tps": 134.76, "parked98k_pp_tps": 1289.8, "parked98k_key_ok": true, "peak_vram_mib": 31675.5, "host_rss_gib": 32.73, "graph_fails": 0, "swap_delta_mib": 0.0}
+    },
+    "verify_3gate_pass": {
+      "gate1_control_d_n3": {"pp_tps": [834.6, 1298.2], "tg_tps": [79.73, 89.68], "rss_gib": 33.38, "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"]},
+      "gate2_control_p_n3": {"pp_tps": [862.7, 1441.8], "tg_tps": [83.53, 87.58], "rss_gib": 35.06, "zc": 858, "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"]},
+      "gate3_db33_blend50_n3": {"pp_tps": [1333.9, 1648.2], "tg_tps": [93.13, 91.36], "rss_gib": 33.35, "zc": 570, "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]}
+    },
+    "systemd_smoke": {
+      "status": "PASS",
+      "ready_s": 26,
+      "response": "TRACK_S_SMOKE_OK",
+      "live_vram_mib": 31976.2,
+      "live_rss_gib": 32.27
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "s0",
+      "title": "Clean host sanity, Track R quick gate on a7e6c71, exact audit of remaining 48/c copyBuffer tensors (2.82 ms/c BGap) & per-layer cold-miss table",
+      "status": "completed"
+    },
+    {
+      "id": "s1",
+      "title": "Pure engine floor (-4 to -6 ms/c, bit-exact): S1.1 eliminate remaining copyBuffer stalls, S1.2 global cross-layer & session-adaptive warm expert pool, S1.3 third-wave RDNA 4 fusions (GDN prologue + silu/q8_1/add) + post-S1 rocprofv3",
+      "status": "completed"
+    },
+    {
+      "id": "s2",
+      "title": "Speculative yield multiplier (0.0000 KLD): S2.1 seamless hybrid n-gram+MTP chaining & live workspace corpus watcher, S2.2 production-scale 3K-5K on-policy DistillS1 MTP (+ LoRA/QAT experts) & live A/B",
+      "status": "completed"
+    },
+    {
+      "id": "s3",
+      "title": "Full 6-profile validation matrix, deployment + authenticated systemd smoke test, patch sync, unit tests + full 3-gate bit-exact verify, FINAL_REPORT_S.md, tag & push",
+      "status": "completed"
+    }
+  ]
+}

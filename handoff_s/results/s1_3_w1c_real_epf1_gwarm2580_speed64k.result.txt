@@ -1,0 +1,42 @@
+{
+  "label": "s1_3_w1c_real_epf1_gwarm2580_speed64k",
+  "load_s": 28.83,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1343.8,
+      "predicted_n": 256,
+      "decode_tps": 114.95,
+      "draft_n": 280,
+      "draft_accepted": 184,
+      "rss_mib": 33092.0,
+      "vram_mib": 32094.1,
+      "output_sha256": "426b32f7ab4af60b",
+      "output_preview": "<think>\\nThe user is asking me to analyze tradeoffs between several techniques for serving large MoE models (125B+ parame"
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1531.05,
+      "predicted_n": 256,
+      "decode_tps": 106.94,
+      "draft_n": 289,
+      "draft_accepted": 181,
+      "rss_mib": 33246.9,
+      "vram_mib": 32154.4,
+      "output_sha256": "119847abd017e030",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1379.02,
+      "predicted_n": 256,
+      "decode_tps": 107.75,
+      "draft_n": 289,
+      "draft_accepted": 182,
+      "rss_mib": 33302.9,
+      "vram_mib": 32159.6,
+      "output_sha256": "7d17fda742983dfe",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is singular: analyze the tradeoffs betwe"
+    }
+  ]
+}

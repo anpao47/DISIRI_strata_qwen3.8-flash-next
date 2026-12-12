@@ -1,0 +1,22 @@
+=== s64k_mtp_only (ctx=65536, hip_graph_fails=0) ===
+  single_file_edit    : tps= 88.15  tok=384  acc=305/398  sha=474999cdf7a6c8e7
+  cross_file_refactor : tps=102.24  tok=384  acc=300/419  sha=e0a7133467622bce
+  multiturn_t1        : tps= 95.26  tok=384  acc=298/403  sha=1ed4a4c2749d1e60
+  multiturn_t2        : tps= 94.19  tok=384  acc=304/383  sha=12fed88cea20658a
+=== s64k_hngram_nochain (ctx=65536, hip_graph_fails=0) ===
+  single_file_edit    : tps= 89.69  tok=384  acc=320/464  sha=8161588174a6093f
+  cross_file_refactor : tps= 91.73  tok=384  acc=297/527  sha=a33274799f9139a1
+  multiturn_t1        : tps= 99.97  tok=384  acc=312/447  sha=a950562d46d29328
+  multiturn_t2        : tps=103.55  tok=384  acc=319/400  sha=1a06cd60e1003942
+  LOG: 0.52.225.422 I ~common_speculative_impl_draft_mtp: hybrid-ngram summary: hits=137 (corpus=13), drafted=1137, accepted=854 (75.1%), chain_hits=0 (ng=0+mtp=0, acc=0), corpus_reloads=0
+=== s64k_hngram_chain (ctx=65536, hip_graph_fails=0) ===
+  single_file_edit    : tps= 89.69  tok=384  acc=321/458  sha=1308bd6ae472e1b2
+  cross_file_refactor : tps= 90.99  tok=384  acc=297/527  sha=a33274799f9139a1
+  multiturn_t1        : tps= 99.70  tok=384  acc=312/447  sha=a950562d46d29328
+  multiturn_t2        : tps=102.52  tok=384  acc=318/404  sha=1a06cd60e1003942
+  LOG: 0.43.353.855 I hybrid_corpus_maybe_reload: hot-reloaded hybrid corpus (reload #1, tokens=262144, ram_mib=6.00)
+  LOG: 0.51.887.224 I ~common_speculative_impl_draft_mtp: hybrid-ngram summary: hits=122 (corpus=13), drafted=1131, accepted=854 (75.5%), chain_hits=14 (ng=33+mtp=51, acc=41), corpus_reloads=1
+
+=== c256k_hngram_chain (ctx=262144, gwarm=960, vram=31756.2 MiB, hip_graph_fails=0) ===
+  single_file_edit    : tps= 85.21  tok=384  acc=318/452
+  LOG: 0.39.949.135 I ~common_speculative_impl_draft_mtp: hybrid-ngram summary: hits=32 (corpus=0), drafted=312, accepted=245 (78.5%), chain_hits=5 (ng=11+mtp=19, acc=19), corpus_reloads=0

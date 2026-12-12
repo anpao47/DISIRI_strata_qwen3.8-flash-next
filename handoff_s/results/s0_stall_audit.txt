@@ -1,0 +1,95 @@
+================================================================================
+STRATA-DISIRI TRACK S0: CLEAN HOST SANITY, QUICK GATE & STALL DIAGNOSTIC AUDIT
+================================================================================
+Date: 2026-12-11
+Base Engine HEAD: a7e6c71 (tag: strata-disiri-track-r, 53 patches)
+Base Project HEAD: b15de95 (tag: track-r-mapped-split-distill-mtp-fusions)
+
+1. HOST SANITY & GATE 3 QUICK VERIFICATION (PASS)
+- Running llama-* processes: NONE
+- Systemd services: disiri-llama-server.service=inactive, strata-disiri-llama.service=inactive
+- Free disk on /: 85 GiB (>= 25 GiB floor)
+- tools/verify_strata_disiri.sh --quick:
+    [PASS] reg_db33_blend50_rocm_host_n3
+    pp = 1342.9 / 1679.3 t/s | tg = 89.49 / 87.61 t/s | RSS = 33.35 GiB | zc = 570
+    SHAs = 96602c52ea0bdc2e / ed16f9891ef8a678 (100% BIT-EXACT)
+
+2. EXACT AUDIT OF REMAINING 48/c __amd_rocclr_copyBuffer & 2.82 ms/c BGap (speed-64k dmax=4)
+Via COPY_AUDIT + rocprofv3 --kernel-trace + STRATA_S0_AUDIT micro-timers:
+
+  A. Middle 44 cold MoE splits (splits 2..132 of 134):
+     100% mapped (mapped_h2d=44/c, mapped_d2h=44/c, host_read_sync=0).
+     ZERO remaining __amd_rocclr_copyBuffer in splits 2..132!
+
+  B. Exact identity of ALL 48/c __amd_rocclr_copyBuffer calls:
+     - Target graph Split 1 (18 inputs: model.input_embed 51KB, ple_embd 51KB,
+       inp_pos 80B, rs_s_copy 4B, rs_rep_n 4B, rs_rep_cols 36B, attn_inp_k/v_idxs 40B,
+       leaf_8..11, leaf_131..132) + Split 133 (out_ids 20B, leaf_1667 40B): ~20/c
+     - MTP KV catch-up (common_speculative_process): 4 H2D inputs
+     - MTP Draft Steps 0..3 (4 steps x 6-7 copies): ~24-28/c
+       (inp_tokens 4B, inp_pos 16B, k/v_idxs 8B, kq_mask 4B, out_ids 4B, inp_embd_state 40KB
+        + h_nextn-48 D2H/H2D round-trip every step!)
+     Total: ~48/c __amd_rocclr_copyBuffer (Act=110.4 us, SGap=266.3 us, BGap=2,823.7 us).
+
+  C. Exact breakdown of the 2.82 ms/c BGap sitting directly before __amd_rocclr_copyBuffer:
+     1) Split 0 CPU PLE + input_embed + Split 1 copyBuffer (idx 1829): ~548-591 us/c!
+        - S0_SPLIT[0] (CPU per_layer_token_embd GET_ROWS + scale, only 51 KB!): 481.8 us/c!
+        - S0_SPLIT[1] (18 individual H2D copyBuffer submissions): 109.5 us/c!
+     2) Target verify end -> MTP KV catch-up (idx 1611): ~304 us/c!
+        - result_output 4.97 MB D2H (pageable host buffer! sync in llama_synchronize)
+        - llama_set_embeddings_nextn_rows sync H2D 40 KB on cudaStreamPerThread
+        - ctx_dft KV catch-up graph setup + 4 H2D copyBuffers
+     3) MTP KV catch-up -> MTP Draft Step 0 (idx 1629): ~894 us/c!
+        - llama_get_embeddings_nextn_rows sync D2H 40 KB (process() + 2nd call in accept()!)
+        - common_sampler_sample_and_accept_n(5/5): 530-545 us/c scanning 5 x 248,320 float logits on 1 CPU thread!
+          (plus ~350 us in seq_rm / process_token / spec_accept / draft step 0 setup)
+     4) MTP Draft Steps 0 -> 1 -> 2 -> 3 inter-step stalls (idx 1678, 1728, 1778): ~250-300 us/c!
+        - Every step does D2H h_nextn-48 (40 KB) + D2H argmax (4 B) + host sync
+          + H2D h_nextn (40 KB) + 6 tiny H2D copyBuffer launches!
+        - Step 3 even copies h_nextn-48 (40 KB) D2H and discards it!
+
+  D. High-Leverage S1.1 Attack Plan (-1.8 to -2.6 ms/c, 100% Bit-Exact):
+     1) Zero-copy mapped H2D for tiny GPU split inputs & GGML_TENSOR_FLAG_INPUT / PLE / MTP inputs
+        (eliminate ~40+ __amd_rocclr_copyBuffer launches/c & S0_SPLIT[1] 109.5 us).
+     2) Eliminate GPU -> CPU -> GPU h_nextn-48 (40 KB) bouncing across MTP draft steps
+        (keep h_nextn device-resident across target -> process -> accept -> draft steps 0..k-1!).
+     3) Fast Target Sampling & Pinned Logits / GPU Greedy Argmax:
+        - Allocate ctx_tgt logits buffer in pinned host memory (or GPU in-graph greedy argmax when
+          pure greedy temp<=0 / no grammar/penalties/probs, cutting 4.97 MB D2H -> 20 B and
+          545 us CPU scan -> ~28 us GPU argmax, 100% bit-exact!) + AVX-512 vectorized greedy/top-k fallback!
+     4) Optimize CPU Split 0 PLE GET_ROWS (481.8 us -> < 50 us! Inspect why 240 rows of PLE take 482 us!).
+
+3. PER-LAYER COLD-EXPERT CPU COMPUTE & QUANT AUDIT (FOR S1.2)
+Measured on speed-64k dmax=4 (warm=0:341,47:341,2:341,1:341, 44 cold layers L3..L46):
+GPU hot-band + shared-expert overlap window is ~185-200 us/layer.
+Layers <= 190 us CPU are ALREADY 100% hidden behind GPU hot-band!
+Only heavy layers (> 200 us CPU) generate the 3.89 ms/c moe_weighted_reduction_f32 BGap!
+
+Top 16 slowest cold layers (by measured CPU compute time per cycle, dmax=4):
+  L22: 399.0 us (IQ3_XXS/IQ4_NL, 707.6 MiB, EPF1 cold=56.1%)
+  L28: 391.8 us (IQ3_S  /IQ4_NL, 757.6 MiB, EPF1 cold=52.5%)
+  L27: 377.6 us (IQ3_S  /IQ4_NL, 757.6 MiB, EPF1 cold=51.8%)
+  L38: 366.3 us (IQ3_XXS/IQ4_NL, 707.6 MiB, EPF1 cold=53.7%)
+  L07: 361.7 us (IQ3_XXS/IQ4_NL, 707.6 MiB, EPF1 cold=55.8%)
+  L18: 354.5 us (IQ3_XXS/IQ4_NL, 707.6 MiB, EPF1 cold=54.5%)
+  L29: 353.5 us (IQ3_S  /IQ4_NL, 757.6 MiB, EPF1 cold=52.8%)
+  L17: 324.1 us (IQ3_S  /IQ4_NL, 757.6 MiB, EPF1 cold=52.3%)
+  L34: 323.2 us (IQ2_S  /IQ4_NL, 641.0 MiB, EPF1 cold=53.1%)
+  L06: 316.8 us (IQ2_S  /IQ4_NL, 641.0 MiB, EPF1 cold=55.6%)
+  L25: 306.3 us (IQ3_S  /IQ4_NL, 757.6 MiB, EPF1 cold=51.5%)
+  L05: 305.0 us (IQ2_S  /IQ4_NL, 641.0 MiB, EPF1 cold=54.2%)
+  L30: 297.5 us (IQ3_XXS/Q2_0,   557.8 MiB, EPF1 cold=52.2%)
+  L33: 286.9 us (IQ3_XXS/IQ4_NL, 707.6 MiB, EPF1 cold=52.0%)
+  L14: 284.8 us (IQ3_XXS/IQ4_NL, 707.6 MiB, EPF1 cold=52.1%)
+  L35: 272.7 us (IQ3_S  /IQ4_NL, 757.6 MiB, EPF1 cold=51.4%)
+
+Fastest cold layers (already 100% hidden under GPU overlap <= 190 us):
+  L15: 96.9 us, L39: 140.6 us, L43: 148.8 us, L46: 149.2 us,
+  L23: 160.1 us, L08: 163.9 us, L45: 166.9 us, L41: 170.4 us,
+  L36: 171.9 us, L32: 173.0 us, L44: 174.2 us, L03: 175.5 us
+
+EPF1 Pareto finding (qwen38_125b_coding_agentic.epf1, 1364 experts = 4 full layers):
+  - Current 4-full-layer (0,1,2,47): covers 9.4% of cold mass + eliminates 4 splits (and L47 saves 324 MiB ZC prefill staging)
+  - Global top-1364 across 48L: covers 15.0% of cold mass, but adds partial warm GPU kernels on 40+ layers
+  - Key S1.2 insight: targeting ONLY the >200 us bottleneck layers (L22, L28, L27, L38, L07, L18, L29, ...)
+    with either full-layer promotion or high-value partial warm slices directly cuts the 3.89 ms/c BGap!

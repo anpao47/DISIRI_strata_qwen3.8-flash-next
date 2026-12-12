@@ -1,0 +1,357 @@
+From fc091039888bdadd1071e4e1073c3f78372dc6bc Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Fri, 11 Dec 2026 17:50:56 -0500
+Subject: [PATCH 57/57] strata-disiri: S2.1 hybrid N-Gram+MTP seamless bucket
+ chaining (LLAMA_MTP_HYBRID_CHAIN) & live corpus mtime hot-reload
+
+---
+ common/speculative.cpp | 173 ++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 146 insertions(+), 27 deletions(-)
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index b71fc8c..bc12ed7 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -359,6 +359,9 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+         // keep track of which sequences are still drafting
+         int n_drafting = 0;
+         std::vector<bool> drafting(n_seq);
++        // S2.1: Per-sequence hybrid N-Gram prefix chained into MTP (filling clean discrete HIP-Graph buckets)
++        std::vector<std::vector<llama_token>> chain_prefix(n_seq);
++        std::vector<int32_t>                  chain_target(n_seq, 0);
+ 
+         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+             auto & dp = dparams[seq_id];
+@@ -806,6 +809,9 @@ struct common_speculative_impl_draft_eagle3 : public common_speculative_impl {
+         // keep track of which sequences are still drafting
+         int n_drafting = 0;
+         std::vector<bool> drafting(n_seq);
++        // S2.1: Per-sequence hybrid N-Gram prefix chained into MTP (filling clean discrete HIP-Graph buckets)
++        std::vector<std::vector<llama_token>> chain_prefix(n_seq);
++        std::vector<int32_t>                  chain_target(n_seq, 0);
+ 
+         // Complete the deferred boundary pair (dp.id_last, pending_g_last) at memory
+         // pos pending_pos_last. dp.id_last is target's freshest sample (= corrected
+@@ -2014,6 +2020,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     // Uses a cache-friendly flat open-addressed power-of-2 hash table with incremental prefix reuse in begin()
+     // and frequency-capped probe depth for O(1) (<20 us) scaling up to 256K context.
+     bool    hybrid_ngram_enabled = false;
++    bool    hybrid_chain_enabled = false;
+     int32_t hybrid_ngram_min     = 4;
+     int32_t hybrid_ngram_max     = 8;
+ 
+@@ -2160,13 +2167,22 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         uint32_t                 req_corp_draft  = 0;
+         uint32_t                 req_corp_acc    = 0;
+         bool                     last_was_corpus = false;
++        bool                     last_was_chain  = false;
++        uint64_t                 n_chain_hits       = 0;
++        uint64_t                 n_chain_ngram_toks = 0;
++        uint64_t                 n_chain_mtp_toks   = 0;
++        uint64_t                 n_chain_accepted   = 0;
+     };
+     std::vector<hybrid_ngram_seq> hybrid_seqs;
+ 
+-    // R2.2: Opt-in RAM-capped (<= 10 MiB) workspace / cross-turn corpus ring
++    // R2.2 / S2.1: Opt-in RAM-capped (<= 16 MiB) workspace / cross-turn corpus ring with safe between-request mtime reload
+     static constexpr size_t HYBRID_CORPUS_MAX_TOKENS = 262144;
+     bool                     hybrid_corpus_enabled   = false;
+     bool                     hybrid_corpus_session   = false;
++    std::string              hybrid_corpus_spec;
++    std::vector<std::pair<std::string, std::filesystem::file_time_type>> hybrid_corpus_watched_files;
++    std::chrono::steady_clock::time_point hybrid_corpus_last_stat = {};
++    uint64_t                 hybrid_corpus_reloads   = 0;
+     std::vector<llama_token> hybrid_corpus_hist;
+     std::vector<int32_t>     hybrid_corpus_prev;
+     hybrid_flat_table        hybrid_corpus_table;
+@@ -2254,13 +2270,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                    ext == ".ts"  || ext == ".js" || ext == ".json" || ext == ".md" || ext == ".sh" ||
+                    ext == ".yaml" || ext == ".yml" || ext == ".toml" || ext == ".txt";
+         };
+-        auto ingest_file = [&](const fs::path & p) {
++        auto ingest_file = [&](const fs::path & p, size_t max_file_bytes) {
+             if (hybrid_corpus_hist.size() >= HYBRID_CORPUS_MAX_TOKENS) {
+                 return;
+             }
+             std::error_code ec;
+             const auto fsz = fs::file_size(p, ec);
+-            if (ec || fsz == 0 || fsz > 512 * 1024) {
++            if (ec || fsz == 0 || fsz > max_file_bytes) {
+                 return;
+             }
+             std::ifstream ifs(p, std::ios::binary);
+@@ -2286,6 +2302,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             }
+         };
+ 
++        hybrid_corpus_watched_files.clear();
+         size_t start = 0;
+         while (start < spec.size() && hybrid_corpus_hist.size() < HYBRID_CORPUS_MAX_TOKENS) {
+             size_t colon = spec.find(':', start);
+@@ -2301,7 +2318,11 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             std::error_code ec;
+             fs::path root(item);
+             if (fs::is_regular_file(root, ec)) {
+-                ingest_file(root);
++                auto mtime = fs::last_write_time(root, ec);
++                if (!ec) {
++                    hybrid_corpus_watched_files.emplace_back(item, mtime);
++                }
++                ingest_file(root, 8u * 1024u * 1024u);
+             } else if (fs::is_directory(root, ec)) {
+                 for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+                      !ec && it != fs::recursive_directory_iterator() && hybrid_corpus_hist.size() < HYBRID_CORPUS_MAX_TOKENS;
+@@ -2315,11 +2336,47 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                         continue;
+                     }
+                     if (it->is_regular_file(ec) && is_text_ext(p)) {
+-                        ingest_file(p);
++                        ingest_file(p, 512u * 1024u);
+                     }
+                 }
+             }
+         }
++        hybrid_corpus_last_stat = std::chrono::steady_clock::now();
++    }
++
++    // S2.1: Safe between-request mtime check & hot-reload for watched corpus file(s) (throttled to >= 2s).
++    void hybrid_corpus_maybe_reload(const llama_model * model) {
++        if (!hybrid_corpus_enabled || hybrid_corpus_watched_files.empty()) {
++            return;
++        }
++        const auto now = std::chrono::steady_clock::now();
++        if (now - hybrid_corpus_last_stat < std::chrono::seconds(2)) {
++            return;
++        }
++        hybrid_corpus_last_stat = now;
++        namespace fs = std::filesystem;
++        bool changed = false;
++        for (const auto & [path_str, old_mtime] : hybrid_corpus_watched_files) {
++            std::error_code ec;
++            const auto cur_mtime = fs::last_write_time(fs::path(path_str), ec);
++            if (!ec && cur_mtime != old_mtime) {
++                changed = true;
++                break;
++            }
++        }
++        if (!changed) {
++            return;
++        }
++        hybrid_corpus_hist.clear();
++        hybrid_corpus_prev.clear();
++        hybrid_corpus_table.reset_with_cap(16384);
++        hybrid_corpus_load_path(model, hybrid_corpus_spec);
++        hybrid_corpus_reloads++;
++        LOG_INF("%s: hot-reloaded hybrid corpus (reload #%" PRIu64 ", tokens=%zu, ram_mib=%.2f)\n",
++                __func__, hybrid_corpus_reloads, hybrid_corpus_hist.size(),
++                (double) (hybrid_corpus_hist.size() * sizeof(llama_token) +
++                          hybrid_corpus_prev.size() * sizeof(int32_t) +
++                          hybrid_corpus_table.slots.size() * sizeof(hybrid_flat_slot)) / (1024.0 * 1024.0));
+     }
+ 
+     // Q1.2: Opt-in confidence-gated early-stop MTP using 8-byte (top1_id, top1-top2 margin) D2H.
+@@ -2371,6 +2428,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+         if (const char * env_hng = std::getenv("LLAMA_MTP_HYBRID_NGRAM"); env_hng && env_hng[0] != '\0' && std::atoi(env_hng) != 0) {
+             hybrid_ngram_enabled = true;
++            // S2.1: Default hybrid N-Gram+MTP seamless chaining ON when hybrid n-gram is enabled (override with LLAMA_MTP_HYBRID_CHAIN=0)
++            const char * env_hc = std::getenv("LLAMA_MTP_HYBRID_CHAIN");
++            hybrid_chain_enabled = (!env_hc || env_hc[0] == '\0' || std::atoi(env_hc) != 0);
+             if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM_MIN"); e && e[0] != '\0') {
+                 hybrid_ngram_min = std::clamp(std::atoi(e), 2, 12);
+             }
+@@ -2378,17 +2438,18 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 hybrid_ngram_max = std::clamp(std::atoi(e), 1, 16);
+             }
+             hybrid_seqs.resize(n_seq);
+-            LOG_INF("%s: MTP hybrid prompt-lookup n-gram front-end enabled (min=%d, max=%d, n_seq=%u)\n",
+-                    __func__, hybrid_ngram_min, hybrid_ngram_max, n_seq);
++            LOG_INF("%s: MTP hybrid prompt-lookup n-gram front-end enabled (min=%d, max=%d, chain=%d, n_seq=%u)\n",
++                    __func__, hybrid_ngram_min, hybrid_ngram_max, (int) hybrid_chain_enabled, n_seq);
+ 
+             if (const char * env_corp = std::getenv("LLAMA_MTP_HYBRID_NGRAM_CORPUS"); env_corp && env_corp[0] != '\0') {
+                 hybrid_corpus_enabled = true;
++                hybrid_corpus_spec    = env_corp;
+                 hybrid_corpus_table.reset_with_cap(16384);
+                 hybrid_corpus_hist.reserve(65536);
+                 hybrid_corpus_prev.reserve(65536);
+                 hybrid_corpus_load_path(llama_get_model(ctx_tgt), env_corp);
+-                LOG_INF("%s: MTP hybrid corpus ring enabled (spec='%s', session=%d, seeded_tokens=%zu, ram_mib=%.2f)\n",
+-                        __func__, env_corp, (int) hybrid_corpus_session, hybrid_corpus_hist.size(),
++                LOG_INF("%s: MTP hybrid corpus ring enabled (spec='%s', session=%d, watched_files=%zu, seeded_tokens=%zu, ram_mib=%.2f)\n",
++                        __func__, env_corp, (int) hybrid_corpus_session, hybrid_corpus_watched_files.size(), hybrid_corpus_hist.size(),
+                         (double) (hybrid_corpus_hist.size() * sizeof(llama_token) +
+                                   hybrid_corpus_prev.size() * sizeof(int32_t) +
+                                   hybrid_corpus_table.slots.size() * sizeof(hybrid_flat_slot)) / (1024.0 * 1024.0));
+@@ -2478,16 +2539,22 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     ~common_speculative_impl_draft_mtp() override {
+         if (hybrid_ngram_enabled) {
+             uint64_t tot_hits = 0, tot_corp_hits = 0, tot_drafted = 0, tot_acc = 0;
++            uint64_t tot_chain_hits = 0, tot_chain_ng = 0, tot_chain_mtp = 0, tot_chain_acc = 0;
+             for (const auto & st : hybrid_seqs) {
+-                tot_hits      += st.n_hits;
+-                tot_corp_hits += st.n_corpus_hits;
+-                tot_drafted   += st.n_drafted;
+-                tot_acc       += st.n_accepted;
+-            }
+-            if (tot_hits > 0) {
+-                LOG_INF("%s: hybrid-ngram summary: hits=%" PRIu64 " (corpus=%" PRIu64 "), drafted=%" PRIu64 ", accepted=%" PRIu64 " (%.1f%%)\n",
++                tot_hits       += st.n_hits;
++                tot_corp_hits  += st.n_corpus_hits;
++                tot_drafted    += st.n_drafted;
++                tot_acc        += st.n_accepted;
++                tot_chain_hits += st.n_chain_hits;
++                tot_chain_ng   += st.n_chain_ngram_toks;
++                tot_chain_mtp  += st.n_chain_mtp_toks;
++                tot_chain_acc  += st.n_chain_accepted;
++            }
++            if (tot_hits > 0 || tot_chain_hits > 0) {
++                LOG_INF("%s: hybrid-ngram summary: hits=%" PRIu64 " (corpus=%" PRIu64 "), drafted=%" PRIu64 ", accepted=%" PRIu64 " (%.1f%%), chain_hits=%" PRIu64 " (ng=%" PRIu64 "+mtp=%" PRIu64 ", acc=%" PRIu64 "), corpus_reloads=%" PRIu64 "\n",
+                         __func__, tot_hits, tot_corp_hits, tot_drafted, tot_acc,
+-                        tot_drafted > 0 ? 100.0 * (double) tot_acc / (double) tot_drafted : 0.0);
++                        tot_drafted > 0 ? 100.0 * (double) tot_acc / (double) tot_drafted : 0.0,
++                        tot_chain_hits, tot_chain_ng, tot_chain_mtp, tot_chain_acc, hybrid_corpus_reloads);
+             }
+         }
+         if (early_stop_margin > 0.0f && early_stop_triggers > 0) {
+@@ -2542,6 +2609,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         }
+ 
+         if (hybrid_ngram_enabled && seq_id >= 0 && seq_id < (llama_seq_id) hybrid_seqs.size()) {
++            // S2.1: Safe between-request mtime hot-reload for live watched workspace corpus
++            hybrid_corpus_maybe_reload(llama_get_model(params.ctx_tgt));
+             auto & st = hybrid_seqs[seq_id];
+             // Seed cross-turn session corpus ring with the previous turn's prompt tokens (excluding generated prose)
+             if (hybrid_corpus_enabled && hybrid_corpus_session && st.prompt_len >= hybrid_ngram_min) {
+@@ -2809,6 +2878,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         // keep track of which sequences are still drafting
+         int n_drafting = 0;
+         std::vector<bool> drafting(n_seq);
++        // S2.1: Per-sequence hybrid N-Gram prefix chained into MTP (filling clean discrete HIP-Graph buckets)
++        std::vector<std::vector<llama_token>> chain_prefix(n_seq);
++        std::vector<int32_t>                  chain_target(n_seq, 0);
+ 
+         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+             auto & dp = dparams[seq_id];
+@@ -2958,14 +3030,45 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+                         // Snap hybrid draft lengths to discrete buckets (cap or mid_bucket) so HIP-Graph
+                         // cache keys stay hot without thrashing across arbitrary batch sizes.
++                        // S2.1:
++                        //   - Strong verbatim match (best_mlen >= min+4, avail >= cap): pure n-gram cap (fast 0-MTP copy)
++                        //   - Medium match (best_mlen >= min+2, avail >= mid_bucket): pure n-gram mid_bucket
++                        //   - Short match (best_mlen < min+2 or avail < mid_bucket) with LLAMA_MTP_HYBRID_CHAIN=1:
++                        //     teacher-force L=min(avail, 3) n-gram tokens into ctx_dft and append MTP tokens to fill mid_bucket!
+                         int32_t n_copy = 0;
+                         const int32_t mid_bucket = std::min<int32_t>(cap, std::max<int32_t>(params.n_max, 4));
+-                        if (best_mlen >= hybrid_ngram_min + 2 && avail >= cap && cap >= 2) {
++                        if (best_mlen >= hybrid_ngram_min + 4 && avail >= cap && cap >= 2) {
+                             n_copy = cap;
+-                        } else if (avail >= mid_bucket && mid_bucket >= 2) {
++                        } else if (best_mlen >= hybrid_ngram_min + 2 && avail >= mid_bucket && mid_bucket >= 2) {
++                            n_copy = mid_bucket;
++                        } else if (hybrid_chain_enabled && !chain_heads && !is_mem_shared &&
++                                   avail >= std::max<int32_t>(2, params.n_min) && mid_bucket >= 4) {
++                            const int32_t n_ng = std::min<int32_t>({ avail, mid_bucket - 1, (best_mlen >= hybrid_ngram_min + 1) ? 3 : 2 });
++                            // Seamless N-Gram -> MTP chaining to exact discrete bucket `mid_bucket`
++                            chain_prefix[seq_id].assign(
++                                    src_hist.begin() + (best_p + 1),
++                                    src_hist.begin() + (best_p + 1 + n_ng));
++                            chain_target[seq_id] = mid_bucket;
++                            if (dp.n_max > 0 && mid_bucket > dp.n_max) {
++                                dp.n_max = mid_bucket;
++                            }
++                            st.last_was_ngram  = true;
++                            st.last_was_corpus = from_corpus;
++                            st.last_was_chain  = true;
++                            st.n_chain_hits++;
++                            st.n_chain_ngram_toks += (uint64_t) n_ng;
++                            st.n_chain_mtp_toks   += (uint64_t) (mid_bucket - n_ng);
++                            st.n_drafted          += (uint64_t) mid_bucket;
++                            if (from_corpus) {
++                                st.n_corpus_hits++;
++                                st.req_corp_hits++;
++                                st.req_corp_draft += (uint32_t) mid_bucket;
++                            } else {
++                                st.req_hits++;
++                                st.req_drafted += (uint32_t) mid_bucket;
++                            }
++                        } else if (!hybrid_chain_enabled && avail >= mid_bucket && mid_bucket >= 2) {
+                             n_copy = mid_bucket;
+-                        } else if (best_mlen >= hybrid_ngram_min + 2 && avail >= std::max<int32_t>(4, params.n_min)) {
+-                            n_copy = std::min(avail, cap);
+                         }
+ 
+                         if (n_copy >= std::max<int32_t>(2, params.n_min)) {
+@@ -2980,6 +3083,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                             }
+                             st.last_was_ngram  = true;
+                             st.last_was_corpus = from_corpus;
++                            st.last_was_chain  = false;
+                             st.n_hits++;
+                             st.n_drafted += (uint64_t) n_copy;
+                             if (from_corpus) {
+@@ -3005,9 +3109,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     }
+                     continue;
+                 }
+-                st.last_was_ngram  = false;
+-                st.last_was_corpus = false;
+-                st.consec_zero     = 0;
++                if (chain_prefix[seq_id].empty()) {
++                    st.last_was_ngram  = false;
++                    st.last_was_corpus = false;
++                    st.last_was_chain  = false;
++                    st.consec_zero     = 0;
++                }
+             }
+ 
+             n_drafting++;
+@@ -3099,7 +3206,14 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 const float * h_row = nullptr;
+ 
+                 float argmax_margin = INFINITY;
+-                if (gpu_argmax && !dparams.at(seq_id).result_q) {
++                const bool in_chain_prefix = (i < (int) chain_prefix[seq_id].size());
++                if (in_chain_prefix) {
++                    // S2.1: Teacher-force matched n-gram token while ctx_dft already advanced KV & h_nextn_dev!
++                    id = chain_prefix[seq_id][i];
++                    if (!dev_draft_h) {
++                        h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
++                    }
++                } else if (gpu_argmax && !dparams.at(seq_id).result_q) {
+                     id    = llama_get_sampled_token_ith(ctx_dft, i_last[seq_id]);
+                     if (early_stop_margin > 0.0f) {
+                         argmax_margin = llama_get_mtp_argmax_margin_ith(ctx_dft, i_last[seq_id]);
+@@ -3147,14 +3261,16 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+                 result.push_back(id);
+ 
+-                const int n_draft_limit = (dp.n_max > 0) ? std::min(params.n_max, dp.n_max) : params.n_max;
++                const int n_draft_limit = (chain_target[seq_id] > 0)
++                    ? chain_target[seq_id]
++                    : ((dp.n_max > 0) ? std::min(params.n_max, dp.n_max) : params.n_max);
+                 if (n_draft_limit <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+                     continue;
+                 }
+ 
+-                if (early_stop_margin > 0.0f && (int) result.size() >= early_stop_min_k && argmax_margin < early_stop_margin) {
++                if (!in_chain_prefix && early_stop_margin > 0.0f && (int) result.size() >= early_stop_min_k && argmax_margin < early_stop_margin) {
+                     early_stop_triggers++;
+                     early_stop_steps_saved += (uint64_t) (n_draft_limit - (int) result.size());
+                     drafting[seq_id] = false;
+@@ -3222,6 +3338,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             auto & st = hybrid_seqs[seq_id];
+             if (st.last_was_ngram) {
+                 st.n_accepted += (uint64_t) n_accepted;
++                if (st.last_was_chain) {
++                    st.n_chain_accepted += (uint64_t) n_accepted;
++                }
+                 if (st.last_was_corpus) {
+                     st.req_corp_acc += (uint32_t) n_accepted;
+                 } else {
+-- 
+2.53.0
+

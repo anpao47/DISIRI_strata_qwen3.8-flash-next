@@ -1,0 +1,507 @@
+From 296669f162f6e0632868986172ce5eaf18bf3f50 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Fri, 11 Dec 2026 17:03:23 -0500
+Subject: [PATCH 55/57] strata-disiri(S1.2): global cross-layer
+ bottleneck-weighted warm allocator (LLAMA_DUAL_BAND_GLOBAL_WARM_MIB) &
+ between-turn session-adaptive warm rebalancer (LLAMA_DUAL_BAND_ADAPTIVE_WARM)
+
+---
+ include/llama.h                 |   3 +
+ src/llama-context.cpp           |   5 +-
+ src/llama-model.cpp             | 374 ++++++++++++++++++++++++++++++++
+ src/llama-model.h               |   5 +
+ tools/server/server-context.cpp |  18 ++
+ 5 files changed, 404 insertions(+), 1 deletion(-)
+
+diff --git a/include/llama.h b/include/llama.h
+index 1ea740f..015e7cc 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1234,6 +1234,9 @@ extern "C" {
+     LLAMA_API void llama_prefetch_ple_tokens(struct llama_context * ctx, const llama_token * seq_tokens, int32_t n_total, int32_t n_new);
+     // S1.1: Skip copying full [n_vocab, n_outputs] target logits D2H when pure greedy (copy only 4B/row GPU argmax IDs)
+     LLAMA_API void llama_set_tgt_gpu_argmax_only(struct llama_context * ctx, bool value);
++    // S1.2: Session-adaptive between-turn warm expert rebalancer (LLAMA_DUAL_BAND_ADAPTIVE_WARM=1, fixed VRAM slots, 0 HIP-Graph invalidations)
++    LLAMA_API bool llama_model_adaptive_warm_enabled(const struct llama_model * model);
++    LLAMA_API int  llama_model_rebalance_adaptive_warm(struct llama_model * model);
+ 
+     // Read the state rows of batches (see llama_batch_ext_set_embd_state_row()) from the h_nextn device buffer of ctx_src.
+     // Returns whether decode accepts batches with state rows.
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 876fb5f..7447227 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -4134,11 +4134,14 @@ llm_graph_params llama_context::graph_params(
+     };
+ }
+ 
+-void llama_context::sched_post_split(ggml_backend_t backend, ggml_cgraph * /*graph*/, void * user_data) {
++void llama_context::sched_post_split(ggml_backend_t backend, ggml_cgraph * graph, void * user_data) {
+     auto * lctx = static_cast<llama_context *>(user_data);
+     if (lctx->prefill_prefetch && lctx->prefill_prefetch->has_active_alias()) {
+         lctx->prefill_prefetch->finish_split(backend);
+     }
++    if (backend == lctx->backend_cpu && lctx->model.adaptive_warm_enabled()) {
++        lctx->model.adaptive_warm_record_cpu_split(graph);
++    }
+ }
+ 
+ void llama_context::sched_graph_realloc(ggml_backend_sched_t sched, ggml_cgraph * gf, bool backend_ids_changed, bool graph_size_changed, void * user_data) {
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 3d032b0..5a319c6 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1496,6 +1496,27 @@ struct llama_model::impl {
+     std::unordered_map<size_t, int64_t> db_static_warm_spec;
+     std::unordered_set<const ggml_tensor *> db_hot_demote_temp_tensors;
+ 
++    // S1.2: Session-adaptive between-turn warm expert rebalancer (LLAMA_DUAL_BAND_ADAPTIVE_WARM=1)
++    struct adaptive_warm_layer {
++        size_t               il        = 0;
++        int64_t              k_warm    = 0;
++        int64_t              n_cold    = 0;
++        size_t               n_exp     = 0;
++        std::vector<int32_t> cold_to_global; // [n_cold] -> global expert id e
++        std::vector<int32_t> slot_to_cold;   // [k_warm] -> cold idx resident in GPU warm slot s
++        std::vector<int32_t> cold_to_slot;   // [n_cold] -> GPU warm slot s (or -1 if on CPU cold tail)
++        std::vector<int32_t> map_warm_host;  // [n_exp]
++        std::vector<int32_t> map_tail_host;  // [n_exp]
++        std::vector<uint32_t> cold_hits;     // [n_cold] hits on CPU cold tail
++        std::vector<uint32_t> slot_prior;    // [k_warm] eviction priority (lower = evict first)
++        uint32_t              evict_cursor = 0;
++    };
++    bool                                        adaptive_warm_on = false;
++    std::vector<adaptive_warm_layer>            adaptive_warm_layers;
++    std::unordered_map<const ggml_tensor *, size_t> adaptive_warm_cold_map; // cold tensor ptr -> idx in adaptive_warm_layers
++    uint64_t                                    adaptive_warm_total_rebalances = 0;
++    uint64_t                                    adaptive_warm_total_swaps      = 0;
++
+     struct layer_dev {
+         ggml_backend_dev_t dev;
+         buft_list_t * buft_list;
+@@ -1962,6 +1983,169 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     parse_layer_k_env("LLAMA_DUAL_BAND_HOT_DEMOTE_SPEC",  pimpl->db_hot_demote_spec);
+     parse_layer_k_env("LLAMA_DUAL_BAND_STATIC_WARM_SPEC", pimpl->db_static_warm_spec);
+ 
++    // S1.2: Automated cross-layer bottleneck-weighted global warm allocator (LLAMA_DUAL_BAND_GLOBAL_WARM_MIB=<N>)
++    // Runs before tensor creation so any full-layer selections (e.g. L47 saving 324 MiB ZC prefill staging)
++    // automatically use direct-to-GPU zero-RAM-duplication loading!
++    if (pimpl->db_static_warm_spec.empty()) {
++        long long gwarm_mib = 0;
++        if (const char * env_gw = getenv("LLAMA_DUAL_BAND_GLOBAL_WARM_MIB"); env_gw != nullptr && *env_gw != '\0') {
++            gwarm_mib = std::strtoll(env_gw, nullptr, 10);
++        }
++        if (gwarm_mib > 0) {
++            struct layer_cold_info {
++                size_t  il;
++                int64_t n_cold;
++                size_t  total_bytes;
++                size_t  bytes_per_exp;
++                double  cold_mass; // from optional EPF1 or 1.0 default
++            };
++            std::vector<layer_cold_info> cinfos;
++            // Optional EPF1 profile for exact cold-mass weighting
++            std::vector<double> epf_cold_mass((size_t) n_layer_all, 0.0);
++            bool has_epf = false;
++            if (const char * env_epf = getenv("LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1"); env_epf != nullptr && *env_epf != '\0') {
++                FILE * fp = fopen(env_epf, "rb");
++                if (fp) {
++                    char magic[4];
++                    uint32_t hdr[4];
++                    if (fread(magic, 1, 4, fp) == 4 && memcmp(magic, "EPF1", 4) == 0 && fread(hdr, sizeof(uint32_t), 4, fp) == 4) {
++                        const uint32_t epf_L = hdr[0], epf_E = hdr[1], epf_N = hdr[2];
++                        std::vector<std::vector<float>> scores(epf_L);
++                        struct { uint32_t l; uint32_t e; float s; } rec;
++                        for (uint32_t ri = 0; ri < epf_N; ++ri) {
++                            if (fread(&rec, 12, 1, fp) != 1) break;
++                            if (rec.l < epf_L) scores[rec.l].push_back(rec.s);
++                        }
++                        for (uint32_t l = 0; l < epf_L && (int) l < n_layer_all; ++l) {
++                            double tot = 0.0, cold = 0.0;
++                            const size_t n_hot = (epf_E > 341) ? (epf_E - 341) : 0;
++                            for (size_t idx = 0; idx < scores[l].size(); ++idx) {
++                                tot += scores[l][idx];
++                                if (idx >= n_hot) cold += scores[l][idx];
++                            }
++                            epf_cold_mass[l] = (tot > 0.0) ? (cold / tot) : 0.5;
++                        }
++                        has_epf = true;
++                    }
++                    fclose(fp);
++                }
++            }
++            for (int il = 0; il < n_layer_all; ++il) {
++                const auto * w_dn = ml.get_weight(format("blk.%d.ffn_down_exps_cold.weight", il).c_str());
++                if (!w_dn || !w_dn->tensor || w_dn->tensor->ne[2] <= 1) continue;
++                size_t tb = ggml_nbytes(w_dn->tensor);
++                if (const auto * w_gu = ml.get_weight(format("blk.%d.ffn_gate_up_exps_cold.weight", il).c_str()); w_gu && w_gu->tensor) {
++                    tb += ggml_nbytes(w_gu->tensor);
++                } else {
++                    if (const auto * w_g = ml.get_weight(format("blk.%d.ffn_gate_exps_cold.weight", il).c_str()); w_g && w_g->tensor) tb += ggml_nbytes(w_g->tensor);
++                    if (const auto * w_u = ml.get_weight(format("blk.%d.ffn_up_exps_cold.weight", il).c_str());   w_u && w_u->tensor) tb += ggml_nbytes(w_u->tensor);
++                }
++                const int64_t nc = w_dn->tensor->ne[2];
++                const double cm = has_epf ? epf_cold_mass[(size_t) il] : 0.52;
++                cinfos.push_back({ (size_t) il, nc, tb, tb / (size_t) nc, cm });
++            }
++            if (!cinfos.empty()) {
++                size_t rem_bytes = (size_t) gwarm_mib * 1024ull * 1024ull;
++                std::unordered_set<size_t> used_full;
++
++                // Step 1: If budget fits the largest cold-weight layer (e.g. L47 = 866 MiB) + margin,
++                // promote it full-layer direct-to-GPU to reclaim 3-slot ZC prefill staging watermark (-324 MiB)!
++                size_t max_idx = 0;
++                for (size_t i = 1; i < cinfos.size(); ++i) {
++                    if (cinfos[i].total_bytes > cinfos[max_idx].total_bytes) {
++                        max_idx = i;
++                    }
++                }
++                if (rem_bytes >= cinfos[max_idx].total_bytes + 128ull * 1024ull * 1024ull) {
++                    pimpl->db_static_warm_spec[cinfos[max_idx].il] = cinfos[max_idx].n_cold;
++                    rem_bytes -= cinfos[max_idx].total_bytes;
++                    used_full.insert(cinfos[max_idx].il);
++                } else {
++                    // Small-budget profile (e.g. ctx-160k / ctx-256k / dual-2x128k):
++                    // pick the highest cold-mass layer that fits completely as a full zero-split layer
++                    int best_full = -1;
++                    double best_score = -1.0;
++                    for (size_t i = 0; i < cinfos.size(); ++i) {
++                        if (cinfos[i].total_bytes <= rem_bytes) {
++                            const double sc = cinfos[i].cold_mass * (double) cinfos[i].total_bytes;
++                            if (sc > best_score) {
++                                best_score = sc;
++                                best_full = (int) i;
++                            }
++                        }
++                    }
++                    if (best_full >= 0) {
++                        pimpl->db_static_warm_spec[cinfos[(size_t) best_full].il] = cinfos[(size_t) best_full].n_cold;
++                        rem_bytes -= cinfos[(size_t) best_full].total_bytes;
++                        used_full.insert(cinfos[(size_t) best_full].il);
++                    }
++                }
++
++                // Step 2: Water-fill remaining budget across top CPU-bottleneck layers (heaviest cold_bytes * cold_mass)
++                // in clean 8-expert increments (minimum 32 experts per touched layer to amortize GPU launch)
++                if (rem_bytes >= 64ull * 1024ull * 1024ull) {
++                    std::vector<size_t> cands;
++                    for (size_t i = 0; i < cinfos.size(); ++i) {
++                        if (!used_full.count(cinfos[i].il)) {
++                            cands.push_back(i);
++                        }
++                    }
++                    std::sort(cands.begin(), cands.end(), [&](size_t a, size_t b) {
++                        const double sa = (double) cinfos[a].total_bytes * cinfos[a].cold_mass;
++                        const double sb = (double) cinfos[b].total_bytes * cinfos[b].cold_mass;
++                        return sa > sb;
++                    });
++                    // Target top N bottleneck layers (~10-12 layers for large budget, fewer for small budget)
++                    const size_t max_layers = std::min<size_t>(cands.size(), std::max<size_t>(1, rem_bytes / (140ull * 1024ull * 1024ull)));
++                    const size_t n_pick = std::min<size_t>(max_layers, 12);
++                    std::vector<int64_t> alloc_k(n_pick, 0);
++                    // Water-fill 8 experts at a time proportional to remaining excess cost
++                    std::vector<double> cur_cost(n_pick, 0.0);
++                    for (size_t j = 0; j < n_pick; ++j) {
++                        const auto & ci = cinfos[cands[j]];
++                        cur_cost[j] = (double) ci.total_bytes * ci.cold_mass;
++                    }
++                    while (true) {
++                        // Pick candidate with highest remaining cost that still fits 8 experts
++                        int best_j = -1;
++                        double best_c = -1.0;
++                        for (size_t j = 0; j < n_pick; ++j) {
++                            const auto & ci = cinfos[cands[j]];
++                            const int64_t step = (alloc_k[j] == 0) ? 32 : 8;
++                            if (alloc_k[j] + step <= ci.n_cold && (size_t) step * ci.bytes_per_exp <= rem_bytes) {
++                                if (cur_cost[j] > best_c) {
++                                    best_c = cur_cost[j];
++                                    best_j = (int) j;
++                                }
++                            }
++                        }
++                        if (best_j < 0) break;
++                        const auto & ci = cinfos[cands[(size_t) best_j]];
++                        const int64_t step = (alloc_k[(size_t) best_j] == 0) ? 32 : 8;
++                        alloc_k[(size_t) best_j] += step;
++                        rem_bytes -= (size_t) step * ci.bytes_per_exp;
++                        const double frac_rem = (double) (ci.n_cold - alloc_k[(size_t) best_j]) / (double) ci.n_cold;
++                        cur_cost[(size_t) best_j] = (double) ci.total_bytes * ci.cold_mass * frac_rem;
++                    }
++                    for (size_t j = 0; j < n_pick; ++j) {
++                        if (alloc_k[j] > 0) {
++                            pimpl->db_static_warm_spec[cinfos[cands[j]].il] = alloc_k[j];
++                        }
++                    }
++                }
++
++                std::string spec_str;
++                for (const auto & kv : pimpl->db_static_warm_spec) {
++                    if (!spec_str.empty()) spec_str += ",";
++                    spec_str += format("%zu:%lld", kv.first, (long long) kv.second);
++                }
++                const double used_mib = ((double) gwarm_mib * 1024.0 * 1024.0 - (double) rem_bytes) / (1024.0 * 1024.0);
++                LLAMA_LOG_INFO("%s: global warm allocator (budget=%lld MiB, epf1=%s): used=%.1f MiB, spec=%s\n",
++                    __func__, gwarm_mib, has_epf ? "yes" : "no", used_mib, spec_str.c_str());
++            }
++        }
++    }
++
+     // calculate the split points
+     bool all_zero = tensor_split == nullptr || std::all_of(tensor_split, tensor_split + n_devices(), [](float x) { return x == 0.0f; });
+     std::vector<float> splits(n_devices());
+@@ -2625,6 +2809,10 @@ void llama_model_base::init_dual_band_static_warm() {
+         }
+     }
+ 
++    if (spec_k.empty() && !pimpl->db_static_warm_spec.empty()) {
++        spec_k = pimpl->db_static_warm_spec;
++    }
++
+     if (budget_mib <= 0 && explicit_k <= 0 && spec_k.empty()) {
+         return;
+     }
+@@ -2844,6 +3032,184 @@ void llama_model_base::init_dual_band_static_warm() {
+     LLAMA_LOG_INFO("%s: dual-band static warm slice initialized: %lld total experts (%lld..%lld/layer) across %zu layers = %.2f MiB on %s (budget %lld MiB, %.1f ms)\n",
+         __func__, (long long) total_warm_experts, (long long) min_k_warm, (long long) max_k_warm,
+         db_layers.size(), alloc_mib, buf_name, budget_mib, (ggml_time_us() - t0) / 1000.0);
++
++    // S1.2 Part B: Optional between-turn session-adaptive warm expert rebalancer (LLAMA_DUAL_BAND_ADAPTIVE_WARM=1)
++    const char * env_aw = getenv("LLAMA_DUAL_BAND_ADAPTIVE_WARM");
++    if (env_aw != nullptr && *env_aw != '\0' && atoi(env_aw) != 0) {
++        pimpl->adaptive_warm_layers.clear();
++        pimpl->adaptive_warm_cold_map.clear();
++        for (size_t idx = 0; idx < db_layers.size(); ++idx) {
++            const size_t il = db_layers[idx];
++            const int64_t k_il = k_warm_per_layer[idx];
++            auto & l = layers[il];
++            const int64_t n_cold = l.ffn_down_exps_cold->ne[2];
++            if (k_il <= 0 || k_il >= n_cold || l.ffn_exp_map_cold_tail == nullptr) {
++                continue; // full-layer warm needs no swapping
++            }
++            llama_model::impl::adaptive_warm_layer aw;
++            aw.il     = il;
++            aw.k_warm = k_il;
++            aw.n_cold = n_cold;
++            aw.n_exp  = (size_t) ggml_nelements(l.ffn_exp_map_cold);
++            aw.cold_to_global.assign((size_t) n_cold, -1);
++            aw.slot_to_cold.assign((size_t) k_il, -1);
++            aw.cold_to_slot.assign((size_t) n_cold, -1);
++            aw.map_warm_host.assign(aw.n_exp, -1);
++            aw.map_tail_host.assign(aw.n_exp, -1);
++            aw.cold_hits.assign((size_t) n_cold, 0);
++            aw.slot_prior.assign((size_t) k_il, 0);
++
++            std::vector<int32_t> mc(aw.n_exp);
++            ggml_backend_tensor_get(l.ffn_exp_map_cold, mc.data(), 0, aw.n_exp * sizeof(int32_t));
++            for (size_t e = 0; e < aw.n_exp; ++e) {
++                const int32_t c = mc[e];
++                if (c >= 0 && c < n_cold) {
++                    aw.cold_to_global[(size_t) c] = (int32_t) e;
++                    if (c < k_il) {
++                        aw.slot_to_cold[(size_t) c] = c;
++                        aw.cold_to_slot[(size_t) c] = c;
++                        aw.map_warm_host[e] = c;
++                        aw.slot_prior[(size_t) c] = (uint32_t) (k_il - c);
++                    } else {
++                        aw.map_tail_host[e] = c;
++                    }
++                }
++            }
++            const size_t aw_idx = pimpl->adaptive_warm_layers.size();
++            pimpl->adaptive_warm_layers.push_back(std::move(aw));
++            if (l.ffn_gate_up_exps_cold) pimpl->adaptive_warm_cold_map[l.ffn_gate_up_exps_cold] = aw_idx;
++            if (l.ffn_down_exps_cold)    pimpl->adaptive_warm_cold_map[l.ffn_down_exps_cold]    = aw_idx;
++            if (l.ffn_gate_exps_cold)    pimpl->adaptive_warm_cold_map[l.ffn_gate_exps_cold]    = aw_idx;
++        }
++        pimpl->adaptive_warm_on = !pimpl->adaptive_warm_layers.empty();
++        if (pimpl->adaptive_warm_on) {
++            LLAMA_LOG_INFO("%s: adaptive warm rebalancer enabled across %zu partial-warm layers (fixed VRAM slots, between-turn DMA swap)\n",
++                __func__, pimpl->adaptive_warm_layers.size());
++        }
++    }
++}
++
++bool llama_model::adaptive_warm_enabled() const {
++    return pimpl && pimpl->adaptive_warm_on;
++}
++
++void llama_model::adaptive_warm_record_cpu_split(const struct ggml_cgraph * graph) const {
++    auto * gf = const_cast<struct ggml_cgraph *>(graph);
++    if (!pimpl || !pimpl->adaptive_warm_on || gf == nullptr || ggml_graph_n_nodes(gf) == 0) {
++        return;
++    }
++    const ggml_tensor * node0 = ggml_graph_node(gf, 0);
++    if (node0 == nullptr || node0->op != GGML_OP_MUL_MAT_ID || node0->src[0] == nullptr || node0->src[2] == nullptr) {
++        return;
++    }
++    auto it = pimpl->adaptive_warm_cold_map.find(node0->src[0]);
++    if (it == pimpl->adaptive_warm_cold_map.end()) {
++        return;
++    }
++    auto & aw = pimpl->adaptive_warm_layers[it->second];
++    const ggml_tensor * ids = node0->src[2];
++    if (ids->type != GGML_TYPE_I32 || ids->data == nullptr) {
++        return;
++    }
++    const int64_t n = ggml_nelements(ids);
++    const int32_t * p = (const int32_t *) ids->data;
++    for (int64_t i = 0; i < n; ++i) {
++        const int32_t c = p[i];
++        if (c >= 0 && c < aw.n_cold) {
++            aw.cold_hits[(size_t) c]++;
++        }
++    }
++}
++
++int llama_model::adaptive_warm_rebalance() {
++    if (!pimpl || !pimpl->adaptive_warm_on || pimpl->adaptive_warm_layers.empty()) {
++        return 0;
++    }
++    const int64_t t0 = ggml_time_us();
++    int total_swaps = 0;
++    int layers_touched = 0;
++    uint64_t total_cold_hits = 0;
++
++    auto swap_exp_tensor = [](ggml_tensor * dst_warm, const ggml_tensor * src_cold, int64_t dst_slot, int64_t src_cold_idx) {
++        if (dst_warm == nullptr || src_cold == nullptr) return;
++        const size_t nb2 = src_cold->nb[2];
++        const char * src_ptr = (const char *) src_cold->data + (size_t) src_cold_idx * nb2;
++        ggml_backend_tensor_set(dst_warm, src_ptr, (size_t) dst_slot * nb2, nb2);
++    };
++
++    for (auto & aw : pimpl->adaptive_warm_layers) {
++        auto & l = layers[aw.il];
++        const int64_t core_protect = std::max<int64_t>(8, aw.k_warm / 2);
++        const int64_t evictable_n  = aw.k_warm - core_protect;
++        if (evictable_n <= 0) {
++            for (auto & h : aw.cold_hits) { total_cold_hits += h; h >>= 1; }
++            continue;
++        }
++        std::vector<std::pair<uint32_t, int32_t>> hot_colds;
++        for (int64_t c = 0; c < aw.n_cold; ++c) {
++            const uint32_t h = aw.cold_hits[(size_t) c];
++            total_cold_hits += h;
++            if (aw.cold_to_slot[(size_t) c] < 0 && h >= 8) {
++                hot_colds.emplace_back(h, (int32_t) c);
++            }
++        }
++        int layer_swaps = 0;
++        if (!hot_colds.empty()) {
++            std::sort(hot_colds.begin(), hot_colds.end(), [](const auto & a, const auto & b) {
++                return a.first > b.first;
++            });
++            const int max_swaps = (int) std::min<int64_t>({ 8, evictable_n, (int64_t) hot_colds.size() });
++            for (int si = 0; si < max_swaps; ++si) {
++                const int32_t c_in = hot_colds[(size_t) si].second;
++                const int32_t e_in = aw.cold_to_global[(size_t) c_in];
++                if (e_in < 0) continue;
++
++                // Pick evictable slot in [core_protect .. k_warm-1] via round-robin cursor
++                const int64_t dst_slot = core_protect + (int64_t) (aw.evict_cursor % (uint32_t) evictable_n);
++                aw.evict_cursor++;
++                const int32_t c_out = aw.slot_to_cold[(size_t) dst_slot];
++                const int32_t e_out = (c_out >= 0) ? aw.cold_to_global[(size_t) c_out] : -1;
++
++                // DMA swap expert weights into fixed GPU warm slot
++                swap_exp_tensor(l.ffn_down_exps_warm,    l.ffn_down_exps_cold,    dst_slot, c_in);
++                swap_exp_tensor(l.ffn_gate_up_exps_warm, l.ffn_gate_up_exps_cold, dst_slot, c_in);
++                swap_exp_tensor(l.ffn_gate_exps_warm,    l.ffn_gate_exps_cold,    dst_slot, c_in);
++                swap_exp_tensor(l.ffn_up_exps_warm,      l.ffn_up_exps_cold,      dst_slot, c_in);
++
++                // Update host maps
++                if (c_out >= 0 && e_out >= 0) {
++                    aw.cold_to_slot[(size_t) c_out] = -1;
++                    aw.map_warm_host[(size_t) e_out] = -1;
++                    aw.map_tail_host[(size_t) e_out] = c_out;
++                }
++                aw.slot_to_cold[(size_t) dst_slot] = c_in;
++                aw.cold_to_slot[(size_t) c_in]     = (int32_t) dst_slot;
++                aw.map_warm_host[(size_t) e_in]    = (int32_t) dst_slot;
++                aw.map_tail_host[(size_t) e_in]    = -1;
++                layer_swaps++;
++            }
++            if (layer_swaps > 0) {
++                ggml_backend_tensor_set(l.ffn_exp_map_warm,      aw.map_warm_host.data(), 0, aw.n_exp * sizeof(int32_t));
++                ggml_backend_tensor_set(l.ffn_exp_map_cold_tail, aw.map_tail_host.data(), 0, aw.n_exp * sizeof(int32_t));
++                total_swaps += layer_swaps;
++                layers_touched++;
++            }
++        }
++        // Decay counters so recent turns dominate
++        for (auto & h : aw.cold_hits) {
++            h >>= 1;
++        }
++    }
++
++    if (total_swaps > 0) {
++        pimpl->adaptive_warm_total_rebalances++;
++        pimpl->adaptive_warm_total_swaps += (uint64_t) total_swaps;
++        LLAMA_LOG_INFO("%s: adaptive warm rebalance #%llu: swapped %d experts across %d layers in %.2f ms (turn_cold_hits=%llu, cum_swaps=%llu)\n",
++            __func__, (unsigned long long) pimpl->adaptive_warm_total_rebalances,
++            total_swaps, layers_touched, (ggml_time_us() - t0) / 1000.0,
++            (unsigned long long) total_cold_hits, (unsigned long long) pimpl->adaptive_warm_total_swaps);
++    }
++    return total_swaps;
+ }
+ 
+ // read and check the prism.hadamard metadata, and record the folded weights (load_tensors_hadamard makes the tensors)
+@@ -5123,3 +5489,11 @@ uint32_t llama_model_get_tok_embd_rows(const struct llama_model * model, const l
+ 
+     return n_tokens * (uint32_t) tensor->ne[0];
+ }
++
++bool llama_model_adaptive_warm_enabled(const struct llama_model * model) {
++    return model != nullptr && model->adaptive_warm_enabled();
++}
++
++int llama_model_rebalance_adaptive_warm(struct llama_model * model) {
++    return model != nullptr ? model->adaptive_warm_rebalance() : 0;
++}
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 25a9db3..37035ff 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1113,6 +1113,11 @@ struct llama_model {
+     // optional, runs after the scale pass
+     virtual void post_arch_tensors(llama_model_loader &) {}
+ 
++    // S1.2: Session-adaptive between-turn warm expert rebalancer
++    bool adaptive_warm_enabled() const;
++    void adaptive_warm_record_cpu_split(const struct ggml_cgraph * graph) const;
++    int  adaptive_warm_rebalance();
++
+ protected:
+     llama_model_params params;
+ 
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 86bf241..402f2a5 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -5231,6 +5231,24 @@ private:
+ 
+             SLT_DBG(slot, "accepted %d/%d draft tokens, new n_tokens = %d\n", (int) n_accepted, (int) n_draft, slot.prompt.n_tokens());
+         });
++
++        // S1.2: Between-turn session-adaptive warm expert rebalance when all slots are idle (outside any HIP Graph)
++        if (llama_model_adaptive_warm_enabled(model_tgt)) {
++            bool all_idle = true;
++            for (const auto & slot : slots) {
++                if (slot.state != SLOT_STATE_IDLE) {
++                    all_idle = false;
++                    break;
++                }
++            }
++            if (all_idle) {
++                llama_synchronize(ctx_tgt);
++                if (ctx_dft) {
++                    llama_synchronize(ctx_dft);
++                }
++                llama_model_rebalance_adaptive_warm(model_tgt);
++            }
++        }
+     }
+ 
+     // context size of a single slot, capped by --kv-unified-per-slot and by the training context of the model
+-- 
+2.53.0
+

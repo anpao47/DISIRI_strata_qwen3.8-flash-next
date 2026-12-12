@@ -1,0 +1,18 @@
+{
+  "label": "s0_copy_audit",
+  "load_s": 28.95,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1381.45,
+      "predicted_n": 128,
+      "decode_tps": 102.16,
+      "draft_n": 144,
+      "draft_accepted": 91,
+      "rss_mib": 31238.3,
+      "vram_mib": 32098.0,
+      "output_sha256": "797de169868d8cbe",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    }
+  ]
+}

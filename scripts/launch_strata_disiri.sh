@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track R Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=1 DistillR1, R1.1 zero-copy mapped PCIe 5.0 Dual-Band splits, R2 flat open-addressed long-ctx & prefix-cache/corpus hybrid n-gram, R3 fused scale_silu+w_up(Q8_0)+dsv4_hc_pre_gated kernel):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, warm=0:341,47:341,2:341,1:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 6/6 prod (82.08 avg / 86.30 peak; 84.14 / 92.45 w/ MTP_DISTILL=1), 104.95/94.54/99.05 t/s (256g dmax=4 bit-exact), 99.31/121.29 t/s multi-turn cache-ram, 32,231 MiB VRAM, 34.23 GiB RSS
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, dmax=4+q4_0, dwin=4096, gargmax=1, ~30,600 MiB VRAM
-#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, dmax=4+q4_0, dwin=4096, gargmax=1, ~31,450 MiB VRAM
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, warm=0:341, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 97.99/93.42/94.10/96.72 t/s tg (h=0 bit-exact) & 1,040.0 t/s pp @ 157K, 32,090 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, warm=0:341,2:128, admax=1[2..6]+q4_0, hngram=1[4..12], dwin=4096, gargmax=1, 6/6 prod (84.45 avg / 98.54 peak), 89.79 t/s 53.6K repo-edit (+17.6%), 233K needle PASS (81.30 t/s) @ 31,873-32,095 MiB VRAM (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, warm=0:341,47:341,22:100, dmax=3, spread, dwin=4096, gargmax=1, 120.78 t/s combined 2-slot decode, 94.06 t/s parked 34K reuse (99.99%), 32,224 MiB VRAM, 33.55 GiB RSS
-#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, warm=0:256, dmax=2+q4_0, spread, dwin=4096, gargmax=1, 133.57 t/s (4K) / 161.77 t/s (1K) combined 4-slot decode, 81.74 t/s 25K reuse (99.98%), 32,113 MiB VRAM, 34.21 GiB RSS
-#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, warm=0:341, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 112.67 t/s combined 2-slot decode, 87.44 t/s @ 102K parked reuse (100.0%) & 1,063.6 t/s pp, 31,989 MiB VRAM, 33.07 GiB RSS (-ub 1024, ubd=64)
+# Track S Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s1 DistillS1 / r1 DistillR1, S1.1 batched mapped H2D scatter + dev-resident h_nextn + async PLE readahead + GPU/AVX-512 argmax, S1.2 bottleneck-weighted global warm allocator, S1.3 third-wave RDNA 4 fusions, S2.1 n-gram+MTP suffix chaining + live corpus hot-reload):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, gwarm=2580+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (89.78 avg / 99.29 peak; 90.49 / 97.64 w/ MTP_DISTILL=s1), 112.39/106.37/113.44 t/s (256g dmax=4), 146.17/140.76 t/s edit/multi-turn cache-ram, 32,151 MiB VRAM, 35.31 GiB RSS
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, gwarm=1800+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, gwarm=1280+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=920+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,263.0 t/s pp & needle PASS @ 145K, 31,841 MiB VRAM, 32.54 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1000+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (76.41 avg / 84.74 peak), 92.76 t/s 57K repo-edit, 233K needle PASS (1,224.6 t/s pp) @ 31,850 MiB VRAM, 33.85 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, dmax=3, spread, dwin=4096, gargmax=1, 151.06 t/s combined 2-slot decode, 75.19 t/s parked 37.8K reuse, 32,160 MiB VRAM, 34.10 GiB RSS
+#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=870+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 163.93 t/s combined 4-slot decode, 84.76 t/s 28.4K reuse, 32,155 MiB VRAM, 33.56 GiB RSS
+#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=920+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 134.76 t/s combined 2-slot decode, 1,289.8 t/s pp & key PASS @ 97.8K parked reuse, 31,676 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -29,21 +29,25 @@ export LD_LIBRARY_PATH="$ROCM_LIBS/lib:$ROCM_CORE/lib:$ROCM_DEVEL/lib:${LD_LIBRA
 DEFAULT_CACHE_MODEL="/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
 DEFAULT_DB_MODEL="/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf"
 DEFAULT_MTP_IQ4NL="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf"
-DEFAULT_MTP_DISTILL="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf"
+DEFAULT_MTP_DISTILL_R1="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf"
+DEFAULT_MTP_DISTILL_S1="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS1.gguf"
 DEFAULT_MTP_Q8="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
 MTP_DISTILL="${MTP_DISTILL:-0}"
 if [[ -n "${MTP:-}" ]]; then
   : # honor explicit MTP override
-elif [[ "$MTP_DISTILL" == "1" && -f "$DEFAULT_MTP_DISTILL" ]]; then
-  MTP="$DEFAULT_MTP_DISTILL"
+elif [[ "$MTP_DISTILL" == "s1" || "$MTP_DISTILL" == "S1" ]] && [[ -f "$DEFAULT_MTP_DISTILL_S1" ]]; then
+  MTP="$DEFAULT_MTP_DISTILL_S1"
+elif [[ "$MTP_DISTILL" == "1" || "$MTP_DISTILL" == "r1" || "$MTP_DISTILL" == "R1" ]] && [[ -f "$DEFAULT_MTP_DISTILL_R1" ]]; then
+  MTP="$DEFAULT_MTP_DISTILL_R1"
 elif [[ -f "$DEFAULT_MTP_IQ4NL" ]]; then
   MTP="$DEFAULT_MTP_IQ4NL"
 else
   MTP="$DEFAULT_MTP_Q8"
 fi
 EPF_PROFILE="${LLAMA_MOE_CACHE_PROFILE:-$ROOT/profiles/qwen38_iq3s.epf1}"
+GLOBAL_WARM_EPF1_DEFAULT="$ROOT/profiles/qwen38_125b_blend50_coding_merged8k.epf1"
 
-# Named runtime profiles (explicit CTX / PARALLEL / KV_TYPE / DRAFT_KV_TYPE / UBATCH / DRAFT_UBATCH / DRAFT_MAX / CACHE_RAM / NO_KV_UNIFIED / OMP_PROC_BIND env vars override profile defaults)
+# Named runtime profiles (explicit CTX / PARALLEL / KV_TYPE / DRAFT_KV_TYPE / UBATCH / DRAFT_UBATCH / DRAFT_MAX / CACHE_RAM / NO_KV_UNIFIED / OMP_PROC_BIND / GLOBAL_WARM_MIB / STATIC_WARM_SPEC env vars override profile defaults)
 PROFILE="${PROFILE:-speed-64k}"
 PROF_KV_TYPE="q8_0"
 PROF_DRAFT_KV_TYPE=""
@@ -54,29 +58,31 @@ PROF_DRAFT_LM_HEAD_Q4=""
 PROF_OMP_PROC_BIND="close"
 PROF_CACHE_RAM=2048
 PROF_STATIC_WARM_SPEC=""
+PROF_GLOBAL_WARM_MIB=""
 PROF_ADAPTIVE_DMAX=0
 PROF_DMAX_MIN=2
 PROF_DMAX_MAX=6
 PROF_HYBRID_NGRAM=0
 PROF_HYBRID_NGRAM_MIN=4
 PROF_HYBRID_NGRAM_MAX=12
+PROF_HYBRID_CHAIN=0
 case "$PROFILE" in
   speed-64k)
-    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_STATIC_WARM_SPEC="0:341,47:341,2:341,1:341"; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_GLOBAL_WARM_MIB=2580; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-96k)
-    PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1800; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-128k)
-    PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1280; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-160k)
-    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:341"; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=920; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-256k)
-    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:341,2:128"; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1000; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   dual-2x64k)
-    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=2048; PROF_STATIC_WARM_SPEC="0:341,47:341,22:100"; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4=""; PROF_OMP_PROC_BIND="spread" ;;
+    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1350; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4=""; PROF_OMP_PROC_BIND="spread" ;;
   quad-4x32k)
-    PROF_CTX=131072; PROF_PARALLEL=4; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:256"; PROF_DRAFT_MAX=2; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
+    PROF_CTX=131072; PROF_PARALLEL=4; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=870; PROF_DRAFT_MAX=2; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
   dual-2x128k)
-    PROF_CTX=262144; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_STATIC_WARM_SPEC="0:341"; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
+    PROF_CTX=262144; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=920; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
   *)
     echo "ERROR: unknown PROFILE='$PROFILE' (expected speed-64k, ctx-96k, ctx-128k, ctx-160k, ctx-256k, dual-2x64k, quad-4x32k, or dual-2x128k)" >&2
     exit 1 ;;
@@ -140,6 +146,10 @@ if [[ -n "$HYBRID_NGRAM" && "$HYBRID_NGRAM" != "0" ]]; then
   export LLAMA_MTP_HYBRID_NGRAM="$HYBRID_NGRAM"
   export LLAMA_MTP_HYBRID_NGRAM_MIN="${HYBRID_NGRAM_MIN:-${LLAMA_MTP_HYBRID_NGRAM_MIN:-$PROF_HYBRID_NGRAM_MIN}}"
   export LLAMA_MTP_HYBRID_NGRAM_MAX="${HYBRID_NGRAM_MAX:-${LLAMA_MTP_HYBRID_NGRAM_MAX:-$PROF_HYBRID_NGRAM_MAX}}"
+  HYBRID_CHAIN="${HYBRID_CHAIN-${LLAMA_MTP_HYBRID_CHAIN-$PROF_HYBRID_CHAIN}}"
+  if [[ -n "$HYBRID_CHAIN" ]]; then
+    export LLAMA_MTP_HYBRID_CHAIN="$HYBRID_CHAIN"
+  fi
 fi
 HYBRID_NGRAM_CORPUS="${HYBRID_NGRAM_CORPUS-${LLAMA_MTP_HYBRID_NGRAM_CORPUS-}}"
 if [[ -n "$HYBRID_NGRAM_CORPUS" ]]; then
@@ -157,8 +167,20 @@ if [[ -n "$DRAFT_LM_HEAD_Q4" && "$DRAFT_LM_HEAD_Q4" != "0" ]]; then
   export LLAMA_MTP_DRAFT_LM_HEAD_Q4="$DRAFT_LM_HEAD_Q4"
 fi
 STATIC_WARM_SPEC="${STATIC_WARM_SPEC-${LLAMA_DUAL_BAND_STATIC_WARM_SPEC-$PROF_STATIC_WARM_SPEC}}"
-if [[ "$DUAL_BAND" == "1" && "$HYBRID_CACHE_MIB" == "0" && -n "$STATIC_WARM_SPEC" ]]; then
-  export LLAMA_DUAL_BAND_STATIC_WARM_SPEC="$STATIC_WARM_SPEC"
+GLOBAL_WARM_MIB="${GLOBAL_WARM_MIB-${LLAMA_DUAL_BAND_GLOBAL_WARM_MIB-$PROF_GLOBAL_WARM_MIB}}"
+GLOBAL_WARM_EPF1="${GLOBAL_WARM_EPF1-${LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1-$GLOBAL_WARM_EPF1_DEFAULT}}"
+if [[ "$DUAL_BAND" == "1" && "$HYBRID_CACHE_MIB" == "0" ]]; then
+  if [[ -n "$STATIC_WARM_SPEC" ]]; then
+    export LLAMA_DUAL_BAND_STATIC_WARM_SPEC="$STATIC_WARM_SPEC"
+  elif [[ -n "$GLOBAL_WARM_MIB" && "$GLOBAL_WARM_MIB" != "0" ]]; then
+    export LLAMA_DUAL_BAND_GLOBAL_WARM_MIB="$GLOBAL_WARM_MIB"
+    if [[ -n "$GLOBAL_WARM_EPF1" && -f "$GLOBAL_WARM_EPF1" ]]; then
+      export LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1="$GLOBAL_WARM_EPF1"
+    fi
+  fi
+  if [[ -n "${ADAPTIVE_WARM:-${LLAMA_DUAL_BAND_ADAPTIVE_WARM:-}}" ]]; then
+    export LLAMA_DUAL_BAND_ADAPTIVE_WARM="${ADAPTIVE_WARM:-$LLAMA_DUAL_BAND_ADAPTIVE_WARM}"
+  fi
 fi
 
 MOE_ARGS=()

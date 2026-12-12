@@ -1,0 +1,42 @@
+{
+  "label": "s1_3_final_gwarm2580_merged8k_speed64k",
+  "load_s": 27.61,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1084.43,
+      "predicted_n": 256,
+      "decode_tps": 112.39,
+      "draft_n": 288,
+      "draft_accepted": 182,
+      "rss_mib": 33092.4,
+      "vram_mib": 32086.6,
+      "output_sha256": "5aa121abc80dba60",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    },
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1611.95,
+      "predicted_n": 256,
+      "decode_tps": 106.37,
+      "draft_n": 289,
+      "draft_accepted": 181,
+      "rss_mib": 33249.4,
+      "vram_mib": 32146.9,
+      "output_sha256": "2e0e59a83b1dc6f2",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    },
+    {
+      "prompt_n": 46757,
+      "prompt_tps": 1492.75,
+      "predicted_n": 256,
+      "decode_tps": 113.44,
+      "draft_n": 274,
+      "draft_accepted": 186,
+      "rss_mib": 33302.5,
+      "vram_mib": 32152.1,
+      "output_sha256": "ecd3c353713203a8",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 446 times, but the actual request is clear: they want a technical analysis"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "label": "s0_timing_audit",
+  "load_s": 29.54,
+  "runs": [
+    {
+      "prompt_n": 962,
+      "prompt_tps": 1365.1,
+      "predicted_n": 200,
+      "decode_tps": 101.75,
+      "draft_n": 232,
+      "draft_accepted": 140,
+      "rss_mib": 31248.6,
+      "vram_mib": 32097.1,
+      "output_sha256": "ad3f8daaae90ae39",
+      "output_preview": "<think>\\nThe user is asking me to analyze a complex systems topic related to running large MoE models (125B+ parameters) "
+    }
+  ]
+}

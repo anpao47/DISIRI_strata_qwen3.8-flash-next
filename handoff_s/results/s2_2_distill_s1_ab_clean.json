@@ -1,0 +1,205 @@
+{
+  "baseline": {
+    "eval_prod_pass": true,
+    "eval_prod_6task_avg_tps": 83.4,
+    "eval_prod_6task_peak_tps": 92.44,
+    "eval_prod_all8_avg_tps": 82.38,
+    "eval_prod_all8_ml": 3.854,
+    "coding_greedy_avg_tps": 95.85,
+    "coding_greedy_ml": 3.393,
+    "coding_greedy_runs": [
+      {
+        "n": 512,
+        "tps": 91.34,
+        "acc_rate": 0.49499,
+        "acc": 346,
+        "gen": 699,
+        "ml": 3.1
+      },
+      {
+        "n": 512,
+        "tps": 98.75,
+        "acc_rate": 0.59248,
+        "acc": 378,
+        "gen": 638,
+        "ml": 3.72
+      },
+      {
+        "n": 512,
+        "tps": 97.46,
+        "acc_rate": 0.53582,
+        "acc": 359,
+        "gen": 670,
+        "ml": 3.36
+      }
+    ],
+    "coding_temp06_avg_tps": 89.99,
+    "coding_temp06_ml": 3.11,
+    "coding_temp06_runs": [
+      {
+        "n": 512,
+        "tps": 90.74,
+        "acc_rate": 0.48442,
+        "acc": 342,
+        "gen": 706,
+        "ml": 3.02
+      },
+      {
+        "n": 512,
+        "tps": 87.31,
+        "acc_rate": 0.51982,
+        "acc": 354,
+        "gen": 681,
+        "ml": 3.25
+      },
+      {
+        "n": 512,
+        "tps": 91.92,
+        "acc_rate": 0.50073,
+        "acc": 344,
+        "gen": 687,
+        "ml": 3.06
+      }
+    ]
+  },
+  "distillR1": {
+    "eval_prod_pass": true,
+    "eval_prod_6task_avg_tps": 84.59,
+    "eval_prod_6task_peak_tps": 95.37,
+    "eval_prod_all8_avg_tps": 82.66,
+    "eval_prod_all8_ml": 3.894,
+    "coding_greedy_avg_tps": 94.84,
+    "coding_greedy_ml": 3.253,
+    "coding_greedy_runs": [
+      {
+        "n": 512,
+        "tps": 89.69,
+        "acc_rate": 0.46685,
+        "acc": 338,
+        "gen": 724,
+        "ml": 2.95
+      },
+      {
+        "n": 512,
+        "tps": 91.43,
+        "acc_rate": 0.52802,
+        "acc": 358,
+        "gen": 678,
+        "ml": 3.34
+      },
+      {
+        "n": 512,
+        "tps": 103.4,
+        "acc_rate": 0.5808,
+        "acc": 363,
+        "gen": 625,
+        "ml": 3.47
+      }
+    ],
+    "coding_temp06_avg_tps": 90.73,
+    "coding_temp06_ml": 3.123,
+    "coding_temp06_runs": [
+      {
+        "n": 512,
+        "tps": 89.67,
+        "acc_rate": 0.47692,
+        "acc": 341,
+        "gen": 715,
+        "ml": 3.01
+      },
+      {
+        "n": 512,
+        "tps": 85.56,
+        "acc_rate": 0.48729,
+        "acc": 345,
+        "gen": 708,
+        "ml": 3.08
+      },
+      {
+        "n": 512,
+        "tps": 96.97,
+        "acc_rate": 0.53951,
+        "acc": 355,
+        "gen": 658,
+        "ml": 3.28
+      }
+    ]
+  },
+  "distillS1": {
+    "eval_prod_pass": true,
+    "eval_prod_6task_avg_tps": 86.91,
+    "eval_prod_6task_peak_tps": 96.43,
+    "eval_prod_all8_avg_tps": 82.14,
+    "eval_prod_all8_ml": 3.897,
+    "coding_greedy_avg_tps": 92.34,
+    "coding_greedy_ml": 3.17,
+    "coding_greedy_runs": [
+      {
+        "n": 512,
+        "tps": 83.8,
+        "acc_rate": 0.42119,
+        "acc": 326,
+        "gen": 774,
+        "ml": 2.77
+      },
+      {
+        "n": 512,
+        "tps": 93.05,
+        "acc_rate": 0.56094,
+        "acc": 359,
+        "gen": 640,
+        "ml": 3.36
+      },
+      {
+        "n": 512,
+        "tps": 100.17,
+        "acc_rate": 0.553,
+        "acc": 360,
+        "gen": 651,
+        "ml": 3.38
+      }
+    ],
+    "coding_temp06_avg_tps": 88.23,
+    "coding_temp06_ml": 3.067,
+    "coding_temp06_runs": [
+      {
+        "n": 512,
+        "tps": 86.04,
+        "acc_rate": 0.45183,
+        "acc": 333,
+        "gen": 737,
+        "ml": 2.88
+      },
+      {
+        "n": 512,
+        "tps": 86.02,
+        "acc_rate": 0.51694,
+        "acc": 351,
+        "gen": 679,
+        "ml": 3.21
+      },
+      {
+        "n": 512,
+        "tps": 92.62,
+        "acc_rate": 0.50072,
+        "acc": 346,
+        "gen": 691,
+        "ml": 3.11
+      }
+    ]
+  },
+  "deltas_vs_baseline": {
+    "R1_prod_tps_pct": 1.43,
+    "R1_prod_ml": 0.04,
+    "R1_greedy_tps_pct": -1.05,
+    "R1_greedy_ml": -0.14,
+    "R1_temp06_tps_pct": 0.82,
+    "R1_temp06_ml": 0.013,
+    "S1_prod_tps_pct": 4.21,
+    "S1_prod_ml": 0.043,
+    "S1_greedy_tps_pct": -3.66,
+    "S1_greedy_ml": -0.223,
+    "S1_temp06_tps_pct": -1.96,
+    "S1_temp06_ml": -0.043
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "label": "s1_2_candC_hyb2full_5part",
+  "load_s": 28.57,
+  "runs": [
+    {
+      "prompt_n": 7722,
+      "prompt_tps": 1542.23,
+      "predicted_n": 256,
+      "decode_tps": 101.43,
+      "draft_n": 302,
+      "draft_accepted": 179,
+      "rss_mib": 32518.4,
+      "vram_mib": 32304.8,
+      "output_sha256": "1b379ee036509f71",
+      "output_preview": "<think>\\nThe user has repeated the same prompt 74 times, which is clearly a spam/padding attempt. The actual request is s"
+    }
+  ]
+}
