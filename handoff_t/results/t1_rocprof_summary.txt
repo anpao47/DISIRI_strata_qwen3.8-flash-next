@@ -1,0 +1,39 @@
+=== STRATA-DISIRI POST-T1 ROCPROFV3 SUMMARY (HEAD=7cb0139, speed-64k dmax=4) ===
+Steady-state window: 57958 kernel dispatches across 35 verify cycles
+Wall time/cycle : 39.63 ms
+GPU busy/cycle  : 25.43 ms (64.2% duty)
+Host/bubble gap : 14.19 ms/cycle
+Dispatches/cycle: 1655.9
+
+Kernel Family                                  Calls/c     ms/c    %GPU
+------------------------------------------------------------------------
+mul_mat_vec_q_moe<                               118.5    6.128  24.09%
+mul_mat_vec_q<                                   277.9    5.425  21.33%
+mul_mat_vec_q_multi<                              56.0    4.396  17.28%
+Cijk_Alik_Bljk_S_B_Bias_HA_S_SAV_UserArgs_MT6      6.2    1.693   6.65%
+dsv4_hc_pre_w_up_q8_0_f32                        105.4    1.267   4.98%
+mul_mat_q<                                        18.7    1.069   4.20%
+mul_mat_vec_f_pair_kernel                         85.3    0.772   3.04%
+topk_moe_cuda                                     51.7    0.670   2.63%
+moe_weighted_reduction_f32                        51.7    0.642   2.52%
+gated_delta_net_cuda                              36.0    0.605   2.38%
+mul_mat_vec_f_splitk_f32_kernel                   87.8    0.365   1.44%
+false,                                            15.7    0.246   0.97%
+dsv4_hc_post_rms_norm_mul_f32                     97.7    0.241   0.95%
+ssm_conv_state_f32                                36.0    0.184   0.72%
+mul_mat_f                                         22.6    0.172   0.68%
+unary_gated_op_kernel<&                           82.8    0.163   0.64%
+rms_norm_mul_rope_f32                             44.4    0.129   0.51%
+k_scatter_h2d_batch                                8.7    0.094   0.37%
+quantize_q8_1                                     56.0    0.085   0.33%
+rms_norm_mul_sigmoid_f32                          36.0    0.084   0.33%
+4l,                                               12.0    0.081   0.32%
+k_argsort_f32_i32<                                12.0    0.073   0.29%
+k_bin_bcast<&                                     32.4    0.068   0.27%
+rms_norm_f32                                      25.9    0.062   0.24%
+argmax_f32                                         4.7    0.060   0.24%
+fwht_cuda_set_rows_q8_0                           24.0    0.058   0.23%
+mul_mat_vec_f                                      8.5    0.058   0.23%
+mm_ids_helper                                      3.5    0.051   0.20%
+qsa_kpool_update_q8_0_kernel<                     12.0    0.048   0.19%
+quantize_mmq_q8_1<float,                          18.7    0.041   0.16%

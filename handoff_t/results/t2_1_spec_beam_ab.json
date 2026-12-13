@@ -1,0 +1,186 @@
+{
+  "decision": "NO-GO (reverted)",
+  "reason": "2-branch verification on RDNA 4 hybrid GDN+MoE adds +38-40% verify latency + graph-shape thrashing + ~400 MiB VRAM while rescuing only ~21% of forked steps (+10.2% mean_len -> -20% to -29% net t/s).",
+  "runs": [
+    {
+      "label": "t2_1_real_b1",
+      "branches": 1,
+      "fork_margin": null,
+      "fork_max_pos": null,
+      "dmax": 4,
+      "gwarm_mib": 2400,
+      "decode_tps": [
+        116.06,
+        101.2,
+        115.6
+      ],
+      "avg_decode_tps": 110.95,
+      "mean_len_per_run": [
+        3.59,
+        3.27,
+        3.7
+      ],
+      "avg_mean_len": 3.52,
+      "peak_vram_mib": 31835.7,
+      "forks": 0,
+      "alt_wins": 0,
+      "graphs_reused_last": 228,
+      "graph_reallocs_last": 32,
+      "shas": [
+        "426b32f7ab4af60b",
+        "6656ab8a2d44c31d",
+        "ecd3c353713203a8"
+      ]
+    },
+    {
+      "label": "t2_1_real_b2_m10_p0_d4",
+      "branches": 2,
+      "fork_margin": 1.0,
+      "fork_max_pos": 0,
+      "dmax": 4,
+      "gwarm_mib": 2400,
+      "decode_tps": [
+        89.23,
+        94.05,
+        82.23
+      ],
+      "avg_decode_tps": 88.5,
+      "mean_len_per_run": [
+        3.15,
+        3.31,
+        3.49
+      ],
+      "avg_mean_len": 3.317,
+      "peak_vram_mib": 32235.5,
+      "forks": 38,
+      "alt_wins": 8,
+      "graphs_reused_last": 170,
+      "graph_reallocs_last": 39,
+      "shas": [
+        "cfe4ea730a68c27e",
+        "6656ab8a2d44c31d",
+        "9eea16c6e173fe73"
+      ]
+    },
+    {
+      "label": "t2_1_real_b2_m15_p1_d4",
+      "branches": 2,
+      "fork_margin": 1.5,
+      "fork_max_pos": 1,
+      "dmax": 4,
+      "gwarm_mib": 2400,
+      "decode_tps": [
+        81.43,
+        80.03,
+        77.02
+      ],
+      "avg_decode_tps": 79.49,
+      "mean_len_per_run": [
+        3.45,
+        3.64,
+        4.05
+      ],
+      "avg_mean_len": 3.713,
+      "peak_vram_mib": 32223.8,
+      "forks": 104,
+      "alt_wins": 22,
+      "graphs_reused_last": 63,
+      "graph_reallocs_last": 63,
+      "shas": [
+        "734b4382a0cd1670",
+        "c1348b936009e261",
+        "c438e8473a524365"
+      ]
+    },
+    {
+      "label": "t2_1_real_b2_m25_p1_d4",
+      "branches": 2,
+      "fork_margin": 2.5,
+      "fork_max_pos": 1,
+      "dmax": 4,
+      "gwarm_mib": 2400,
+      "decode_tps": [
+        85.93,
+        80.24,
+        68.77
+      ],
+      "avg_decode_tps": 78.31,
+      "mean_len_per_run": [
+        3.81,
+        3.92,
+        3.91
+      ],
+      "avg_mean_len": 3.88,
+      "peak_vram_mib": 32223.8,
+      "forks": 118,
+      "alt_wins": 25,
+      "graphs_reused_last": 62,
+      "graph_reallocs_last": 74,
+      "shas": [
+        "8c885a3d86e1904b",
+        "67e2e00a474fd1e2",
+        "79f673ebac3ac7b6"
+      ]
+    },
+    {
+      "label": "t2_1_real_b2_m990_p0_d4",
+      "branches": 2,
+      "fork_margin": 99.0,
+      "fork_max_pos": 0,
+      "dmax": 4,
+      "gwarm_mib": 2400,
+      "decode_tps": [
+        70.81,
+        64.02,
+        52.55
+      ],
+      "avg_decode_tps": 62.46,
+      "mean_len_per_run": [
+        3.54,
+        3.63,
+        3.92
+      ],
+      "avg_mean_len": 3.697,
+      "peak_vram_mib": 32235.2,
+      "forks": 225,
+      "alt_wins": 15,
+      "graphs_reused_last": 30,
+      "graph_reallocs_last": 166,
+      "shas": [
+        "977d617add4f2aa1",
+        "2e0e59a83b1dc6f2",
+        "235b866178625700"
+      ]
+    },
+    {
+      "label": "t2_1_real_b2_m15_p1_d5",
+      "branches": 2,
+      "fork_margin": 1.5,
+      "fork_max_pos": 1,
+      "dmax": 5,
+      "gwarm_mib": 2400,
+      "decode_tps": [
+        83.06,
+        85.41,
+        75.34
+      ],
+      "avg_decode_tps": 81.27,
+      "mean_len_per_run": [
+        3.98,
+        4.23,
+        4.18
+      ],
+      "avg_mean_len": 4.13,
+      "peak_vram_mib": 32231.9,
+      "forks": 86,
+      "alt_wins": 17,
+      "graphs_reused_last": 60,
+      "graph_reallocs_last": 50,
+      "shas": [
+        "8c885a3d86e1904b",
+        "67e2e00a474fd1e2",
+        "9e67e20e40048227"
+      ]
+    }
+  ]
+}

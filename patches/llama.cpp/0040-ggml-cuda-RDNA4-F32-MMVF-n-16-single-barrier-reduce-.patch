@@ -1,7 +1,7 @@
 From a276a416ba637c7736191d05be9883acc53144eb Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 15:06:47 -0500
-Subject: [PATCH 40/58] ggml-cuda: RDNA4 F32 MMVF n<=16, single-barrier reduce,
+Subject: [PATCH 40/60] ggml-cuda: RDNA4 F32 MMVF n<=16, single-barrier reduce,
  MMVQ n=3,6,7 fusion (O1.2)
 
 - Extend F32 mul_mat_vec_f and mul_mat_vec_f_pair_kernel from n<=10 to n<=16

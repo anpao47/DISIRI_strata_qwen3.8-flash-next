@@ -1,7 +1,7 @@
 From ce5158fc701b944107447771865b0aeb4e114a63 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 23:39:28 -0500
-Subject: [PATCH 47/58] strata-disiri: fix fusion memory-range check for
+Subject: [PATCH 47/60] strata-disiri: fix fusion memory-range check for
  same-buffer GGML_OP_NONE scheduler leaves
 
 ---

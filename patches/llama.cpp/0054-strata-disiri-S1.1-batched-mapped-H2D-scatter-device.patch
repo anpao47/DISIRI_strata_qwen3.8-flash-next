@@ -1,7 +1,7 @@
 From f778e6cb6d39f8847ca5e5a7ac843c3472fc26ca Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Fri, 11 Dec 2026 16:53:41 -0500
-Subject: [PATCH 54/58] strata-disiri(S1.1): batched mapped H2D scatter,
+Subject: [PATCH 54/60] strata-disiri(S1.1): batched mapped H2D scatter,
  device-resident MTP h_nextn, async PLE readahead, AVX-512 sampling &
  target/MTP float4 GPU argmax
 

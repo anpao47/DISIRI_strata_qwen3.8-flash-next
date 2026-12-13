@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track S Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s1 DistillS1 / r1 DistillR1, S1.1 batched mapped H2D scatter + dev-resident h_nextn + async PLE readahead + GPU/AVX-512 argmax, S1.2 bottleneck-weighted global warm allocator, S1.3 third-wave RDNA 4 fusions, S2.1 n-gram+MTP suffix chaining + live corpus hot-reload):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, gwarm=2580+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (89.78 avg / 99.29 peak; 90.49 / 97.64 w/ MTP_DISTILL=s1), 112.39/106.37/113.44 t/s (256g dmax=4), 146.17/140.76 t/s edit/multi-turn cache-ram, 32,151 MiB VRAM, 35.31 GiB RSS
+# Track T Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s2 DistillS2 / s1 DistillS1 / r1 DistillR1, T1.1 bit-exact sibling dense MMVQ pair/triple fusion Q6_K/Q8_0, T1.3 RDNA 4 MMVQ n<=12 unlock & mul_mat_vec_q_moe rpb=4/8):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, gwarm=2580+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (91.22 avg / 101.93 peak; 91.73 / 101.69 w/ MTP_DISTILL=s1), 115.19/108.92/116.13 t/s (256g dmax=4), 123.31/133.65 t/s edit/multi-turn cache-ram, 32,153 MiB VRAM, 35.34 GiB RSS
 #   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, gwarm=1800+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
 #   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, gwarm=1280+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=920+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,263.0 t/s pp & needle PASS @ 145K, 31,841 MiB VRAM, 32.54 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1000+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (76.41 avg / 84.74 peak), 92.76 t/s 57K repo-edit, 233K needle PASS (1,224.6 t/s pp) @ 31,850 MiB VRAM, 33.85 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, dmax=3, spread, dwin=4096, gargmax=1, 151.06 t/s combined 2-slot decode, 75.19 t/s parked 37.8K reuse, 32,160 MiB VRAM, 34.10 GiB RSS
-#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=870+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 163.93 t/s combined 4-slot decode, 84.76 t/s 28.4K reuse, 32,155 MiB VRAM, 33.56 GiB RSS
-#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=920+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 134.76 t/s combined 2-slot decode, 1,289.8 t/s pp & key PASS @ 97.8K parked reuse, 31,676 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=920+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,260.5 t/s pp & needle PASS @ 145K, 31,855 MiB VRAM, 32.56 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1000+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (78.58 avg / 87.74 peak), 90.72 t/s 57K repo-edit, 233K needle PASS (1,221.9 t/s pp) @ 31,851 MiB VRAM, 33.89 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, dmax=3, spread, dwin=4096, gargmax=1, 151.30 t/s combined 2-slot decode, 74.76 t/s parked 37.8K reuse, 32,165 MiB VRAM, 34.13 GiB RSS
+#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=870+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 169.23 t/s combined 4-slot decode (148.89 wall agg), 84.39 t/s 28.4K reuse, 32,157 MiB VRAM, 33.59 GiB RSS
+#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=920+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 142.50 t/s combined 2-slot decode (128.64 wall agg), 1,286.1 t/s pp & key PASS @ 97.8K parked reuse, 31,672 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -43,6 +43,7 @@ DEFAULT_DB_MODEL="$MODELS_DIR/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-
 DEFAULT_MTP_IQ4NL="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf"
 DEFAULT_MTP_DISTILL_R1="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf"
 DEFAULT_MTP_DISTILL_S1="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS1.gguf"
+DEFAULT_MTP_DISTILL_S2="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS2.gguf"
 DEFAULT_MTP_Q8="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
 MTP_DISTILL="${MTP_DISTILL:-0}"
 MTP_EXPLICIT=0
@@ -61,6 +62,13 @@ else
         echo "ERROR: default MTP draft not found: $DEFAULT_MTP_IQ4NL" >&2
         exit 1
       fi
+      ;;
+    s2|S2)
+      if [[ ! -f "$DEFAULT_MTP_DISTILL_S2" ]]; then
+        echo "ERROR: requested MTP_DISTILL=$MTP_DISTILL not found: $DEFAULT_MTP_DISTILL_S2" >&2
+        exit 1
+      fi
+      MTP="$DEFAULT_MTP_DISTILL_S2"
       ;;
     s1|S1)
       if [[ ! -f "$DEFAULT_MTP_DISTILL_S1" ]]; then
@@ -84,7 +92,7 @@ else
       MTP="$DEFAULT_MTP_Q8"
       ;;
     *)
-      echo "ERROR: unknown MTP_DISTILL='$MTP_DISTILL' (expected 0|base, s1, r1|1, or q8)" >&2
+      echo "ERROR: unknown MTP_DISTILL='$MTP_DISTILL' (expected 0|base, s2, s1, r1|1, or q8)" >&2
       exit 1
       ;;
   esac
