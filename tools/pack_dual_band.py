@@ -36,6 +36,46 @@ from typing import Dict, List, Optional, Tuple
 GGUF_MAGIC = b"GGUF"
 GGML_TYPE_I32 = 26
 
+# GGML type ID -> (name, block_size, type_size_bytes)
+GGML_TYPES: Dict[int, Tuple[str, int, int]] = {
+    0:  ("F32",     1,   4),
+    1:  ("F16",     1,   2),
+    2:  ("Q4_0",   32,  18),
+    3:  ("Q4_1",   32,  20),
+    6:  ("Q5_0",   32,  22),
+    7:  ("Q5_1",   32,  24),
+    8:  ("Q8_0",   32,  34),
+    9:  ("Q8_1",   32,  36),
+    10: ("Q2_K",  256,  84),
+    11: ("Q3_K",  256, 110),
+    12: ("Q4_K",  256, 144),
+    13: ("Q5_K",  256, 176),
+    14: ("Q6_K",  256, 210),
+    15: ("Q8_K",  256, 292),
+    16: ("IQ2_XXS", 256, 66),
+    17: ("IQ2_XS",  256, 74),
+    18: ("IQ3_XXS", 256, 98),
+    19: ("IQ1_S",   256, 50),
+    20: ("IQ4_NL",   32, 18),
+    21: ("IQ3_S",   256, 110),
+    22: ("IQ2_S",   256, 82),
+    23: ("IQ4_XS",  256, 136),
+    24: ("I8",        1,   1),
+    25: ("I16",       1,   2),
+    26: ("I32",       1,   4),
+    27: ("I64",       1,   8),
+    28: ("F64",       1,   8),
+    29: ("IQ1_M",   256,  56),
+    30: ("BF16",      1,   2),
+    34: ("TQ1_0",   256,  54),
+    35: ("TQ2_0",   256,  66),
+    39: ("MXFP4",    32,  17),
+    40: ("NVFP4",    64,  36),
+    41: ("Q1_0",    128,  18),
+    42: ("Q2_0",     64,  18),
+    43: ("F8_E4M3",   1,   1),
+}
+
 # Fixed-size GGUF metadata value types
 _FIX_SIZES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 
@@ -231,50 +271,86 @@ def read_epf1(path: Path) -> Tuple[int, int, Dict[int, List[int]]]:
     if len(data) < 20 or data[:4] != b"EPF1":
         raise ValueError(f"{path}: invalid EPF1 magic")
     n_layer, n_expert, n_entries, _reserved = struct.unpack_from("<4I", data, 4)
+    expected_len = 20 + 12 * n_entries
+    if len(data) != expected_len:
+        raise ValueError(f"{path}: EPF1 length mismatch (got {len(data)}, expected {expected_len} for {n_entries} entries)")
     pos = 20
     per_layer_ranked: Dict[int, List[Tuple[float, int]]] = defaultdict(list)
+    seen_pairs: set[Tuple[int, int]] = set()
     for _ in range(n_entries):
         il, e, seed = struct.unpack_from("<IIf", data, pos)
         pos += 12
+        if il >= n_layer:
+            raise ValueError(f"{path}: EPF1 layer index {il} out of range [0, {n_layer})")
+        if e >= n_expert:
+            raise ValueError(f"{path}: EPF1 expert index {e} out of range [0, {n_expert})")
+        if (il, e) in seen_pairs:
+            raise ValueError(f"{path}: duplicate EPF1 entry for (layer={il}, expert={e})")
+        seen_pairs.add((il, e))
         per_layer_ranked[il].append((seed, e))
 
     order_by_layer: Dict[int, List[int]] = {}
     for il in range(n_layer):
-        seen = set()
-        ordered: List[int] = []
-        # EPF1 entries are already sorted hottest-first; sort stably by (-seed, e)
-        for _seed, e in sorted(per_layer_ranked.get(il, []), key=lambda x: (-x[0], x[1])):
-            if 0 <= e < n_expert and e not in seen:
-                ordered.append(e)
-                seen.add(e)
-        for e in range(n_expert):
-            if e not in seen:
-                ordered.append(e)
+        ordered = [e for _seed, e in sorted(per_layer_ranked.get(il, []), key=lambda x: (-x[0], x[1]))]
+        if len(ordered) != n_expert or set(ordered) != set(range(n_expert)):
+            raise ValueError(
+                f"{path}: layer {il} does not contain a complete permutation of [0, {n_expert}) "
+                f"(got {len(ordered)} entries)"
+            )
         order_by_layer[il] = ordered
     return n_layer, n_expert, order_by_layer
 
 
-def copy_range(src_f, dst_f, offset: int, nbytes: int, chunk: int = 32 * 1024 * 1024) -> None:
+def copy_range(src_f, dst_f, offset: int, nbytes: int, chunk: int = 32 * 1024 * 1024) -> int:
     src_f.seek(offset)
     rem = nbytes
+    written = 0
     while rem > 0:
         buf = src_f.read(min(chunk, rem))
         if not buf:
             raise EOFError(f"Unexpected EOF at offset {offset}, remaining {rem}")
         dst_f.write(buf)
+        written += len(buf)
         rem -= len(buf)
+    return written
 
 
-def compute_exact_tensor_nbytes(ti: TensorInfo, n_expert: int) -> Tuple[int, int]:
-    """Return (expert_nbytes, total_exact_nbytes) stripping trailing alignment padding."""
-    # Because GGML aligns tensor offsets to `alignment` (32B), `ti.nbytes` from offset diff
-    # may include up to 31 bytes of trailing padding. Each expert slice has identical byte size.
-    expert_nbytes = ti.nbytes // n_expert
-    # Verify padding is strictly < alignment (32 bytes)
-    rem = ti.nbytes - expert_nbytes * n_expert
-    if rem >= 64:
-        raise ValueError(f"{ti.name}: unexpected remainder {rem} bytes when dividing {ti.nbytes} by {n_expert}")
-    return expert_nbytes, expert_nbytes * n_expert
+def compute_exact_tensor_nbytes(ti: TensorInfo, n_expert: int, alignment: int = 32) -> Tuple[int, int]:
+    """Return (expert_nbytes, total_exact_nbytes) derived from GGML block layout and dimensions."""
+    if len(ti.dims) < 3 or ti.dims[2] != n_expert:
+        raise ValueError(f"{ti.name}: expected 3D expert tensor with dims[2]=={n_expert}, got {ti.dims}")
+    if ti.ggml_type not in GGML_TYPES:
+        raise ValueError(f"{ti.name}: unsupported GGML type {ti.ggml_type}")
+    tname, bsz, tsz = GGML_TYPES[ti.ggml_type]
+    ne0, ne1 = ti.dims[0], ti.dims[1]
+    if bsz > 1 and ne0 % bsz != 0:
+        raise ValueError(f"{ti.name}: ne[0]={ne0} is not divisible by block size {bsz} ({tname})")
+    extra = 1
+    for d in ti.dims[3:]:
+        extra *= d
+    expert_nbytes = (ne0 // bsz) * tsz * ne1 * extra
+    total_exact = expert_nbytes * n_expert
+    if total_exact > ti.nbytes:
+        raise ValueError(f"{ti.name}: computed payload {total_exact}B exceeds offset span {ti.nbytes}B")
+    pad = ti.nbytes - total_exact
+    if pad >= max(alignment, 32):
+        raise ValueError(f"{ti.name}: unexpected trailing padding {pad}B (span={ti.nbytes}B, exact={total_exact}B)")
+    return expert_nbytes, total_exact
+
+
+def _paths_alias(out_path: Path, input_paths: List[Path]) -> Optional[Path]:
+    out_resolved = out_path.resolve(strict=False)
+    for inp in input_paths:
+        inp_resolved = inp.resolve(strict=False)
+        if out_resolved == inp_resolved:
+            return inp
+        if out_path.exists() and inp.exists():
+            try:
+                if os.path.samefile(out_path, inp):
+                    return inp
+            except OSError:
+                pass
+    return None
 
 
 def main() -> int:
@@ -296,11 +372,24 @@ def main() -> int:
 
     hot_paths: List[Path] = list(args.hot_gguf)
     cold_paths: List[Path] = list(args.cold_gguf) if args.cold_gguf else hot_paths
+    aliased = _paths_alias(args.out, hot_paths + cold_paths + [args.profile])
+    if aliased is not None:
+        raise ValueError(f"Refusing to overwrite input path {aliased} via --out {args.out}")
+
     hot_meta = parse_gguf_shards(hot_paths)
     cold_meta = hot_meta if cold_paths == hot_paths else parse_gguf_shards(cold_paths)
 
     epf_layers, epf_experts, epf_order = read_epf1(args.profile)
     n_expert = hot_meta.n_expert or epf_experts
+    if hot_meta.n_expert and epf_experts != hot_meta.n_expert:
+        raise ValueError(
+            f"EPF1 expert count mismatch: profile {args.profile} has {epf_experts} experts, "
+            f"but GGUF {hot_paths[0]} has {hot_meta.n_expert}"
+        )
+    if cold_meta.n_expert and cold_meta.n_expert != n_expert:
+        raise ValueError(
+            f"Cold GGUF expert count mismatch: {cold_meta.n_expert} vs hot {n_expert}"
+        )
     max_layer = args.max_layer if args.max_layer is not None else hot_meta.n_layer_trunk
     n_hot_default = max(1, min(n_expert - 1, int(round(n_expert * args.hot_frac))))
     per_layer_hot_overrides: Dict[int, int] = {}
@@ -312,6 +401,18 @@ def main() -> int:
     n_hot_by_layer: Dict[int, int] = {
         il: per_layer_hot_overrides.get(il, n_hot_default) for il in range(max_layer)
     }
+
+    # Verify every split MoE layer present in the GGUF is covered by EPF1
+    moe_layers_present = {
+        int(m.group(1))
+        for ti in hot_meta.tensors
+        if (m := _MOE_TENSOR_RE.match(ti.name)) and int(m.group(1)) < max_layer
+    }
+    missing_epf_layers = sorted(il for il in moe_layers_present if il not in epf_order)
+    if missing_epf_layers:
+        raise ValueError(
+            f"EPF1 profile {args.profile} ({epf_layers} layers) missing required MoE layers: {missing_epf_layers}"
+        )
 
     print(f"=== Dual-Band Per-Expert GGUF Packer ===")
     print(f"Hot source : {', '.join(p.name for p in hot_paths)} ({hot_meta.n_tensors} tensors)")
@@ -327,11 +428,15 @@ def main() -> int:
     layer_hot_order: Dict[int, List[int]] = {}
     layer_cold_order: Dict[int, List[int]] = {}
     layer_maps: Dict[int, Tuple[bytes, bytes, bytes]] = {}
-    for il in range(max_layer):
+    for il in sorted(moe_layers_present):
         k_hot = n_hot_by_layer[il]
-        order = epf_order.get(il, list(range(n_expert)))
+        order = epf_order[il]
+        if len(order) != n_expert:
+            raise ValueError(f"Layer {il}: EPF1 order length {len(order)} != {n_expert}")
         hot_ids = order[:k_hot]
         cold_ids = order[k_hot:]
+        if len(hot_ids) != k_hot or len(cold_ids) != (n_expert - k_hot) or set(hot_ids) & set(cold_ids):
+            raise ValueError(f"Layer {il}: invalid hot/cold split ({len(hot_ids)}/{len(cold_ids)} for {n_expert})")
         layer_hot_order[il] = hot_ids
         layer_cold_order[il] = cold_ids
 
@@ -383,13 +488,14 @@ def main() -> int:
             n_hot = n_hot_by_layer[il]
             n_cold = n_expert - n_hot
             cold_ti = cold_meta.tensor_map[ti.name]
-            assert ti.dims == cold_ti.dims and ti.dims[2] == n_expert, f"Shape mismatch on {ti.name}: {ti.dims} vs {cold_ti.dims}"
+            if ti.dims != cold_ti.dims or len(ti.dims) < 3 or ti.dims[2] != n_expert:
+                raise ValueError(f"Shape mismatch on {ti.name}: {ti.dims} vs {cold_ti.dims} (n_expert={n_expert})")
 
             # Hot band (fused gate_up or separate)
             if base == "ffn_gate_exps" and il in fused_hot_layers:
                 up_ti = hot_meta.tensor_map[f"blk.{il}.ffn_up_exps.weight"]
-                g_eb, _ = compute_exact_tensor_nbytes(ti, n_expert)
-                u_eb, _ = compute_exact_tensor_nbytes(up_ti, n_expert)
+                g_eb, _ = compute_exact_tensor_nbytes(ti, n_expert, hot_meta.alignment)
+                u_eb, _ = compute_exact_tensor_nbytes(up_ti, n_expert, hot_meta.alignment)
                 hot_dims = [ti.dims[0], ti.dims[1] * 2, n_hot]
                 hot_nb = (g_eb + u_eb) * n_hot
                 out_plan.append((f"blk.{il}.ffn_gate_up_exps.weight", hot_dims, ti.ggml_type, hot_nb,
@@ -398,7 +504,7 @@ def main() -> int:
             elif base == "ffn_up_exps" and il in fused_hot_layers:
                 pass  # already emitted as ffn_gate_up_exps.weight
             else:
-                hot_eb, _ = compute_exact_tensor_nbytes(ti, n_expert)
+                hot_eb, _ = compute_exact_tensor_nbytes(ti, n_expert, hot_meta.alignment)
                 hot_dims = [ti.dims[0], ti.dims[1], n_hot]
                 hot_nb = hot_eb * n_hot
                 out_plan.append((ti.name, hot_dims, ti.ggml_type, hot_nb, ("slice_hot", ti, hot_eb, layer_hot_order[il])))
@@ -407,8 +513,8 @@ def main() -> int:
             # Cold band (fused gate_up or separate)
             if base == "ffn_gate_exps" and il in fused_cold_layers:
                 cold_up_ti = cold_meta.tensor_map[f"blk.{il}.ffn_up_exps.weight"]
-                cg_eb, _ = compute_exact_tensor_nbytes(cold_ti, n_expert)
-                cu_eb, _ = compute_exact_tensor_nbytes(cold_up_ti, n_expert)
+                cg_eb, _ = compute_exact_tensor_nbytes(cold_ti, n_expert, cold_meta.alignment)
+                cu_eb, _ = compute_exact_tensor_nbytes(cold_up_ti, n_expert, cold_meta.alignment)
                 cold_dims = [cold_ti.dims[0], cold_ti.dims[1] * 2, n_cold]
                 cold_nb = (cg_eb + cu_eb) * n_cold
                 out_plan.append((f"blk.{il}.ffn_gate_up_exps_cold.weight", cold_dims, cold_ti.ggml_type, cold_nb,
@@ -417,7 +523,7 @@ def main() -> int:
             elif base == "ffn_up_exps" and il in fused_cold_layers:
                 pass  # already emitted as ffn_gate_up_exps_cold.weight
             else:
-                cold_eb, _ = compute_exact_tensor_nbytes(cold_ti, n_expert)
+                cold_eb, _ = compute_exact_tensor_nbytes(cold_ti, n_expert, cold_meta.alignment)
                 cold_dims = [cold_ti.dims[0], cold_ti.dims[1], n_cold]
                 cold_nb = cold_eb * n_cold
                 out_plan.append((f"blk.{il}.{base}_cold.weight", cold_dims, cold_ti.ggml_type, cold_nb, ("slice_cold", cold_ti, cold_eb, layer_cold_order[il])))
@@ -476,57 +582,83 @@ def main() -> int:
     print(f"  Dense + MTP      : {dense_bytes_total / (1024**3):.2f} GiB")
     print(f"  Total payload    : {rel_off / (1024**3):.2f} GiB")
 
-    with ExitStack() as stack:
-        src_handles = {p: stack.enter_context(p.open("rb")) for p in dict.fromkeys(hot_paths + cold_paths)}
-        f_out = stack.enter_context(args.out.open("wb"))
-        f_out.write(GGUF_MAGIC)
-        f_out.write(struct.pack("<IQQ", hot_meta.version, len(out_plan), hot_meta.n_kv))
-        f_out.write(kv_bytes)
-        for ch in ti_chunks:
-            f_out.write(ch)
-        cur_pos = f_out.tell()
-        hdr_pad = (-cur_pos) % align
-        if hdr_pad:
-            f_out.write(b"\x00" * hdr_pad)
+    tmp_out = args.out.with_name(f".{args.out.name}.tmp.{os.getpid()}")
+    try:
+        with ExitStack() as stack:
+            src_handles = {p: stack.enter_context(p.open("rb")) for p in dict.fromkeys(hot_paths + cold_paths)}
+            f_out = stack.enter_context(tmp_out.open("wb"))
+            f_out.write(GGUF_MAGIC)
+            f_out.write(struct.pack("<IQQ", hot_meta.version, len(out_plan), hot_meta.n_kv))
+            f_out.write(kv_bytes)
+            for ch in ti_chunks:
+                f_out.write(ch)
+            cur_pos = f_out.tell()
+            hdr_pad = (-cur_pos) % align
+            if hdr_pad:
+                f_out.write(b"\x00" * hdr_pad)
+            data_start = f_out.tell()
 
-        for idx, (nbytes, spec) in enumerate(padded_plan):
-            kind = spec[0]
-            if kind == "copy_hot":
-                ti = spec[1]
-                copy_range(src_handles[ti.path], f_out, ti.abs_offset, nbytes)
-            elif kind == "bytes":
-                f_out.write(spec[1])
-            elif kind == "slice_hot":
-                ti, eb, order = spec[1], spec[2], spec[3]
-                f_src = src_handles[ti.path]
-                for orig_e in order:
-                    copy_range(f_src, f_out, ti.abs_offset + orig_e * eb, eb)
-            elif kind == "slice_cold":
-                ti, eb, order = spec[1], spec[2], spec[3]
-                f_src = src_handles[ti.path]
-                for orig_e in order:
-                    copy_range(f_src, f_out, ti.abs_offset + orig_e * eb, eb)
-            elif kind == "fuse_hot":
-                g_ti, g_eb, u_ti, u_eb, order = spec[1], spec[2], spec[3], spec[4], spec[5]
-                fg, fu = src_handles[g_ti.path], src_handles[u_ti.path]
-                for orig_e in order:
-                    copy_range(fg, f_out, g_ti.abs_offset + orig_e * g_eb, g_eb)
-                    copy_range(fu, f_out, u_ti.abs_offset + orig_e * u_eb, u_eb)
-            elif kind == "fuse_cold":
-                g_ti, g_eb, u_ti, u_eb, order = spec[1], spec[2], spec[3], spec[4], spec[5]
-                fg, fu = src_handles[g_ti.path], src_handles[u_ti.path]
-                for orig_e in order:
-                    copy_range(fg, f_out, g_ti.abs_offset + orig_e * g_eb, g_eb)
-                    copy_range(fu, f_out, u_ti.abs_offset + orig_e * u_eb, u_eb)
-            else:
-                raise ValueError(f"Unknown spec kind: {kind}")
+            for idx, (nbytes, spec) in enumerate(padded_plan):
+                t_start = f_out.tell()
+                kind = spec[0]
+                if kind == "copy_hot":
+                    ti = spec[1]
+                    copy_range(src_handles[ti.path], f_out, ti.abs_offset, nbytes)
+                elif kind == "bytes":
+                    f_out.write(spec[1])
+                elif kind == "slice_hot":
+                    ti, eb, order = spec[1], spec[2], spec[3]
+                    f_src = src_handles[ti.path]
+                    for orig_e in order:
+                        copy_range(f_src, f_out, ti.abs_offset + orig_e * eb, eb)
+                elif kind == "slice_cold":
+                    ti, eb, order = spec[1], spec[2], spec[3]
+                    f_src = src_handles[ti.path]
+                    for orig_e in order:
+                        copy_range(f_src, f_out, ti.abs_offset + orig_e * eb, eb)
+                elif kind == "fuse_hot":
+                    g_ti, g_eb, u_ti, u_eb, order = spec[1], spec[2], spec[3], spec[4], spec[5]
+                    fg, fu = src_handles[g_ti.path], src_handles[u_ti.path]
+                    for orig_e in order:
+                        copy_range(fg, f_out, g_ti.abs_offset + orig_e * g_eb, g_eb)
+                        copy_range(fu, f_out, u_ti.abs_offset + orig_e * u_eb, u_eb)
+                elif kind == "fuse_cold":
+                    g_ti, g_eb, u_ti, u_eb, order = spec[1], spec[2], spec[3], spec[4], spec[5]
+                    fg, fu = src_handles[g_ti.path], src_handles[u_ti.path]
+                    for orig_e in order:
+                        copy_range(fg, f_out, g_ti.abs_offset + orig_e * g_eb, g_eb)
+                        copy_range(fu, f_out, u_ti.abs_offset + orig_e * u_eb, u_eb)
+                else:
+                    raise ValueError(f"Unknown spec kind: {kind}")
 
-            pad = (-nbytes) % align
-            if pad:
-                f_out.write(b"\x00" * pad)
+                written = f_out.tell() - t_start
+                if written != nbytes:
+                    raise IOError(f"Tensor {out_plan[idx][0]}: wrote {written}B, planned {nbytes}B")
 
-            if (idx + 1) % 200 == 0 or idx + 1 == len(padded_plan):
-                print(f"  packed {idx + 1}/{len(padded_plan)} tensors ({f_out.tell() / (1024**3):.2f} GiB)", flush=True)
+                pad = (-nbytes) % align
+                if pad:
+                    f_out.write(b"\x00" * pad)
+
+                if (idx + 1) % 200 == 0 or idx + 1 == len(padded_plan):
+                    print(f"  packed {idx + 1}/{len(padded_plan)} tensors ({f_out.tell() / (1024**3):.2f} GiB)", flush=True)
+
+            expected_end = data_start + rel_off
+            if f_out.tell() != expected_end:
+                raise IOError(f"Final file size mismatch: wrote {f_out.tell()}B, planned {expected_end}B")
+            f_out.flush()
+            os.fsync(f_out.fileno())
+
+        verify_meta = parse_gguf_header(tmp_out)
+        if verify_meta.n_tensors != len(out_plan):
+            raise IOError(f"Reopen verification failed: {verify_meta.n_tensors} tensors vs planned {len(out_plan)}")
+        os.replace(tmp_out, args.out)
+    except BaseException:
+        if tmp_out.exists():
+            try:
+                tmp_out.unlink()
+            except OSError:
+                pass
+        raise
 
     print(f"Done! Wrote {args.out} ({args.out.stat().st_size / (1024**3):.2f} GiB)")
     return 0

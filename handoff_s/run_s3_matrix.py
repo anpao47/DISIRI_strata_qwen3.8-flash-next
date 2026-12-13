@@ -15,14 +15,19 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import math
 import os
 import re
+import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path("/home/asens/Projects/STRATA")
 LAUNCH = ROOT / "scripts/launch_strata_disiri.sh"
@@ -54,17 +59,75 @@ def read_swap_used_mib() -> float:
     return (tot - free) / 1024.0
 
 
-def read_llama_rss_gib() -> float:
+def read_llama_rss_gib(pid: Optional[int] = None) -> float:
+    if pid is not None:
+        try:
+            peak_kb = 0
+            for ln in Path(f"/proc/{pid}/status").read_text().splitlines():
+                if ln.startswith(("VmRSS:", "VmHWM:")):
+                    peak_kb = max(peak_kb, int(ln.split()[1]))
+            return peak_kb / (1024 * 1024)
+        except Exception:
+            return 0.0
     out = subprocess.run(["pgrep", "-x", "llama-server"], capture_output=True, text=True).stdout.strip()
     peak = 0.0
-    for pid in out.splitlines():
+    for p in out.splitlines():
         try:
-            for ln in Path(f"/proc/{pid}/status").read_text().splitlines():
-                if ln.startswith("VmRSS:"):
+            for ln in Path(f"/proc/{p}/status").read_text().splitlines():
+                if ln.startswith(("VmRSS:", "VmHWM:")):
                     peak = max(peak, int(ln.split()[1]) / (1024 * 1024))
         except Exception:
             pass
     return peak
+
+
+def _port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) == 0
+
+
+class ResourceMonitor:
+    """Continuously samples GPU VRAM and owned child PID RSS/VmHWM during a profile run."""
+
+    def __init__(self, pid: Optional[int], interval_s: float = 0.25) -> None:
+        self.pid = pid
+        self.interval_s = interval_s
+        self.peak_vram_mib: float = 0.0
+        self.peak_rss_gib: float = 0.0
+        self.samples: int = 0
+        self.missing_vram_samples: int = 0
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def sample_once(self) -> None:
+        v = read_vram_mib()
+        r = read_llama_rss_gib(self.pid) if self.pid is not None else read_llama_rss_gib()
+        self.samples += 1
+        if v <= 0.0 or not math.isfinite(v):
+            self.missing_vram_samples += 1
+        else:
+            self.peak_vram_mib = max(self.peak_vram_mib, v)
+        if math.isfinite(r) and r > 0.0:
+            self.peak_rss_gib = max(self.peak_rss_gib, r)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self.sample_once()
+            self._stop.wait(self.interval_s)
+
+    def __enter__(self) -> "ResourceMonitor":
+        self.sample_once()
+        if self.pid is not None:
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        self.sample_once()
 
 
 def post(path: str, payload: Dict[str, Any], timeout: int = 600) -> Dict[str, Any]:
@@ -82,8 +145,8 @@ def post(path: str, payload: Dict[str, Any], timeout: int = 600) -> Dict[str, An
 
 
 def start_profile(profile: str, extra_env: Dict[str, str], log_name: str) -> subprocess.Popen:
-    subprocess.run(["pkill", "-x", "llama-server"], stderr=subprocess.DEVNULL)
-    time.sleep(1.5)
+    if _port_in_use("127.0.0.1", PORT):
+        raise RuntimeError(f"Refusing to start profile {profile}: port 127.0.0.1:{PORT} is already in use")
     env = os.environ.copy()
     env.update({
         "HIP_VISIBLE_DEVICES": "0",
@@ -96,29 +159,124 @@ def start_profile(profile: str, extra_env: Dict[str, str], log_name: str) -> sub
     env.update(extra_env)
     log_p = LOG_DIR / log_name
     lf = log_p.open("w")
-    proc = subprocess.Popen([str(LAUNCH), "--no-webui"], env=env, stdout=lf, stderr=subprocess.STDOUT)
-    for _ in range(210):
+    proc: Optional[subprocess.Popen] = None
+    try:
+        proc = subprocess.Popen(
+            [str(LAUNCH), "--no-webui"],
+            env=env,
+            stdout=lf,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        lf.close()
+        for _ in range(210):
+            if proc.poll() is not None:
+                raise RuntimeError(
+                    f"Profile {profile} exited early (rc={proc.returncode})! Tail:\n"
+                    f"{log_p.read_text(errors='ignore')[-2000:]}"
+                )
+            try:
+                with urllib.request.urlopen(f"{BASE}/health", timeout=2) as r:
+                    body = r.read().decode("utf-8", errors="ignore")
+                    try:
+                        j = json.loads(body)
+                        ready = j.get("status") == "ok"
+                    except Exception:
+                        ready = '"ok"' in body
+                    if ready:
+                        return proc
+            except Exception:
+                pass
+            time.sleep(1.0)
+        raise RuntimeError(f"Profile {profile} health timeout after 210s")
+    except BaseException:
+        if not lf.closed:
+            lf.close()
+        if proc is not None:
+            stop_profile(proc)
+        raise
+
+
+def stop_profile(proc: Optional[subprocess.Popen]) -> None:
+    if proc is None:
+        return
+    if proc.poll() is None:
         try:
-            with urllib.request.urlopen(f"{BASE}/health", timeout=2) as r:
-                if b"ok" in r.read():
-                    return proc
-        except Exception:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
             pass
-        if proc.poll() is not None:
-            raise RuntimeError(f"Profile {profile} exited early! Tail:\n{log_p.read_text(errors='ignore')[-2000:]}")
-        time.sleep(1.0)
-    raise RuntimeError(f"Profile {profile} health timeout")
-
-
-def stop_profile(proc: subprocess.Popen):
-    if proc and proc.poll() is None:
-        proc.terminate()
+        except PermissionError:
+            proc.terminate()
         try:
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
-            proc.kill()
-    subprocess.run(["pkill", "-x", "llama-server"], stderr=subprocess.DEVNULL)
-    time.sleep(1.5)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                proc.kill()
+            proc.wait(timeout=5)
+    time.sleep(0.5)
+
+
+@contextmanager
+def managed_profile(profile: str, extra_env: Dict[str, str], log_name: str):
+    proc = start_profile(profile, extra_env, log_name)
+    pid = getattr(proc, "pid", None)
+    mon = ResourceMonitor(pid)
+    try:
+        with mon:
+            yield proc, mon
+    finally:
+        stop_profile(proc)
+
+
+REQUIRED_BOOLEANS: Dict[str, Tuple[str, ...]] = {
+    "speed-64k": ("eval_prod_pass",),
+    "speed-64k-distillS1": ("eval_prod_pass",),
+    "ctx-160k": ("needle_pass",),
+    "ctx-256k": ("eval_prod_pass", "needle233k_pass"),
+    "dual-2x64k": (),
+    "quad-4x32k": (),
+    "dual-2x128k": ("parked102k_key_ok",),
+}
+
+
+def validate_matrix_results(results: Dict[str, Any]) -> Tuple[bool, List[str]]:
+    """Pure release-gate validator checking ceilings, telemetry presence, swap, and all quality checks."""
+    failures: List[str] = []
+    for prof, req_bools in REQUIRED_BOOLEANS.items():
+        if prof not in results:
+            failures.append(f"{prof}: missing profile result")
+            continue
+        v = results[prof]
+        vram = v.get("peak_vram_mib_raw", v.get("peak_vram_mib"))
+        rss = v.get("peak_rss_gib_raw", v.get("peak_rss_gib"))
+        swap = v.get("swap_delta_mib_raw", v.get("swap_delta_mib"))
+        gf = v.get("graph_fails")
+
+        if not isinstance(vram, (int, float)) or not math.isfinite(vram) or vram <= 0.0:
+            failures.append(f"{prof}: invalid/unavailable VRAM telemetry ({vram})")
+        elif vram >= 32300.0:
+            failures.append(f"{prof}: peak VRAM {vram:.2f} MiB >= 32300.0 MiB")
+
+        if not isinstance(rss, (int, float)) or not math.isfinite(rss) or rss <= 0.0:
+            failures.append(f"{prof}: invalid/unavailable RSS telemetry ({rss})")
+        elif rss > 37.0:
+            failures.append(f"{prof}: peak RSS {rss:.2f} GiB > 37.0 GiB")
+
+        if not isinstance(swap, (int, float)) or not math.isfinite(swap) or swap > 0.0:
+            failures.append(f"{prof}: swap growth {swap} MiB > 0.0 MiB")
+
+        if not isinstance(gf, int) or gf != 0:
+            failures.append(f"{prof}: graph_fails={gf} (expected 0)")
+
+        for flag in req_bools:
+            if v.get(flag) is not True:
+                failures.append(f"{prof}: required quality check '{flag}' failed ({v.get(flag)!r})")
+
+    return (len(failures) == 0), failures
 
 
 def check_graph_fails(log_p: Path) -> int:
@@ -180,12 +338,12 @@ def main() -> int:
     # 1. speed-64k (default IQ4_NL-exps-Fused)
     print("\n=== [1/7] speed-64k (default) ===", flush=True)
     log_p = LOG_DIR / "speed_64k.log"
-    proc = start_profile("speed-64k", {}, "speed_64k.log")
-    try:
+    with managed_profile("speed-64k", {}, "speed_64k.log") as (_proc, mon):
         post("/v1/chat/completions", {"messages": [{"role": "user", "content": "OK"}], "temperature": 0.0, "max_tokens": 32})
-        pv = read_vram_mib()
-        pr = read_llama_rss_gib()
+        mon.sample_once()
         pj = LOG_DIR / "prod_speed_64k.json"
+        if pj.exists():
+            pj.unlink()
         r_prod = subprocess.run([str(PY), str(ROOT / "handoff_d/eval_prod_suite.py"), "--url", BASE, "--out", str(pj)], capture_output=True, text=True)
         pd = json.loads(pj.read_text()) if pj.exists() else {}
         ptps = [t["timings"]["predicted_tps"] for t in pd.get("results", [])]
@@ -205,10 +363,8 @@ def main() -> int:
             ],
             "temperature": 0.0, "max_tokens": 512, "chat_template_kwargs": {"enable_thinking": False},
         })
-        pv = max(pv, read_vram_mib())
-        pr = max(pr, read_llama_rss_gib())
-    finally:
-        stop_profile(proc)
+        mon.sample_once()
+    swap_delta = max(0.0, read_swap_used_mib() - swap0)
     results["speed-64k"] = {
         "eval_prod_pass": r_prod.returncode == 0 and sum(1 for t in pd.get("results", []) if t.get("passed")) == 6,
         "eval_prod_avg_tps": round(sum(ptps) / max(len(ptps), 1), 2),
@@ -216,9 +372,13 @@ def main() -> int:
         "code_edit_t1_tps": round(r_e1["timings"]["predicted_per_second"], 2),
         "multiturn_t2_tps": round(r_e2["timings"]["predicted_per_second"], 2),
         "multiturn_t2_cache_n": r_e2["timings"].get("cache_n", 0),
-        "peak_vram_mib": round(pv, 1),
-        "peak_rss_gib": round(pr, 2),
-        "swap_delta_mib": round(max(0.0, read_swap_used_mib() - swap0), 1),
+        "peak_vram_mib": round(mon.peak_vram_mib, 1),
+        "peak_vram_mib_raw": mon.peak_vram_mib,
+        "peak_rss_gib": round(mon.peak_rss_gib, 2),
+        "peak_rss_gib_raw": mon.peak_rss_gib,
+        "monitor_samples": mon.samples,
+        "swap_delta_mib": round(swap_delta, 1),
+        "swap_delta_mib_raw": swap_delta,
         "graph_fails": check_graph_fails(log_p),
         "warm_info": parse_warm_line(log_p),
     }
@@ -227,56 +387,59 @@ def main() -> int:
     # 1b. speed-64k with opt-in MTP_DISTILL=s1
     print("\n=== [2/7] speed-64k (MTP_DISTILL=s1) ===", flush=True)
     log_p = LOG_DIR / "speed_64k_s1.log"
-    proc = start_profile("speed-64k", {"MTP_DISTILL": "s1"}, "speed_64k_s1.log")
-    try:
+    with managed_profile("speed-64k", {"MTP_DISTILL": "s1"}, "speed_64k_s1.log") as (_proc, mon):
         post("/v1/chat/completions", {"messages": [{"role": "user", "content": "OK"}], "temperature": 0.0, "max_tokens": 32})
-        pv = read_vram_mib()
-        pr = read_llama_rss_gib()
+        mon.sample_once()
         pj = LOG_DIR / "prod_speed_64k_s1.json"
+        if pj.exists():
+            pj.unlink()
         r_prod = subprocess.run([str(PY), str(ROOT / "handoff_d/eval_prod_suite.py"), "--url", BASE, "--out", str(pj)], capture_output=True, text=True)
         pd = json.loads(pj.read_text()) if pj.exists() else {}
         ptps = [t["timings"]["predicted_tps"] for t in pd.get("results", [])]
-        pv = max(pv, read_vram_mib())
-        pr = max(pr, read_llama_rss_gib())
-    finally:
-        stop_profile(proc)
+        mon.sample_once()
+    swap_delta = max(0.0, read_swap_used_mib() - swap0)
     results["speed-64k-distillS1"] = {
         "eval_prod_pass": r_prod.returncode == 0 and sum(1 for t in pd.get("results", []) if t.get("passed")) == 6,
         "eval_prod_avg_tps": round(sum(ptps) / max(len(ptps), 1), 2),
         "eval_prod_peak_tps": round(max(ptps) if ptps else 0, 2),
-        "peak_vram_mib": round(pv, 1),
-        "peak_rss_gib": round(pr, 2),
-        "swap_delta_mib": round(max(0.0, read_swap_used_mib() - swap0), 1),
+        "peak_vram_mib": round(mon.peak_vram_mib, 1),
+        "peak_vram_mib_raw": mon.peak_vram_mib,
+        "peak_rss_gib": round(mon.peak_rss_gib, 2),
+        "peak_rss_gib_raw": mon.peak_rss_gib,
+        "monitor_samples": mon.samples,
+        "swap_delta_mib": round(swap_delta, 1),
+        "swap_delta_mib_raw": swap_delta,
         "graph_fails": check_graph_fails(log_p),
     }
     print(json.dumps(results["speed-64k-distillS1"], indent=2), flush=True)
 
-    # 2. ctx-160k (incl. 157K prefill + decode)
+    # 2. ctx-160k (incl. ~155K mid-context needle prefill + decode)
     print("\n=== [3/7] ctx-160k ===", flush=True)
     log_p = LOG_DIR / "ctx_160k.log"
-    proc = start_profile("ctx-160k", {}, "ctx_160k.log")
-    try:
+    with managed_profile("ctx-160k", {}, "ctx_160k.log") as (_proc, mon):
         post("/v1/chat/completions", {"messages": [{"role": "user", "content": "OK"}], "temperature": 0.0, "max_tokens": 24})
-        # ~155K tokens via repeated telemetry blocks (~395 tok/block * 388 = ~153K-156K tokens)
+        # ~155K tokens via repeated telemetry blocks with needle placed in the middle (50% depth)
         blk = "The distributed telemetry archive records routine sensor calibration cycles across sector delta without anomaly. " * 25 + "\n"
-        p157 = blk * 385 + "\nCRITICAL NOTE: Calibration index is GAMMA-157K-OK.\nWhat is the calibration index? Reply with ONLY the index."
+        p157 = (blk * 192) + "\nCRITICAL NOTE: Calibration index is GAMMA-157K-OK.\n" + (blk * 193) + "\nWhat is the calibration index mentioned in the CRITICAL NOTE? Reply with ONLY the index."
         r157 = post("/v1/chat/completions", {
             "messages": [{"role": "user", "content": p157}],
             "temperature": 0.0, "max_tokens": 128, "chat_template_kwargs": {"enable_thinking": False},
         }, timeout=600)
-        pv = read_vram_mib()
-        pr = read_llama_rss_gib()
+        mon.sample_once()
         ans157 = r157["choices"][0]["message"].get("content", "")
-    finally:
-        stop_profile(proc)
+    swap_delta = max(0.0, read_swap_used_mib() - swap0)
     results["ctx-160k"] = {
         "prompt_n": r157["timings"]["prompt_n"],
         "pp_tps": round(r157["timings"]["prompt_per_second"], 1),
         "tg_tps": round(r157["timings"]["predicted_per_second"], 2),
         "needle_pass": "GAMMA-157K-OK" in ans157,
-        "peak_vram_mib": round(pv, 1),
-        "peak_rss_gib": round(pr, 2),
-        "swap_delta_mib": round(max(0.0, read_swap_used_mib() - swap0), 1),
+        "peak_vram_mib": round(mon.peak_vram_mib, 1),
+        "peak_vram_mib_raw": mon.peak_vram_mib,
+        "peak_rss_gib": round(mon.peak_rss_gib, 2),
+        "peak_rss_gib_raw": mon.peak_rss_gib,
+        "monitor_samples": mon.samples,
+        "swap_delta_mib": round(swap_delta, 1),
+        "swap_delta_mib_raw": swap_delta,
         "graph_fails": check_graph_fails(log_p),
         "warm_info": parse_warm_line(log_p),
     }
@@ -285,12 +448,12 @@ def main() -> int:
     # 3. ctx-256k (6/6 prod + 53.6K repo edit + 233K needle PASS)
     print("\n=== [4/7] ctx-256k ===", flush=True)
     log_p = LOG_DIR / "ctx_256k.log"
-    proc = start_profile("ctx-256k", {}, "ctx_256k.log")
-    try:
+    with managed_profile("ctx-256k", {}, "ctx_256k.log") as (_proc, mon):
         post("/v1/chat/completions", {"messages": [{"role": "user", "content": "OK"}], "temperature": 0.0, "max_tokens": 24})
-        pv = read_vram_mib()
-        pr = read_llama_rss_gib()
+        mon.sample_once()
         pj = LOG_DIR / "prod_ctx_256k.json"
+        if pj.exists():
+            pj.unlink()
         r_prod = subprocess.run([str(PY), str(ROOT / "handoff_d/eval_prod_suite.py"), "--url", BASE, "--out", str(pj)], capture_output=True, text=True)
         pd = json.loads(pj.read_text()) if pj.exists() else {}
         ptps = [t["timings"]["predicted_tps"] for t in pd.get("results", [])]
@@ -301,8 +464,7 @@ def main() -> int:
             "messages": [{"role": "user", "content": f"Given this C++ repository excerpt, refactor `build_hc_mix` to add an optional trace label parameter and show the exact updated function:\n```cpp\n{repo_53k}\n```"}],
             "temperature": 0.0, "max_tokens": 384, "chat_template_kwargs": {"enable_thinking": False},
         }, timeout=420)
-        pv = max(pv, read_vram_mib())
-        pr = max(pr, read_llama_rss_gib())
+        mon.sample_once()
 
         # ~233K needle test (~395 tok/block * 620 = ~233K tokens)
         needle = "STRATA-DISIRI-233K-QUARTZ"
@@ -312,11 +474,9 @@ def main() -> int:
             "messages": [{"role": "user", "content": p233}],
             "temperature": 0.0, "max_tokens": 96, "chat_template_kwargs": {"enable_thinking": False},
         }, timeout=600)
-        pv = max(pv, read_vram_mib())
-        pr = max(pr, read_llama_rss_gib())
+        mon.sample_once()
         ans233 = r233["choices"][0]["message"].get("content", "")
-    finally:
-        stop_profile(proc)
+    swap_delta = max(0.0, read_swap_used_mib() - swap0)
     results["ctx-256k"] = {
         "eval_prod_pass": r_prod.returncode == 0 and sum(1 for t in pd.get("results", []) if t.get("passed")) == 6,
         "eval_prod_avg_tps": round(sum(ptps) / max(len(ptps), 1), 2),
@@ -328,9 +488,13 @@ def main() -> int:
         "needle233k_pass": needle in ans233,
         "needle233k_pp_tps": round(r233["timings"]["prompt_per_second"], 1),
         "needle233k_tg_tps": round(r233["timings"]["predicted_per_second"], 2),
-        "peak_vram_mib": round(pv, 1),
-        "peak_rss_gib": round(pr, 2),
-        "swap_delta_mib": round(max(0.0, read_swap_used_mib() - swap0), 1),
+        "peak_vram_mib": round(mon.peak_vram_mib, 1),
+        "peak_vram_mib_raw": mon.peak_vram_mib,
+        "peak_rss_gib": round(mon.peak_rss_gib, 2),
+        "peak_rss_gib_raw": mon.peak_rss_gib,
+        "monitor_samples": mon.samples,
+        "swap_delta_mib": round(swap_delta, 1),
+        "swap_delta_mib_raw": swap_delta,
         "graph_fails": check_graph_fails(log_p),
         "warm_info": parse_warm_line(log_p),
     }
@@ -339,8 +503,7 @@ def main() -> int:
     # 4. dual-2x64k (2-slot concurrent decode + parked 34K reuse)
     print("\n=== [5/7] dual-2x64k ===", flush=True)
     log_p = LOG_DIR / "dual_2x64k.log"
-    proc = start_profile("dual-2x64k", {}, "dual_2x64k.log")
-    try:
+    with managed_profile("dual-2x64k", {}, "dual_2x64k.log") as (_proc, mon):
         conc_prompts = [
             "Implement a thread-safe C++20 bounded ring buffer with acquire/release atomics and unit test.",
             "Implement a Python B-tree supporting insert, split, search, and sorted range scan with tests.",
@@ -362,18 +525,20 @@ def main() -> int:
             ],
             "temperature": 0.0, "max_tokens": 256, "chat_template_kwargs": {"enable_thinking": False},
         })
-        pv = read_vram_mib()
-        pr = read_llama_rss_gib()
-    finally:
-        stop_profile(proc)
+        mon.sample_once()
+    swap_delta = max(0.0, read_swap_used_mib() - swap0)
     results["dual-2x64k"] = {
         "concurrent_2slot": c2,
         "parked34k_prompt_n": r34_1["timings"]["prompt_n"],
         "parked34k_reuse_cache_n": r34_2["timings"].get("cache_n", 0),
         "parked34k_reuse_tg_tps": round(r34_2["timings"]["predicted_per_second"], 2),
-        "peak_vram_mib": round(pv, 1),
-        "peak_rss_gib": round(pr, 2),
-        "swap_delta_mib": round(max(0.0, read_swap_used_mib() - swap0), 1),
+        "peak_vram_mib": round(mon.peak_vram_mib, 1),
+        "peak_vram_mib_raw": mon.peak_vram_mib,
+        "peak_rss_gib": round(mon.peak_rss_gib, 2),
+        "peak_rss_gib_raw": mon.peak_rss_gib,
+        "monitor_samples": mon.samples,
+        "swap_delta_mib": round(swap_delta, 1),
+        "swap_delta_mib_raw": swap_delta,
         "graph_fails": check_graph_fails(log_p),
         "warm_info": parse_warm_line(log_p),
     }
@@ -382,8 +547,7 @@ def main() -> int:
     # 5. quad-4x32k (4-slot concurrent decode + 25K reuse)
     print("\n=== [6/7] quad-4x32k ===", flush=True)
     log_p = LOG_DIR / "quad_4x32k.log"
-    proc = start_profile("quad-4x32k", {}, "quad_4x32k.log")
-    try:
+    with managed_profile("quad-4x32k", {}, "quad_4x32k.log") as (_proc, mon):
         q_prompts = [
             "Write a C++20 lock-free SPSC queue with cache-line padding and unit tests.",
             "Write a Python Dijkstra shortest path implementation with binary heap and tests.",
@@ -405,18 +569,20 @@ def main() -> int:
             ],
             "temperature": 0.0, "max_tokens": 256, "chat_template_kwargs": {"enable_thinking": False},
         })
-        pv = read_vram_mib()
-        pr = read_llama_rss_gib()
-    finally:
-        stop_profile(proc)
+        mon.sample_once()
+    swap_delta = max(0.0, read_swap_used_mib() - swap0)
     results["quad-4x32k"] = {
         "concurrent_4slot": c4,
         "reuse25k_prompt_n": r25_1["timings"]["prompt_n"],
         "reuse25k_cache_n": r25_2["timings"].get("cache_n", 0),
         "reuse25k_tg_tps": round(r25_2["timings"]["predicted_per_second"], 2),
-        "peak_vram_mib": round(pv, 1),
-        "peak_rss_gib": round(pr, 2),
-        "swap_delta_mib": round(max(0.0, read_swap_used_mib() - swap0), 1),
+        "peak_vram_mib": round(mon.peak_vram_mib, 1),
+        "peak_vram_mib_raw": mon.peak_vram_mib,
+        "peak_rss_gib": round(mon.peak_rss_gib, 2),
+        "peak_rss_gib_raw": mon.peak_rss_gib,
+        "monitor_samples": mon.samples,
+        "swap_delta_mib": round(swap_delta, 1),
+        "swap_delta_mib_raw": swap_delta,
         "graph_fails": check_graph_fails(log_p),
         "warm_info": parse_warm_line(log_p),
     }
@@ -425,12 +591,11 @@ def main() -> int:
     # 6. dual-2x128k (2-slot concurrent decode + 102K parked reuse)
     print("\n=== [7/7] dual-2x128k ===", flush=True)
     log_p = LOG_DIR / "dual_2x128k.log"
-    proc = start_profile("dual-2x128k", {}, "dual_2x128k.log")
-    try:
+    with managed_profile("dual-2x128k", {}, "dual_2x128k.log") as (_proc, mon):
         run_concurrent_chat(2, ["Say OK.", "Say OK."], max_tokens=24)
         c2_128 = run_concurrent_chat(2, conc_prompts, max_tokens=384)
         blk = "The distributed telemetry archive records routine sensor calibration cycles across sector delta without anomaly. " * 25 + "\n"
-        ctx102 = blk * 260 + "\nSECTOR KEY: DELTA-102K-READY.\n"
+        ctx102 = (blk * 130) + "\nSECTOR KEY: DELTA-102K-READY.\n" + (blk * 130)
         r102_1 = post("/v1/chat/completions", {
             "messages": [{"role": "user", "content": ctx102 + "What is the SECTOR KEY?"}],
             "temperature": 0.0, "max_tokens": 64, "chat_template_kwargs": {"enable_thinking": False},
@@ -443,10 +608,8 @@ def main() -> int:
             ],
             "temperature": 0.0, "max_tokens": 192, "chat_template_kwargs": {"enable_thinking": False},
         }, timeout=420)
-        pv = read_vram_mib()
-        pr = read_llama_rss_gib()
-    finally:
-        stop_profile(proc)
+        mon.sample_once()
+    swap_delta = max(0.0, read_swap_used_mib() - swap0)
     results["dual-2x128k"] = {
         "concurrent_2slot": c2_128,
         "parked102k_prompt_n": r102_1["timings"]["prompt_n"],
@@ -454,25 +617,30 @@ def main() -> int:
         "parked102k_reuse_cache_n": r102_2["timings"].get("cache_n", 0),
         "parked102k_reuse_tg_tps": round(r102_2["timings"]["predicted_per_second"], 2),
         "parked102k_key_ok": "DELTA-102K-READY" in r102_1["choices"][0]["message"].get("content", ""),
-        "peak_vram_mib": round(pv, 1),
-        "peak_rss_gib": round(pr, 2),
-        "swap_delta_mib": round(max(0.0, read_swap_used_mib() - swap0), 1),
+        "peak_vram_mib": round(mon.peak_vram_mib, 1),
+        "peak_vram_mib_raw": mon.peak_vram_mib,
+        "peak_rss_gib": round(mon.peak_rss_gib, 2),
+        "peak_rss_gib_raw": mon.peak_rss_gib,
+        "monitor_samples": mon.samples,
+        "swap_delta_mib": round(swap_delta, 1),
+        "swap_delta_mib_raw": swap_delta,
         "graph_fails": check_graph_fails(log_p),
         "warm_info": parse_warm_line(log_p),
     }
     print(json.dumps(results["dual-2x128k"], indent=2), flush=True)
 
+    ok, failures = validate_matrix_results(results)
+    results["_validation"] = {"passed": ok, "failures": failures}
+
     out_path = ROOT / "handoff_s/results/s3_6profile_matrix.json"
     out_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print(f"\n[S3] Matrix saved to {out_path}", flush=True)
 
-    # Verify ceilings across ALL profiles
-    ok = True
-    for k, v in results.items():
-        if v["peak_vram_mib"] >= 32300.0 or v["peak_rss_gib"] > 37.0 or v["graph_fails"] > 0:
-            print(f"[CEILING VIOLATION] {k}: vram={v['peak_vram_mib']} rss={v['peak_rss_gib']} gf={v['graph_fails']}", file=sys.stderr)
-            ok = False
-    return 0 if ok else 2
+    if not ok:
+        for reason in failures:
+            print(f"[VALIDATION FAILURE] {reason}", file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

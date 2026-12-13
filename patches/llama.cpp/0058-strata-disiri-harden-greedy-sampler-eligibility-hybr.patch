@@ -1,0 +1,237 @@
+From d55f4f0ca61a21bdcc44f3f3ebe072aa0b468539 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Sat, 12 Dec 2026 17:31:22 -0500
+Subject: [PATCH 58/58] strata-disiri: harden greedy sampler eligibility,
+ hybrid draft hard cap & dynamic global warm n_cold
+
+---
+ common/sampling.cpp             | 22 +++++++++++-----
+ common/speculative.cpp          |  3 +++
+ common/speculative.h            |  3 +++
+ src/llama-model.cpp             | 45 ++++++++++++++++++++++-----------
+ tools/server/server-context.cpp | 22 ++++++++--------
+ 5 files changed, 63 insertions(+), 32 deletions(-)
+
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 97d9db7..f52f4a6 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -454,17 +454,16 @@ struct common_sampler * common_sampler_init(
+     }
+ 
+     // logit bias: user biases + model suppress tokens (-INFINITY)
++    std::vector<llama_logit_bias> merged_logit_bias = params.logit_bias;
+     {
+-        std::vector<llama_logit_bias> merged = params.logit_bias;
+-
+         int32_t n_suppress = 0;
+         const llama_token * suppress = llama_vocab_get_suppress_tokens(vocab, &n_suppress);
+         for (int32_t i = 0; i < n_suppress; ++i) {
+-            merged.push_back({ suppress[i], -INFINITY });
++            merged_logit_bias.push_back({ suppress[i], -INFINITY });
+         }
+ 
+-        if (!merged.empty()) {
+-            samplers.push_back(llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), merged.size(), merged.data()));
++        if (!merged_logit_bias.empty()) {
++            samplers.push_back(llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), merged_logit_bias.size(), merged_logit_bias.data()));
+         }
+     }
+ 
+@@ -569,6 +568,7 @@ struct common_sampler * common_sampler_init(
+         // mix it, the chain and the draft are seeded from this one too
+         /* .rng     = */ std::mt19937(llama_sampler_get_seed(chain) ^ 0x9e3779b9u),
+     };
++    result->params.logit_bias = std::move(merged_logit_bias);
+ 
+     return result;
+ }
+@@ -755,7 +755,9 @@ bool common_sampler_is_pure_greedy(const struct common_sampler * gsmpl, int32_t
+         }
+     }
+     for (const auto s : gsmpl->params.samplers) {
+-        if (s == COMMON_SAMPLER_TYPE_INFILL || s == COMMON_SAMPLER_TYPE_ADAPTIVE_P) {
++        if (s == COMMON_SAMPLER_TYPE_INFILL ||
++            s == COMMON_SAMPLER_TYPE_ADAPTIVE_P ||
++            (s == COMMON_SAMPLER_TYPE_TYPICAL_P && gsmpl->params.typ_p < 1.0f)) {
+             return false;
+         }
+     }
+@@ -815,7 +817,8 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+     if (gsmpl->params.n_probs == 0 &&
+         gsmpl->params.mirostat == 0 &&
+         !grammar_should_apply(gsmpl) &&
+-        (!rbudget || common_reasoning_budget_get_state(rbudget) != REASONING_BUDGET_FORCING) &&
++        (!rbudget || (common_reasoning_budget_get_state(rbudget) != REASONING_BUDGET_FORCING &&
++                      common_reasoning_budget_get_state(rbudget) != REASONING_BUDGET_WAITING_UTF8)) &&
+         gsmpl->params.logit_bias.empty() &&
+         gsmpl->params.penalty_repeat == 1.0f &&
+         gsmpl->params.penalty_freq == 0.0f &&
+@@ -825,12 +828,16 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+         llama_get_sampled_logits_ith(ctx, idx) == nullptr) {
+ 
+         bool has_infill_or_adaptive = false;
++        bool has_active_typical = false;
+         bool top_k_before_dist_filters = false;
+         for (const auto s : gsmpl->params.samplers) {
+             if (s == COMMON_SAMPLER_TYPE_INFILL || s == COMMON_SAMPLER_TYPE_ADAPTIVE_P) {
+                 has_infill_or_adaptive = true;
+                 break;
+             }
++            if (s == COMMON_SAMPLER_TYPE_TYPICAL_P && gsmpl->params.typ_p < 1.0f) {
++                has_active_typical = true;
++            }
+         }
+ 
+         if (!has_infill_or_adaptive && !gsmpl->params.samplers.empty()) {
+@@ -840,6 +847,7 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+             const float * logits = llama_get_logits_ith(ctx, idx);
+ 
+             const bool is_greedy =
++                !has_active_typical &&
+                 gsmpl->params.xtc_probability == 0.0f &&
+                 ((gsmpl->params.samplers.back() == COMMON_SAMPLER_TYPE_TEMPERATURE &&
+                   gsmpl->params.temp <= 0.0f && gsmpl->params.dynatemp_range == 0.0f) ||
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index bc12ed7..cd065ac 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -3027,6 +3027,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                         }
+                         const int32_t ctx_rem = (int32_t) llama_n_ctx_seq(params.ctx_tgt) - dp.pos0 - 2;
+                         cap = (ctx_rem > 0) ? std::min<int32_t>(cap, ctx_rem) : 0;
++                        if (dp.n_max_hard >= 0) {
++                            cap = std::min<int32_t>(cap, dp.n_max_hard);
++                        }
+ 
+                         // Snap hybrid draft lengths to discrete buckets (cap or mid_bucket) so HIP-Graph
+                         // cache keys stay hot without thrashing across arbitrary batch sizes.
+diff --git a/common/speculative.h b/common/speculative.h
+index 96f34e6..8818507 100644
+--- a/common/speculative.h
++++ b/common/speculative.h
+@@ -67,6 +67,9 @@ struct common_speculative_draft_params {
+     // can be used to constraint the max draft based on the remaining context size
+     int32_t n_max = -1;
+ 
++    // hard upper bound (remaining output / context space) that hybrid buckets must never exceed (-1 disabled)
++    int32_t n_max_hard = -1;
++
+     llama_pos   pos0;
+     llama_token id_last;
+ 
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 5a319c6..e263bec 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2000,8 +2000,27 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+                 double  cold_mass; // from optional EPF1 or 1.0 default
+             };
+             std::vector<layer_cold_info> cinfos;
+-            // Optional EPF1 profile for exact cold-mass weighting
+-            std::vector<double> epf_cold_mass((size_t) n_layer_all, 0.0);
++            std::vector<int64_t> layer_n_cold((size_t) n_layer_all, 0);
++            std::vector<int64_t> layer_n_hot((size_t) n_layer_all, 0);
++            for (int il = 0; il < n_layer_all; ++il) {
++                const auto * w_dn = ml.get_weight(format("blk.%d.ffn_down_exps_cold.weight", il).c_str());
++                if (!w_dn || !w_dn->tensor || w_dn->tensor->ne[2] <= 1) continue;
++                size_t tb = ggml_nbytes(w_dn->tensor);
++                if (const auto * w_gu = ml.get_weight(format("blk.%d.ffn_gate_up_exps_cold.weight", il).c_str()); w_gu && w_gu->tensor) {
++                    tb += ggml_nbytes(w_gu->tensor);
++                } else {
++                    if (const auto * w_g = ml.get_weight(format("blk.%d.ffn_gate_exps_cold.weight", il).c_str()); w_g && w_g->tensor) tb += ggml_nbytes(w_g->tensor);
++                    if (const auto * w_u = ml.get_weight(format("blk.%d.ffn_up_exps_cold.weight", il).c_str());   w_u && w_u->tensor) tb += ggml_nbytes(w_u->tensor);
++                }
++                const int64_t nc = w_dn->tensor->ne[2];
++                const auto * w_dn_hot = ml.get_weight(format("blk.%d.ffn_down_exps.weight", il).c_str());
++                const int64_t nh = (w_dn_hot && w_dn_hot->tensor) ? w_dn_hot->tensor->ne[2] : 0;
++                layer_n_cold[(size_t) il] = nc;
++                layer_n_hot[(size_t) il]  = nh;
++                cinfos.push_back({ (size_t) il, nc, tb, tb / (size_t) nc, 0.52 });
++            }
++            // Optional EPF1 profile for exact cold-mass weighting using each layer's true hot/cold split
++            std::vector<double> epf_cold_mass((size_t) n_layer_all, 0.52);
+             bool has_epf = false;
+             if (const char * env_epf = getenv("LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1"); env_epf != nullptr && *env_epf != '\0') {
+                 FILE * fp = fopen(env_epf, "rb");
+@@ -2017,8 +2036,13 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+                             if (rec.l < epf_L) scores[rec.l].push_back(rec.s);
+                         }
+                         for (uint32_t l = 0; l < epf_L && (int) l < n_layer_all; ++l) {
++                            const int64_t nc = layer_n_cold[(size_t) l];
++                            const int64_t nh = layer_n_hot[(size_t) l];
++                            if (nc <= 0) continue;
++                            const size_t n_hot = (nh > 0 && (int64_t) epf_E == nh + nc)
++                                ? (size_t) nh
++                                : (((int64_t) epf_E > nc) ? (size_t) ((int64_t) epf_E - nc) : 0);
+                             double tot = 0.0, cold = 0.0;
+-                            const size_t n_hot = (epf_E > 341) ? (epf_E - 341) : 0;
+                             for (size_t idx = 0; idx < scores[l].size(); ++idx) {
+                                 tot += scores[l][idx];
+                                 if (idx >= n_hot) cold += scores[l][idx];
+@@ -2030,19 +2054,10 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+                     fclose(fp);
+                 }
+             }
+-            for (int il = 0; il < n_layer_all; ++il) {
+-                const auto * w_dn = ml.get_weight(format("blk.%d.ffn_down_exps_cold.weight", il).c_str());
+-                if (!w_dn || !w_dn->tensor || w_dn->tensor->ne[2] <= 1) continue;
+-                size_t tb = ggml_nbytes(w_dn->tensor);
+-                if (const auto * w_gu = ml.get_weight(format("blk.%d.ffn_gate_up_exps_cold.weight", il).c_str()); w_gu && w_gu->tensor) {
+-                    tb += ggml_nbytes(w_gu->tensor);
+-                } else {
+-                    if (const auto * w_g = ml.get_weight(format("blk.%d.ffn_gate_exps_cold.weight", il).c_str()); w_g && w_g->tensor) tb += ggml_nbytes(w_g->tensor);
+-                    if (const auto * w_u = ml.get_weight(format("blk.%d.ffn_up_exps_cold.weight", il).c_str());   w_u && w_u->tensor) tb += ggml_nbytes(w_u->tensor);
++            if (has_epf) {
++                for (auto & ci : cinfos) {
++                    ci.cold_mass = epf_cold_mass[ci.il];
+                 }
+-                const int64_t nc = w_dn->tensor->ne[2];
+-                const double cm = has_epf ? epf_cold_mass[(size_t) il] : 0.52;
+-                cinfos.push_back({ (size_t) il, nc, tb, tb / (size_t) nc, cm });
+             }
+             if (!cinfos.empty()) {
+                 size_t rem_bytes = (size_t) gwarm_mib * 1024ull * 1024ull;
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 402f2a5..ca4198b 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -4006,7 +4006,8 @@ private:
+                         n_active_gen++;
+                     }
+                 }
+-                const int n_draft_max = slot.get_adaptive_n_draft_max(n_active_gen);
++                const int n_draft_hard = slot.get_n_draft_max();
++                const int n_draft_max  = slot.get_adaptive_n_draft_max(n_active_gen);
+ 
+                 if (n_draft_max > 0) {
+                     GGML_ASSERT(slot.can_speculate());
+@@ -4040,15 +4041,16 @@ private:
+                         const bool spec_reject = slot.use_spec_rejection();
+ 
+                         common_speculative_get_draft_params(spec.get(), slot.id) = {
+-                            /* .drafting = */ true,
+-                            /* .n_max    = */ n_draft_max,
+-                            /* .pos0     = */ slot.prompt.tokens.pos_next(),
+-                            /* .id_last  = */ slot.sampled,
+-                            /* .prompt   = */ &slot.spec_prompt,
+-                            /* .result   = */ &slot.spec_draft,
+-                            /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
+-                            /* .temp     = */ slot.task->params.sampling.temp,
+-                            /* .seed     = */ slot.task->params.sampling.seed,
++                            /* .drafting   = */ true,
++                            /* .n_max      = */ n_draft_max,
++                            /* .n_max_hard = */ n_draft_hard,
++                            /* .pos0       = */ slot.prompt.tokens.pos_next(),
++                            /* .id_last    = */ slot.sampled,
++                            /* .prompt     = */ &slot.spec_prompt,
++                            /* .result     = */ &slot.spec_draft,
++                            /* .result_q   = */ spec_reject ? &slot.spec_draft_q : nullptr,
++                            /* .temp       = */ slot.task->params.sampling.temp,
++                            /* .seed       = */ slot.task->params.sampling.seed,
+                         };
+ 
+                         drafting.push_back(&slot);
+-- 
+2.53.0
+

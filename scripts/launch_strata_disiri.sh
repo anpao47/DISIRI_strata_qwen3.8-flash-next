@@ -19,30 +19,79 @@
 #   Dynamic Cache Prefill (IQ3_S, mmap, 2-slot):   DUAL_BAND=0 CACHE_MIB=21504 CTX=16384
 set -euo pipefail
 
-ROOT="/home/asens/Projects/STRATA"
-VENV="$ROOT/.venv"
+DRY_RUN=0
+PASS_ARGS=()
+for arg in "$@"; do
+  if [[ "$arg" == "--dry-run" ]]; then
+    DRY_RUN=1
+  else
+    PASS_ARGS+=("$arg")
+  fi
+done
+
+ROOT="${STRATA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+MODELS_DIR="${MODELS_DIR:-/home/asens/Models}"
+VENV="${STRATA_VENV:-$ROOT/.venv}"
+LLAMA_SERVER_BIN="${LLAMA_SERVER_BIN:-$ROOT/build-hip/bin/llama-server}"
 ROCM_DEVEL="$VENV/lib/python3.12/site-packages/_rocm_sdk_devel"
 ROCM_CORE="$VENV/lib/python3.12/site-packages/_rocm_sdk_core"
 ROCM_LIBS="$VENV/lib/python3.12/site-packages/_rocm_sdk_libraries_gfx120X_all"
 export LD_LIBRARY_PATH="$ROCM_LIBS/lib:$ROCM_CORE/lib:$ROCM_DEVEL/lib:${LD_LIBRARY_PATH:-}"
 
-DEFAULT_CACHE_MODEL="/home/asens/Models/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
-DEFAULT_DB_MODEL="/home/asens/Models/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf"
-DEFAULT_MTP_IQ4NL="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf"
-DEFAULT_MTP_DISTILL_R1="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf"
-DEFAULT_MTP_DISTILL_S1="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS1.gguf"
-DEFAULT_MTP_Q8="/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
+DEFAULT_CACHE_MODEL="$MODELS_DIR/qwen3.8-flash-next-iq3s/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
+DEFAULT_DB_MODEL="$MODELS_DIR/qwen3.8-flash-next-dualband-ud-iq4xs-iq3s/Qwen3.8-Flash-Next-UD-IQ4_XS-IQ3_S-DB33-Blend50-Fused-00001-of-00002.gguf"
+DEFAULT_MTP_IQ4NL="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf"
+DEFAULT_MTP_DISTILL_R1="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf"
+DEFAULT_MTP_DISTILL_S1="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS1.gguf"
+DEFAULT_MTP_Q8="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
 MTP_DISTILL="${MTP_DISTILL:-0}"
+MTP_EXPLICIT=0
 if [[ -n "${MTP:-}" ]]; then
-  : # honor explicit MTP override
-elif [[ "$MTP_DISTILL" == "s1" || "$MTP_DISTILL" == "S1" ]] && [[ -f "$DEFAULT_MTP_DISTILL_S1" ]]; then
-  MTP="$DEFAULT_MTP_DISTILL_S1"
-elif [[ "$MTP_DISTILL" == "1" || "$MTP_DISTILL" == "r1" || "$MTP_DISTILL" == "R1" ]] && [[ -f "$DEFAULT_MTP_DISTILL_R1" ]]; then
-  MTP="$DEFAULT_MTP_DISTILL_R1"
-elif [[ -f "$DEFAULT_MTP_IQ4NL" ]]; then
-  MTP="$DEFAULT_MTP_IQ4NL"
+  if [[ "$MTP" == "none" || "$MTP" == "0" ]]; then
+    MTP=""
+  else
+    MTP_EXPLICIT=1
+  fi
 else
-  MTP="$DEFAULT_MTP_Q8"
+  case "$MTP_DISTILL" in
+    0|base|BASE)
+      if [[ -f "$DEFAULT_MTP_IQ4NL" ]]; then
+        MTP="$DEFAULT_MTP_IQ4NL"
+      else
+        echo "ERROR: default MTP draft not found: $DEFAULT_MTP_IQ4NL" >&2
+        exit 1
+      fi
+      ;;
+    s1|S1)
+      if [[ ! -f "$DEFAULT_MTP_DISTILL_S1" ]]; then
+        echo "ERROR: requested MTP_DISTILL=$MTP_DISTILL not found: $DEFAULT_MTP_DISTILL_S1" >&2
+        exit 1
+      fi
+      MTP="$DEFAULT_MTP_DISTILL_S1"
+      ;;
+    1|r1|R1)
+      if [[ ! -f "$DEFAULT_MTP_DISTILL_R1" ]]; then
+        echo "ERROR: requested MTP_DISTILL=$MTP_DISTILL not found: $DEFAULT_MTP_DISTILL_R1" >&2
+        exit 1
+      fi
+      MTP="$DEFAULT_MTP_DISTILL_R1"
+      ;;
+    q8|Q8)
+      if [[ ! -f "$DEFAULT_MTP_Q8" ]]; then
+        echo "ERROR: requested MTP_DISTILL=$MTP_DISTILL not found: $DEFAULT_MTP_Q8" >&2
+        exit 1
+      fi
+      MTP="$DEFAULT_MTP_Q8"
+      ;;
+    *)
+      echo "ERROR: unknown MTP_DISTILL='$MTP_DISTILL' (expected 0|base, s1, r1|1, or q8)" >&2
+      exit 1
+      ;;
+  esac
+fi
+if [[ "$MTP_EXPLICIT" == "1" && ! -f "$MTP" ]]; then
+  echo "ERROR: explicit MTP draft not found: $MTP" >&2
+  exit 1
 fi
 EPF_PROFILE="${LLAMA_MOE_CACHE_PROFILE:-$ROOT/profiles/qwen38_iq3s.epf1}"
 GLOBAL_WARM_EPF1_DEFAULT="$ROOT/profiles/qwen38_125b_blend50_coding_merged8k.epf1"
@@ -90,10 +139,21 @@ esac
 
 DUAL_BAND="${DUAL_BAND:-1}"
 if [[ -n "${MODEL:-}" ]]; then
-  : # honor explicit MODEL override
-elif [[ "$DUAL_BAND" == "1" && -f "$DEFAULT_DB_MODEL" ]]; then
+  if [[ ! -f "$MODEL" ]]; then
+    echo "ERROR: explicit MODEL not found: $MODEL" >&2
+    exit 1
+  fi
+elif [[ "$DUAL_BAND" == "1" ]]; then
+  if [[ ! -f "$DEFAULT_DB_MODEL" ]]; then
+    echo "ERROR: DUAL_BAND=1 target model not found: $DEFAULT_DB_MODEL (refusing silent fallback to IQ3_S)" >&2
+    exit 1
+  fi
   MODEL="$DEFAULT_DB_MODEL"
 else
+  if [[ ! -f "$DEFAULT_CACHE_MODEL" ]]; then
+    echo "ERROR: DUAL_BAND=0 cache model not found: $DEFAULT_CACHE_MODEL" >&2
+    exit 1
+  fi
   MODEL="$DEFAULT_CACHE_MODEL"
 fi
 
@@ -140,6 +200,8 @@ if [[ -n "$ADAPTIVE_DMAX" && "$ADAPTIVE_DMAX" != "0" ]]; then
   export LLAMA_MTP_ADAPTIVE_DMAX="$ADAPTIVE_DMAX"
   export LLAMA_MTP_DMAX_MIN="${DMAX_MIN:-${LLAMA_MTP_DMAX_MIN:-$PROF_DMAX_MIN}}"
   export LLAMA_MTP_DMAX_MAX="${DMAX_MAX:-${LLAMA_MTP_DMAX_MAX:-$PROF_DMAX_MAX}}"
+else
+  unset LLAMA_MTP_ADAPTIVE_DMAX LLAMA_MTP_DMAX_MIN LLAMA_MTP_DMAX_MAX
 fi
 HYBRID_NGRAM="${HYBRID_NGRAM-${LLAMA_MTP_HYBRID_NGRAM-$PROF_HYBRID_NGRAM}}"
 if [[ -n "$HYBRID_NGRAM" && "$HYBRID_NGRAM" != "0" ]]; then
@@ -147,13 +209,19 @@ if [[ -n "$HYBRID_NGRAM" && "$HYBRID_NGRAM" != "0" ]]; then
   export LLAMA_MTP_HYBRID_NGRAM_MIN="${HYBRID_NGRAM_MIN:-${LLAMA_MTP_HYBRID_NGRAM_MIN:-$PROF_HYBRID_NGRAM_MIN}}"
   export LLAMA_MTP_HYBRID_NGRAM_MAX="${HYBRID_NGRAM_MAX:-${LLAMA_MTP_HYBRID_NGRAM_MAX:-$PROF_HYBRID_NGRAM_MAX}}"
   HYBRID_CHAIN="${HYBRID_CHAIN-${LLAMA_MTP_HYBRID_CHAIN-$PROF_HYBRID_CHAIN}}"
-  if [[ -n "$HYBRID_CHAIN" ]]; then
+  if [[ -n "$HYBRID_CHAIN" && "$HYBRID_CHAIN" != "0" ]]; then
     export LLAMA_MTP_HYBRID_CHAIN="$HYBRID_CHAIN"
+  else
+    unset LLAMA_MTP_HYBRID_CHAIN
   fi
+else
+  unset LLAMA_MTP_HYBRID_NGRAM LLAMA_MTP_HYBRID_NGRAM_MIN LLAMA_MTP_HYBRID_NGRAM_MAX LLAMA_MTP_HYBRID_CHAIN
 fi
 HYBRID_NGRAM_CORPUS="${HYBRID_NGRAM_CORPUS-${LLAMA_MTP_HYBRID_NGRAM_CORPUS-}}"
 if [[ -n "$HYBRID_NGRAM_CORPUS" ]]; then
   export LLAMA_MTP_HYBRID_NGRAM_CORPUS="$HYBRID_NGRAM_CORPUS"
+else
+  unset LLAMA_MTP_HYBRID_NGRAM_CORPUS
 fi
 EARLY_STOP_MARGIN="${EARLY_STOP_MARGIN-${LLAMA_MTP_EARLY_STOP_MARGIN-}}"
 if [[ -n "$EARLY_STOP_MARGIN" && "$EARLY_STOP_MARGIN" != "0" ]]; then
@@ -161,26 +229,47 @@ if [[ -n "$EARLY_STOP_MARGIN" && "$EARLY_STOP_MARGIN" != "0" ]]; then
   if [[ -n "${EARLY_STOP_MIN_K:-${LLAMA_MTP_EARLY_STOP_MIN_K:-}}" ]]; then
     export LLAMA_MTP_EARLY_STOP_MIN_K="${EARLY_STOP_MIN_K:-${LLAMA_MTP_EARLY_STOP_MIN_K}}"
   fi
+else
+  unset LLAMA_MTP_EARLY_STOP_MARGIN LLAMA_MTP_EARLY_STOP_MIN_K
 fi
 DRAFT_LM_HEAD_Q4="${DRAFT_LM_HEAD_Q4-${LLAMA_MTP_DRAFT_LM_HEAD_Q4-$PROF_DRAFT_LM_HEAD_Q4}}"
 if [[ -n "$DRAFT_LM_HEAD_Q4" && "$DRAFT_LM_HEAD_Q4" != "0" ]]; then
   export LLAMA_MTP_DRAFT_LM_HEAD_Q4="$DRAFT_LM_HEAD_Q4"
+else
+  unset LLAMA_MTP_DRAFT_LM_HEAD_Q4
 fi
 STATIC_WARM_SPEC="${STATIC_WARM_SPEC-${LLAMA_DUAL_BAND_STATIC_WARM_SPEC-$PROF_STATIC_WARM_SPEC}}"
 GLOBAL_WARM_MIB="${GLOBAL_WARM_MIB-${LLAMA_DUAL_BAND_GLOBAL_WARM_MIB-$PROF_GLOBAL_WARM_MIB}}"
+GLOBAL_WARM_EPF1_EXPLICIT=0
+if [[ -n "${GLOBAL_WARM_EPF1:-}" || -n "${LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1:-}" ]]; then
+  GLOBAL_WARM_EPF1_EXPLICIT=1
+fi
 GLOBAL_WARM_EPF1="${GLOBAL_WARM_EPF1-${LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1-$GLOBAL_WARM_EPF1_DEFAULT}}"
+unset LLAMA_DUAL_BAND_STATIC_WARM_SPEC LLAMA_DUAL_BAND_GLOBAL_WARM_MIB LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1
 if [[ "$DUAL_BAND" == "1" && "$HYBRID_CACHE_MIB" == "0" ]]; then
   if [[ -n "$STATIC_WARM_SPEC" ]]; then
     export LLAMA_DUAL_BAND_STATIC_WARM_SPEC="$STATIC_WARM_SPEC"
   elif [[ -n "$GLOBAL_WARM_MIB" && "$GLOBAL_WARM_MIB" != "0" ]]; then
     export LLAMA_DUAL_BAND_GLOBAL_WARM_MIB="$GLOBAL_WARM_MIB"
-    if [[ -n "$GLOBAL_WARM_EPF1" && -f "$GLOBAL_WARM_EPF1" ]]; then
-      export LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1="$GLOBAL_WARM_EPF1"
+    if [[ -n "$GLOBAL_WARM_EPF1" ]]; then
+      if [[ ! -f "$GLOBAL_WARM_EPF1" ]]; then
+        if [[ "$GLOBAL_WARM_EPF1_EXPLICIT" == "1" ]]; then
+          echo "ERROR: requested GLOBAL_WARM_EPF1 not found: $GLOBAL_WARM_EPF1" >&2
+          exit 1
+        fi
+      else
+        export LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1="$GLOBAL_WARM_EPF1"
+      fi
     fi
   fi
-  if [[ -n "${ADAPTIVE_WARM:-${LLAMA_DUAL_BAND_ADAPTIVE_WARM:-}}" ]]; then
-    export LLAMA_DUAL_BAND_ADAPTIVE_WARM="${ADAPTIVE_WARM:-$LLAMA_DUAL_BAND_ADAPTIVE_WARM}"
+  ADAPTIVE_WARM_EFF="${ADAPTIVE_WARM-${LLAMA_DUAL_BAND_ADAPTIVE_WARM-}}"
+  if [[ -n "$ADAPTIVE_WARM_EFF" && "$ADAPTIVE_WARM_EFF" != "0" ]]; then
+    export LLAMA_DUAL_BAND_ADAPTIVE_WARM="$ADAPTIVE_WARM_EFF"
+  else
+    unset LLAMA_DUAL_BAND_ADAPTIVE_WARM
   fi
+else
+  unset LLAMA_DUAL_BAND_ADAPTIVE_WARM
 fi
 
 MOE_ARGS=()
@@ -256,15 +345,44 @@ if [[ -n "$LOG_VERBOSITY" ]]; then
   EXTRA_ARGS+=(-lv "$LOG_VERBOSITY")
 fi
 
-exec "$ROOT/build-hip/bin/llama-server" \
-  -m "$MODEL" \
-  --device ROCm0 --split-mode none \
-  -ngl 999 \
-  "${MOE_ARGS[@]}" \
-  --fit off -fa on -ctk "$KV_TYPE" -ctv "$KV_TYPE" \
-  --parallel "$PARALLEL" \
-  -c "$CTX" -t "$THREADS" -b 2048 -ub "$UBATCH" \
-  --jinja --metrics \
-  --host "$HOST" --port "$PORT" \
-  "${EXTRA_ARGS[@]}" \
-  "$@"
+CMD=(
+  "$LLAMA_SERVER_BIN"
+  -m "$MODEL"
+  --device ROCm0 --split-mode none
+  -ngl 999
+  "${MOE_ARGS[@]}"
+  --fit off -fa on -ctk "$KV_TYPE" -ctv "$KV_TYPE"
+  --parallel "$PARALLEL"
+  -c "$CTX" -t "$THREADS" -b 2048 -ub "$UBATCH"
+  --jinja --metrics
+  --host "$HOST" --port "$PORT"
+  "${EXTRA_ARGS[@]}"
+  "${PASS_ARGS[@]}"
+)
+
+if [[ "$DRY_RUN" == "1" ]]; then
+  printf "PROFILE=%s\n" "$PROFILE"
+  printf "BINARY=%s\n" "$LLAMA_SERVER_BIN"
+  printf "MODEL=%s\n" "$MODEL"
+  printf "MTP=%s\n" "${MTP:-none}"
+  printf "MTP_DISTILL=%s\n" "$MTP_DISTILL"
+  printf "DUAL_BAND=%s\n" "$DUAL_BAND"
+  printf "GLOBAL_WARM_MIB=%s\n" "${LLAMA_DUAL_BAND_GLOBAL_WARM_MIB:-}"
+  printf "GLOBAL_WARM_EPF1=%s\n" "${LLAMA_DUAL_BAND_GLOBAL_WARM_EPF1:-}"
+  printf "ADAPTIVE_DMAX=%s\n" "${LLAMA_MTP_ADAPTIVE_DMAX:-0}"
+  printf "HYBRID_NGRAM=%s\n" "${LLAMA_MTP_HYBRID_NGRAM:-0}"
+  printf "HYBRID_CHAIN=%s\n" "${LLAMA_MTP_HYBRID_CHAIN:-0}"
+  printf "CMD=%q" "${CMD[0]}"
+  for c in "${CMD[@]:1}"; do
+    printf " %q" "$c"
+  done
+  printf "\n"
+  exit 0
+fi
+
+if [[ ! -x "$LLAMA_SERVER_BIN" ]]; then
+  echo "ERROR: llama-server binary not executable: $LLAMA_SERVER_BIN" >&2
+  exit 1
+fi
+
+exec "${CMD[@]}"

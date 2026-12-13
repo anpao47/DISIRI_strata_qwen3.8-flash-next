@@ -34,10 +34,12 @@ SKIP_DIRS = {
 }
 
 
-def discover_files(repo: Path, max_file_bytes: int) -> list[tuple[int, float, Path]]:
-    """Return (priority_tier, mtime, path) sorted by modified-first, then newest mtime."""
+def discover_files(repo: Path, max_file_bytes: int, exclude_paths: set[Path] | None = None) -> list[tuple[int, int, Path]]:
+    """Return (priority_tier, mtime_ns, path) sorted by modified-first, then newest mtime."""
     dirty_rel: set[str] = set()
     tracked_rel: list[str] = []
+    repo_resolved = repo.resolve()
+    excl = exclude_paths or set()
 
     try:
         st = subprocess.run(
@@ -61,7 +63,7 @@ def discover_files(repo: Path, max_file_bytes: int) -> list[tuple[int, float, Pa
     except Exception:
         tracked_rel = []
 
-    candidates: list[tuple[int, float, Path]] = []
+    candidates: list[tuple[int, int, Path]] = []
     seen: set[Path] = set()
 
     def consider(p: Path, is_dirty: bool) -> None:
@@ -69,7 +71,11 @@ def discover_files(repo: Path, max_file_bytes: int) -> list[tuple[int, float, Pa
             rp = p.resolve()
         except OSError:
             return
-        if rp in seen:
+        if rp in seen or rp in excl:
+            return
+        try:
+            rp.relative_to(repo_resolved)
+        except ValueError:
             return
         seen.add(rp)
         if p.suffix.lower() not in DEFAULT_EXTS:
@@ -81,7 +87,7 @@ def discover_files(repo: Path, max_file_bytes: int) -> list[tuple[int, float, Pa
         if not os.path.isfile(p) or st.st_size <= 0 or st.st_size > max_file_bytes:
             return
         tier = 0 if is_dirty else 1
-        candidates.append((tier, st.st_mtime, p))
+        candidates.append((tier, st.st_mtime_ns, p))
 
     if tracked_rel or dirty_rel:
         for rel in dirty_rel:
@@ -102,22 +108,25 @@ def discover_files(repo: Path, max_file_bytes: int) -> list[tuple[int, float, Pa
 
 
 def build_corpus(repo: Path, out_path: Path, max_bytes: int, max_file_bytes: int, prev_sig: tuple | None) -> tuple[bool, tuple, int, int]:
-    files = discover_files(repo, max_file_bytes)
-    selected: list[tuple[Path, int, float]] = []
+    exclude_paths = {out_path.resolve()}
+    files = discover_files(repo, max_file_bytes, exclude_paths=exclude_paths)
+    selected: list[tuple[Path, int, int]] = []
     total_bytes = 0
-    for _tier, mtime, p in files:
+    for _tier, mtime_ns, p in files:
         try:
-            sz = p.stat().st_size
+            st = p.stat()
+            sz = st.st_size
+            mtime_ns = st.st_mtime_ns
         except OSError:
             continue
         if total_bytes + sz + 64 > max_bytes:
             if total_bytes >= max_bytes - 4096:
                 break
             continue
-        selected.append((p, sz, mtime))
+        selected.append((p, sz, mtime_ns))
         total_bytes += sz + 64
 
-    sig = tuple((str(p), sz, int(mt)) for p, sz, mt in selected)
+    sig = tuple((str(p), sz, mt_ns) for p, sz, mt_ns in selected)
     if prev_sig is not None and sig == prev_sig and out_path.exists():
         return False, sig, len(selected), total_bytes
 

@@ -1,7 +1,7 @@
 From 60baa06b7bfd4c27734da34dae00f8dbc878247c Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 02:08:59 -0500
-Subject: [PATCH 26/57] hip: producer-fused Q8_1 cache seeding (rms_norm,
+Subject: [PATCH 26/58] hip: producer-fused Q8_1 cache seeding (rms_norm,
  dsv4_hc_pre, scale_silu, unary_gated)
 
 Seeds the per-context HIP-Graph-safe q8_1_cache directly from eligible F32

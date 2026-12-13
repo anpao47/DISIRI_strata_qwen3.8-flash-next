@@ -16,14 +16,84 @@ and sustained real-task prefill/decode throughput.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+
+_FORBIDDEN_CALLS = {
+    "open", "exec", "eval", "__import__", "compile", "getattr",
+    "setattr", "delattr", "globals", "locals", "vars", "input", "breakpoint",
+}
+
+
+def _check_pure_python_ast(code: str) -> Optional[str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return f"syntax_error={exc}"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            # Allow only pure typing imports if model adds `from typing import List, Tuple`
+            if isinstance(node, ast.ImportFrom) and node.module == "typing":
+                continue
+            return "forbidden_import"
+        if isinstance(node, ast.Attribute) and node.attr.startswith("__"):
+            return f"forbidden_attr={node.attr}"
+        if isinstance(node, ast.Name) and node.id in _FORBIDDEN_CALLS:
+            return f"forbidden_name={node.id}"
+    return None
+
+
+def _run_merge_intervals_isolated(code: str, timeout_s: float = 5.0) -> Tuple[bool, str]:
+    """Validate generated merge_intervals() in an isolated child process with resource limits."""
+    err = _check_pure_python_ast(code)
+    if err is not None:
+        return False, err
+
+    harness = (
+        "import json, resource, sys\n"
+        "resource.setrlimit(resource.RLIMIT_CPU, (3, 3))\n"
+        "resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))\n"
+        "resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))\n"
+        "code = sys.stdin.read()\n"
+        "ns = {}\n"
+        "exec(compile(code, '<gen>', 'exec'), ns)\n"
+        "fn = ns['merge_intervals']\n"
+        "got = fn([(5, 7), (1, 3), (3, 4), (10, 12), (2, 6)])\n"
+        "empty = fn([])\n"
+        "ok = (got == [(1, 7), (10, 12)] and empty == [])\n"
+        "print(json.dumps({'ok': ok, 'got': got}))\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-S", "-c", harness],
+                input=code,
+                cwd=td,
+                env={},
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"timeout>{timeout_s}s"
+    if proc.returncode != 0:
+        return False, f"rc={proc.returncode} err={proc.stderr.strip()[-160:]}"
+    try:
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        return bool(out.get("ok")), f"got={out.get('got')}"
+    except Exception as exc:
+        return False, f"bad_output={exc}"
 
 
 def post_chat(
@@ -141,17 +211,7 @@ def main() -> int:
     c1 = r1["choices"][0]["message"].get("content") or ""
     m1 = re.search(r"```(?:python)?\s*(.*?)```", c1, re.S)
     code1 = m1.group(1) if m1 else c1
-    t1_ok = False
-    t1_detail = "parse/exec failed"
-    try:
-        ns: Dict[str, Any] = {}
-        exec(code1, ns)  # noqa: S102 (local self-test on isolated function)
-        fn = ns["merge_intervals"]
-        got = fn([(5, 7), (1, 3), (3, 4), (10, 12), (2, 6)])
-        t1_ok = got == [(1, 7), (10, 12)] and fn([]) == []
-        t1_detail = f"got={got}"
-    except Exception as exc:
-        t1_detail = f"exc={exc}"
+    t1_ok, t1_detail = _run_merge_intervals_isolated(code1, timeout_s=5.0)
     record("1_python_coding", t1_ok, t1_detail, r1)
 
     # Task 2: C++/HIP systems debugging
@@ -224,15 +284,18 @@ def main() -> int:
     t4_ok = False
     t4_detail = "invalid json"
     try:
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", c4, flags=re.S).strip()
-        obj = json.loads(cleaned)
+        # Strict JSON contract: reject markdown fences and string-typed numbers
+        obj = json.loads(c4)
+        hot_pct = obj.get("hot_pct") if isinstance(obj, dict) else None
+        kld_pct = obj.get("kld_reduction_pct") if isinstance(obj, dict) else None
         t4_ok = (
-            isinstance(obj.get("model"), str)
-            and float(obj.get("hot_pct")) == 35.0
-            and abs(float(obj.get("kld_reduction_pct")) - 74.9) < 0.2
+            isinstance(obj, dict)
+            and isinstance(obj.get("model"), str)
+            and isinstance(hot_pct, (int, float)) and not isinstance(hot_pct, bool) and float(hot_pct) == 35.0
+            and isinstance(kld_pct, (int, float)) and not isinstance(kld_pct, bool) and abs(float(kld_pct) - 74.9) < 0.2
             and obj.get("verified") is True
         )
-        t4_detail = f"keys={sorted(obj.keys())}"
+        t4_detail = f"keys={sorted(obj.keys()) if isinstance(obj, dict) else type(obj).__name__}"
     except Exception as exc:
         t4_detail = f"exc={exc}"
     record("4_strict_json", t4_ok, t4_detail, r4)
@@ -280,7 +343,14 @@ def main() -> int:
         fn5 = tcs[0].get("function", {})
         try:
             a5 = json.loads(fn5.get("arguments", "{}"))
-            t5_ok = fn5.get("name") == "get_gpu_metrics" and str(a5.get("host", "")).upper() == "DISIRI"
+            metrics_val = a5.get("metrics") if isinstance(a5, dict) else None
+            metrics_set = {str(m).lower() for m in metrics_val} if isinstance(metrics_val, list) else set()
+            t5_ok = (
+                fn5.get("name") == "get_gpu_metrics"
+                and isinstance(a5, dict)
+                and str(a5.get("host", "")).upper() == "DISIRI"
+                and {"vram", "temp"}.issubset(metrics_set)
+            )
             t5_detail = f"fn={fn5.get('name')} args={a5}"
         except Exception as exc:
             t5_detail = f"bad_args={exc}"
@@ -304,11 +374,13 @@ def main() -> int:
     r6c = post_chat(args.url, {"messages": convo, "temperature": 0.0, "max_tokens": 256}, api_key=api_key)
     c6c = r6c["choices"][0]["message"].get("content") or ""
     t6_t = extract_timings(r6c)
-    t6_ok = ("STRATA-9700-OMEGA" in c6c) and ("8096" in c6c)
+    t6_recalled = ("STRATA-9700-OMEGA" in c6c) and ("8096" in c6c)
+    t6_cache_reused = (t6_t["cache_n"] or 0) > 0
+    t6_ok = t6_recalled and t6_cache_reused
     record(
         "6_multiturn_kv_reuse",
         t6_ok,
-        f"recalled={t6_ok} cache_n={t6_t['cache_n']} prompt_n={t6_t['prompt_n']}",
+        f"recalled={t6_recalled} cache_reused={t6_cache_reused} cache_n={t6_t['cache_n']} prompt_n={t6_t['prompt_n']}",
         r6c,
     )
 

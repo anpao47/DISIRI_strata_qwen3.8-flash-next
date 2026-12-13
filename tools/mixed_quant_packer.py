@@ -64,7 +64,12 @@ GGML_TYPES: Dict[int, Tuple[str, int, int]] = {
     21: ("IQ3_S",   256, 110),
     22: ("IQ2_S",   256, 82),
     23: ("IQ4_XS",  256, 136),
-    29: ("IQ1_M",   256, 56),
+    24: ("I8",        1,   1),
+    25: ("I16",       1,   2),
+    26: ("I32",       1,   4),
+    27: ("I64",       1,   8),
+    28: ("F64",       1,   8),
+    29: ("IQ1_M",   256,  56),
     30: ("BF16",      1,  2),
     34: ("TQ1_0",   256, 54),
     35: ("TQ2_0",   256, 66),
@@ -116,11 +121,18 @@ def read_gguf_tensors(path: Path) -> List[Tuple[str, List[int], str, int]]:
             (n_dims,) = struct.unpack("<I", f.read(4))
             dims = list(struct.unpack(f"<{n_dims}Q", f.read(8 * n_dims)))
             ttype, _offset = struct.unpack("<IQ", f.read(12))
-            tname, bsz, tsz = GGML_TYPES.get(ttype, (f"TYPE_{ttype}", 1, 2))
-            ne = 1
-            for d in dims:
-                ne *= d
-            nbytes = (ne // bsz) * tsz
+            if ttype not in GGML_TYPES:
+                raise ValueError(f"{path}: unsupported GGML tensor type {ttype} for tensor {name}")
+            tname, bsz, tsz = GGML_TYPES[ttype]
+            if not dims:
+                nbytes = 0
+            else:
+                if bsz > 1 and dims[0] % bsz != 0:
+                    raise ValueError(f"{path}: tensor {name} dim[0]={dims[0]} not divisible by block size {bsz} ({tname})")
+                rows = 1
+                for d in dims[1:]:
+                    rows *= d
+                nbytes = (dims[0] // bsz) * tsz * rows
             tensors.append((name, dims, tname, nbytes))
         return tensors
 
@@ -147,11 +159,13 @@ def compute_layer_entropies(trace_path: Path) -> Dict[int, float]:
 
     counts: Dict[int, Dict[int, int]] = defaultdict(lambda: defaultdict(int))
     totals: Dict[int, int] = defaultdict(int)
-    while pos + 12 <= len(data):
+    while pos < len(data):
+        if pos + 12 > len(data):
+            raise ValueError(f"{trace_path}: truncated MCT1 record header at byte {pos}/{len(data)}")
         il, _n_used, n_ids = struct.unpack_from("<3i", data, pos)
         pos += 12
-        if pos + 4 * n_ids > len(data):
-            break
+        if n_ids < 0 or pos + 4 * n_ids > len(data):
+            raise ValueError(f"{trace_path}: truncated MCT1 record payload at byte {pos} (n_ids={n_ids})")
         ids = struct.unpack_from(f"<{n_ids}i", data, pos)
         pos += 4 * n_ids
         totals[il] += n_ids
@@ -187,6 +201,7 @@ def main() -> int:
     dense_bytes = 0
     ple_bytes = 0
     exp_bytes_by_layer: Dict[int, int] = defaultdict(int)
+    cold_exp_bytes_by_layer: Dict[int, int] = defaultdict(int)
     exp_params_by_layer: Dict[int, int] = defaultdict(int)
     exp_types_by_layer: Dict[int, set] = defaultdict(set)
 
@@ -196,6 +211,12 @@ def main() -> int:
             ne *= d
         if "per_layer_token_embd" in name or "engram" in name:
             ple_bytes += nbytes
+        elif "_exps_cold." in name and name.startswith("blk."):
+            il = int(name.split(".")[1])
+            cold_exp_bytes_by_layer[il] += nbytes
+            exp_bytes_by_layer[il] += nbytes
+            exp_params_by_layer[il] += ne
+            exp_types_by_layer[il].add(tname)
         elif "_exps." in name and name.startswith("blk."):
             il = int(name.split(".")[1])
             exp_bytes_by_layer[il] += nbytes
@@ -205,13 +226,19 @@ def main() -> int:
             dense_bytes += nbytes
 
     total_exp_bytes = sum(exp_bytes_by_layer.values())
+    total_cold_exp_bytes = sum(cold_exp_bytes_by_layer.values())
     total_exp_params = sum(exp_params_by_layer.values())
     n_moe_layers = len(exp_bytes_by_layer)
     disjoint_ram = max(0.0, total_exp_bytes / (1024**3) - args.vram_gib)
 
     print("=== GGUF MoE Memory Layout (DISIRI Fit Check) ===")
     print(f"Dense trunk (GPU resident):  {dense_bytes / (1024**3):6.2f} GiB")
-    print(f"Routed experts ({n_moe_layers:2d} layers): {total_exp_bytes / (1024**3):6.2f} GiB ({total_exp_params / 1e9:.2f}B params)")
+    if total_cold_exp_bytes:
+        total_hot_exp_bytes = total_exp_bytes - total_cold_exp_bytes
+        print(f"Hot experts ({n_moe_layers:2d} layers):    {total_hot_exp_bytes / (1024**3):6.2f} GiB (GPU resident)")
+        print(f"Cold experts ({n_moe_layers:2d} layers):   {total_cold_exp_bytes / (1024**3):6.2f} GiB (CPU resident)")
+    else:
+        print(f"Routed experts ({n_moe_layers:2d} layers): {total_exp_bytes / (1024**3):6.2f} GiB ({total_exp_params / 1e9:.2f}B params)")
     if ple_bytes:
         print(f"PLE / Engram table (SSD):    {ple_bytes / (1024**3):6.2f} GiB")
     print(f"Disjoint RAM needed (@ {args.vram_gib:.0f} GiB VRAM cache): {disjoint_ram:6.2f} GiB")

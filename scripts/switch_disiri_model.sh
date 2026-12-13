@@ -32,11 +32,21 @@ wait_health() {
 }
 
 show_status() {
-  local s125 s35
+  local s125 s35 dropin eff_prof
   s125=$(systemctl --user is-active "$SVC_125B" 2>/dev/null || true)
   s35=$(systemctl --user is-active "$SVC_35B" 2>/dev/null || true)
+  dropin="$HOME/.config/systemd/user/${SVC_125B}.d/profile.conf"
+  eff_prof="speed-64k (default)"
+  if [[ -f "$dropin" ]]; then
+    local p
+    p=$(sed -n 's/^Environment=PROFILE=//p' "$dropin" | tail -n 1)
+    if [[ -n "$p" ]]; then
+      eff_prof="$p (override)"
+    fi
+  fi
   echo "=== DISIRI LLM Services ==="
   printf "  %-32s %s\n" "$SVC_125B (125B ROCm0):" "${s125:-unknown}"
+  printf "  %-32s %s\n" "  Configured 125B PROFILE:" "$eff_prof"
   printf "  %-32s %s\n" "$SVC_35B (35B Vulkan):" "${s35:-unknown}"
 
   if curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
@@ -79,6 +89,12 @@ case "${1:-status}" in
       printf "[Service]\nEnvironment=PROFILE=%s\n" "$PROFILE_ARG" > "$DROPIN_FILE"
       systemctl --user daemon-reload
       echo "Configured $SVC_125B PROFILE=$PROFILE_ARG"
+    else
+      if [[ -f "$DROPIN_FILE" ]]; then
+        rm -f "$DROPIN_FILE"
+        systemctl --user daemon-reload
+        echo "Cleared profile override; $SVC_125B reset to default PROFILE=speed-64k"
+      fi
     fi
     if systemctl --user is-active --quiet "$SVC_35B"; then
       echo "Stopping $SVC_35B..."

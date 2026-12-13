@@ -81,9 +81,16 @@ def http_range_get(url: str, start: int, end_inclusive: int, retries: int = 5, t
                 headers={"User-Agent": "STRATA-O3-StreamRepack", "Range": f"bytes={start}-{end_inclusive}"},
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = resp.read()
+                status = getattr(resp, "status", resp.getcode())
+                if status != 206:
+                    raise IOError(f"Expected HTTP 206 Partial Content, got {status}")
+                cr = resp.headers.get("Content-Range", "")
+                expected_prefix = f"bytes {start}-{end_inclusive}/"
+                if not cr.startswith(expected_prefix):
+                    raise IOError(f"Unexpected Content-Range '{cr}', expected prefix '{expected_prefix}'")
+                data = resp.read(expected + 1)
             if len(data) != expected:
-                raise IOError(f"Short range read: got {len(data)} bytes, expected {expected}")
+                raise IOError(f"Range length mismatch: got {len(data)} bytes, expected {expected}")
             return data
         except Exception as e:
             last_err = e
@@ -333,9 +340,15 @@ def main() -> int:
 
     def read_cold_orig_ids(layer_idx: int) -> List[int]:
         ti = base_tmap[f"blk.{layer_idx}.ffn_exp_map_cold"]
+        exact_nbytes = 4
+        for d in ti.dims:
+            exact_nbytes *= d
         with open(args.base_gguf, "rb") as f:
             f.seek(ti.abs_offset)
-            arr = np.frombuffer(f.read(ti.nbytes), dtype=np.int32)
+            raw = f.read(exact_nbytes)
+        if len(raw) != exact_nbytes:
+            raise EOFError(f"Short read on {ti.name}: got {len(raw)}B, expected {exact_nbytes}B")
+        arr = np.frombuffer(raw, dtype=np.int32)
         pairs = sorted((int(slot), orig) for orig, slot in enumerate(arr) if slot >= 0)
         return [orig for _, orig in pairs]
 
@@ -370,6 +383,9 @@ def main() -> int:
 
     if args.out_gguf is None:
         raise ValueError("--out-gguf is required unless --dry-run-layer is specified")
+    aliased = pdb._paths_alias(args.out_gguf, [args.base_gguf, args.imatrix])
+    if aliased is not None:
+        raise ValueError(f"Refusing to overwrite input path {aliased} via --out-gguf {args.out_gguf}")
 
     target_set = (
         set(TYPE_BY_NAME.values())
@@ -429,56 +445,77 @@ def main() -> int:
     )
 
     args.out_gguf.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = args.out_gguf.with_name(f".{args.out_gguf.name}.tmp.{os.getpid()}")
     t_start = time.perf_counter()
     done_repack = 0
-    with open(args.base_gguf, "rb") as f_in, open(args.out_gguf, "wb") as f_out:
-        f_out.write(hdr_buf)
-        for name, dims, gtype, rel_off, il, src_t in out_tensors:
-            target_off = data_start + rel_off
-            cur_pos = f_out.tell()
-            if cur_pos < target_off:
-                f_out.write(b"\x00" * (target_off - cur_pos))
-            assert f_out.tell() == target_off
+    try:
+        with open(args.base_gguf, "rb") as f_in, open(tmp_out, "wb") as f_out:
+            f_out.write(hdr_buf)
+            for name, dims, gtype, rel_off, il, src_t in out_tensors:
+                target_off = data_start + rel_off
+                cur_pos = f_out.tell()
+                if cur_pos < target_off:
+                    f_out.write(b"\x00" * (target_off - cur_pos))
+                if f_out.tell() != target_off:
+                    raise IOError(f"{name}: offset mismatch {f_out.tell()} != {target_off}")
 
-            if il is not None:
-                check_free_gib(args.out_gguf, args.min_free_gib, f"layer {il}")
-                cold_ids = read_cold_orig_ids(il)
-                n_cols, _n_rows, n_cold = dims
-                im_2d = load_layer_imatrix(args.imatrix, im_tmap, il, n_cold, n_cols)
-                q_bytes, st = fetch_and_quantize_layer(
-                    il,
-                    cold_ids,
-                    remote_map[f"blk.{il}.ffn_gate_exps.weight"],
-                    remote_map[f"blk.{il}.ffn_up_exps.weight"],
-                    im_2d,
-                    quantizer,
-                    args.fetch_workers,
-                    args.quant_workers,
-                )
-                f_out.write(q_bytes)
-                done_repack += 1
-                elapsed = time.perf_counter() - t_start
-                print(
-                    f"  [{done_repack:2d}/{len(repack_layers)}] blk.{il:2d} -> Q2_K ({st['out_mib']} MiB) "
-                    f"fetch={st['fetch_s']}s quant={st['quant_s']}s elapsed={elapsed/60:.1f}m",
-                    flush=True,
-                )
-            else:
-                assert src_t is not None
-                f_in.seek(src_t.abs_offset)
-                rem = src_t.nbytes
-                while rem > 0:
-                    chunk = f_in.read(min(rem, 16 * 1024 * 1024))
-                    if not chunk:
-                        raise IOError(f"Unexpected EOF copying {name}")
-                    f_out.write(chunk)
-                    rem -= len(chunk)
+                if il is not None:
+                    check_free_gib(tmp_out, args.min_free_gib, f"layer {il}")
+                    cold_ids = read_cold_orig_ids(il)
+                    n_cols, _n_rows, n_cold = dims
+                    im_2d = load_layer_imatrix(args.imatrix, im_tmap, il, n_cold, n_cols)
+                    q_bytes, st = fetch_and_quantize_layer(
+                        il,
+                        cold_ids,
+                        remote_map[f"blk.{il}.ffn_gate_exps.weight"],
+                        remote_map[f"blk.{il}.ffn_up_exps.weight"],
+                        im_2d,
+                        quantizer,
+                        args.fetch_workers,
+                        args.quant_workers,
+                    )
+                    f_out.write(q_bytes)
+                    done_repack += 1
+                    elapsed = time.perf_counter() - t_start
+                    print(
+                        f"  [{done_repack:2d}/{len(repack_layers)}] blk.{il:2d} -> Q2_K ({st['out_mib']} MiB) "
+                        f"fetch={st['fetch_s']}s quant={st['quant_s']}s elapsed={elapsed/60:.1f}m",
+                        flush=True,
+                    )
+                else:
+                    if src_t is None:
+                        raise ValueError(f"Missing source tensor metadata for {name}")
+                    f_in.seek(src_t.abs_offset)
+                    rem = src_t.nbytes
+                    while rem > 0:
+                        chunk = f_in.read(min(rem, 16 * 1024 * 1024))
+                        if not chunk:
+                            raise IOError(f"Unexpected EOF copying {name}")
+                        f_out.write(chunk)
+                        rem -= len(chunk)
+
+            f_out.flush()
+            os.fsync(f_out.fileno())
+
+        verify_meta = pdb.parse_gguf_header(tmp_out)
+        if verify_meta.n_tensors != len(out_tensors):
+            raise IOError(f"Reopen check failed: {verify_meta.n_tensors} != {len(out_tensors)}")
+        os.replace(tmp_out, args.out_gguf)
+    except BaseException:
+        if tmp_out.exists():
+            try:
+                tmp_out.unlink()
+            except OSError:
+                pass
+        raise
 
     if args.symlink_shard2 is not None:
         s2_link = args.out_gguf.with_name(args.out_gguf.name.replace("00001-of-00002", "00002-of-00002"))
         if s2_link != args.out_gguf:
-            if s2_link.exists() or s2_link.is_symlink():
+            if s2_link.is_symlink():
                 s2_link.unlink()
+            elif s2_link.exists():
+                raise FileExistsError(f"Refusing to replace existing non-symlink file {s2_link} with symlink")
             s2_link.symlink_to(args.symlink_shard2)
             print(f"[O3] Symlinked {s2_link} -> {args.symlink_shard2}", flush=True)
 

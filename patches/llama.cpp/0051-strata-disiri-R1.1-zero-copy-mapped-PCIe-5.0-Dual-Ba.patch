@@ -1,7 +1,7 @@
 From 608671eb9e9c5999879238135586fcedb4291f3c Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Fri, 11 Dec 2026 07:50:36 -0500
-Subject: [PATCH 51/57] strata-disiri: R1.1 zero-copy mapped PCIe 5.0 Dual-Band
+Subject: [PATCH 51/58] strata-disiri: R1.1 zero-copy mapped PCIe 5.0 Dual-Band
  split handoff (GGML_SCHED_MAPPED_SPLIT)
 
 ---

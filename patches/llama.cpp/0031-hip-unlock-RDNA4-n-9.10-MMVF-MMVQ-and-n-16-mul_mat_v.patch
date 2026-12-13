@@ -1,7 +1,7 @@
 From 360e317c0613682d802c5fdce9d82f1ec32ac343 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 08:53:49 -0500
-Subject: [PATCH 31/57] hip: unlock RDNA4 n=9..10 MMVF/MMVQ and n<=16
+Subject: [PATCH 31/58] hip: unlock RDNA4 n=9..10 MMVF/MMVQ and n<=16
  mul_mat_vec_q_moe
 
 ---

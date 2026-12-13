@@ -1,7 +1,7 @@
 From c876347ba0579d2f32bc1cd4bbdba66e7d60fe9f Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 23:02:31 -0500
-Subject: [PATCH 45/57] strata-disiri: Q1 opt-in hybrid prompt-lookup + MTP
+Subject: [PATCH 45/58] strata-disiri: Q1 opt-in hybrid prompt-lookup + MTP
  drafter (80.5% acc, 128 t/s code edit) and 8-byte argmax+margin confidence
  early-stop
 

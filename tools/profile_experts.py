@@ -82,12 +82,16 @@ def read_mct1(path: Path):
     layer_tokens: Dict[int, int] = defaultdict(int)
     n_records = 0
 
-    while pos + 12 <= len(data):
+    while pos < len(data):
+        if pos + 12 > len(data):
+            raise ValueError(f"{path}: truncated MCT1 record header at byte {pos}/{len(data)}")
         il, n_used, n_ids = struct.unpack_from("<3i", data, pos)
         pos += 12
+        if n_ids < 0:
+            raise ValueError(f"{path}: negative n_ids={n_ids} at byte {pos - 12}")
         end = pos + 4 * n_ids
         if end > len(data):
-            break
+            raise ValueError(f"{path}: truncated MCT1 record payload at byte {pos} (need {end}, len {len(data)})")
         ids = struct.unpack_from(f"<{n_ids}i", data, pos)
         pos = end
         n_records += 1
@@ -103,17 +107,23 @@ def merge_traces(paths: List[Path]):
     n_layer = 0
     n_expert_used = 0
     groups: List[TraceGroup] = []
+    layer_n_expert: Dict[int, int] = {}
     counts: Dict[Tuple[int, int], int] = defaultdict(int)
     layer_tokens: Dict[int, int] = defaultdict(int)
     total_records = 0
 
     for idx, p in enumerate(paths):
         nl, neu, grps, c, lt, nr = read_mct1(p)
+        cur_layer_ne = {il: g.n_expert for g in grps for il in g.layers}
         if idx == 0:
             n_layer, n_expert_used, groups = nl, neu, grps
+            layer_n_expert = cur_layer_ne
         else:
-            if nl != n_layer or neu != n_expert_used:
-                raise ValueError(f"{p}: mismatched model geometry ({nl}L/{neu}u vs {n_layer}L/{n_expert_used}u)")
+            if nl != n_layer or neu != n_expert_used or cur_layer_ne != layer_n_expert:
+                raise ValueError(
+                    f"{p}: mismatched model geometry ({nl}L/{neu}u, per-layer experts {cur_layer_ne} "
+                    f"vs {n_layer}L/{n_expert_used}u, {layer_n_expert})"
+                )
         for k, v in c.items():
             counts[k] += v
         for il, toks in lt.items():
