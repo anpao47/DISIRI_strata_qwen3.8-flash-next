@@ -1,0 +1,100 @@
+{
+  "created_at": "2026-12-13T09:34:00-05:00",
+  "updated_at": "2026-12-13T09:34:00-05:00",
+  "track": "V",
+  "status": "ready",
+  "title": "Pure-Engine Roofline Polish (RDNA 4 Top-3 MMVQ/MMVQ_MOE + 13.17 ms/c Bubble & ADAPTIVE_WARM=1 + Long-Context Polish) & Scaled-Up Speculative Drafting (2M-Token Zero-Regression DistillS4 MTP + Cloud/Pretrained DFlash Importer)",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, 640 GB/s peak, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read, 99.3-100% saturated by Zen 5 cold kernels)",
+    "disk_free_gib": 75.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "cf3d1b9",
+    "project_base_tag": "track-u-gemm-floor-dflash-distill-s3",
+    "project_target_tag": "track-v-engine-polish-distill-s4",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "a455dee",
+    "llama_cpp_base_tag": "strata-disiri-track-u",
+    "llama_cpp_target_tag": "strata-disiri-track-v",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 62
+  },
+  "track_u_baselines": {
+    "rocprof_speed64k_d4_pure_decode": {
+      "artifact": "handoff_u/results/u1_rocprof_summary.txt",
+      "wall_ms_per_cycle": 35.88,
+      "gpu_busy_ms_per_cycle": 22.71,
+      "gpu_duty_pct": 63.3,
+      "host_bubble_ms_per_cycle": 13.17,
+      "dispatches_per_cycle": 1610.1,
+      "rocblas_cijk_per_cycle": 0.0,
+      "mul_mat_q_count_ms": [1.0, 0.034],
+      "mul_mat_vec_q_moe_count_ms": [122.0, 5.844],
+      "mul_mat_vec_q_count_ms": [287.6, 5.555],
+      "mul_mat_vec_q_multi_count_ms": [57.9, 4.573],
+      "dsv4_hc_pre_w_up_count_ms": [108.9, 1.294],
+      "mul_mat_vec_f_pair_count_ms": [88.0, 0.807],
+      "topk_moe_cuda_count_ms": [52.0, 0.797],
+      "gated_delta_net_count_ms": [36.0, 0.613],
+      "moe_weighted_reduction_count_ms": [52.0, 0.610]
+    },
+    "u2_live_ab_baseline_vs_s3": {
+      "prod_6task_avg_tps": [91.16, 91.19],
+      "raw_greedy_tps_ml": [[101.44, 5.054], [97.59, 4.693]],
+      "raw_t06_tps_ml": [[98.37, 4.458], [98.93, 4.716]],
+      "edit_t1_t2_tps": [[122.90, 123.71], [122.79, 123.45]],
+      "ctx256k_repo53k_tps_ml": [[86.19, 4.465], [90.34, 4.800]]
+    },
+    "u2_1_dflash_engine": {
+      "single_pass_5l_b8_ms": 1.77,
+      "vram_saved_mib": 1240.5,
+      "model_path": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/dflash-Qwen3.8-Flash-Next-5L-Q8_0.gguf"
+    },
+    "u3_6profile_matrix": {
+      "artifact": "handoff_u/results/u3_6profile_matrix.json",
+      "speed_64k": {"gwarm": 2640, "prod_avg_peak": [94.38, 110.52], "multiturn_t2": 135.81, "vram_mib": 32191.0, "rss_gib": 35.36},
+      "speed_64k_s1": {"gwarm": 2640, "prod_avg_peak": [91.77, 100.23], "vram_mib": 32144.5, "rss_gib": 35.26},
+      "ctx_160k": {"gwarm": 1200, "pp_145k": 1260.9, "tg_145k": 46.63, "needle_pass": true, "vram_mib": 32136.0, "rss_gib": 32.55},
+      "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [78.76, 85.08], "repo57k_tg": 85.34, "needle233k_pp_tg": [1222.5, 50.61], "vram_mib": 32149.2, "rss_gib": 33.87},
+      "dual_2x64k": {"gwarm": 1380, "comb_tps": 145.07, "reuse38k_tg": 73.73, "vram_mib": 32165.1, "rss_gib": 34.13},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 171.27, "wall_agg_tps": 152.29, "reuse28k_tg": 83.48, "vram_mib": 32122.4, "rss_gib": 33.59},
+      "dual_2x128k": {"gwarm": 1350, "comb_tps": 142.17, "wall_agg_tps": 131.34, "parked98k_pp_tg": [1285.5, 55.31], "vram_mib": 32105.4, "rss_gib": 32.72}
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": {"tg_tps": [76.23, 81.36], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"]},
+      "gate2_control_p_n3": {"tg_tps": [83.85, 88.26], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"]},
+      "gate3_db33_blend50_n3": {"tg_tps": [95.77, 92.32], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "zc": 570}
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "v0",
+      "title": "Clean host check + per-shape GDDR6 roofline audit of top-3 MMVQ/MMVQ_MOE families, exact breakdown of 13.17 ms/c host/bubble gap, and 216K long-context rocprofv3 split",
+      "status": "pending"
+    },
+    {
+      "id": "v1",
+      "title": "Pure-engine bit-exact polish: V1.1 RDNA 4 MMVQ/MMVQ_MULTI/MMVQ_MOE roofline tuning, V1.2 ADAPTIVE_WARM=1 multi-turn hardening & MTP host-bubble / long-context polish, post-V1 rocprofv3",
+      "status": "pending"
+    },
+    {
+      "id": "v2",
+      "title": "Scaled-up speculative drafting (0.0000 KLD): V2.1 1.5M-2.5M token 100% on-policy DistillS4 MTP (0.45 FKL + 0.30 RKL + 0.25 Anchor_KL, 3-split val gate, 4-suite live A/B) & V2.2 tools/export_dflash_gguf.py + optional hybrid n-gram on draft-dflash",
+      "status": "pending"
+    },
+    {
+      "id": "v3",
+      "title": "Full 6-profile hardened matrix (v3_6profile_matrix.json), deployment + TRACK_V_SMOKE_OK smoke test, patch sync (strata-disiri-track-v), offline+unit+3-gate verify, FINAL_REPORT_V.md, tag & push",
+      "status": "pending"
+    }
+  ]
+}
