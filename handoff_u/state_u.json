@@ -1,0 +1,132 @@
+{
+  "created_at": "2026-12-13T02:26:00-05:00",
+  "updated_at": "2026-12-13T02:26:00-05:00",
+  "track": "U",
+  "status": "ready",
+  "title": "Final GEMM/VRAM Floor Squeeze (2.76 ms/c rocBLAS/mul_mat_q Elimination + Global Warm Reinvestment) + Speculative Drafting Leap (Parallel Block-Diffusion DFlash Drafter -1.1 GiB VRAM & 100% On-Policy Mixed-KL DistillS3 MTP)",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s read)",
+    "disk_free_gib": 79.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "08cf824",
+    "project_base_tag": "track-t-dense-fusion-spec-beam-distill-s2",
+    "project_target_tag": "track-u-gemm-floor-dflash-distill-s3",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "7cb0139",
+    "llama_cpp_base_tag": "strata-disiri-track-t",
+    "llama_cpp_target_tag": "strata-disiri-track-u",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 60
+  },
+  "track_t_baselines": {
+    "rocprof_speed64k_d4": {
+      "dispatches_per_cycle": 1655.9,
+      "gpu_busy_ms": 25.43,
+      "mul_mat_vec_q_moe_count_ms": [118.5, 6.128],
+      "mul_mat_vec_q_count_ms": [277.9, 5.425],
+      "mul_mat_vec_q_multi_count_ms": [56.0, 4.396],
+      "rocblas_cijk_count_ms": [6.2, 1.693],
+      "dsv4_hc_pre_w_up_count_ms": [105.4, 1.267],
+      "mul_mat_q_count_ms": [18.7, 1.069],
+      "mul_mat_vec_f_pair_count_ms": [85.3, 0.772]
+    },
+    "speed_64k": {
+      "global_warm_mib": 2580,
+      "synth_256g_d4_h0_tps": [115.19, 108.92, 116.13],
+      "eval_prod_6task_default_avg_peak_tps": [91.22, 101.93],
+      "eval_prod_6task_distillS1_avg_peak_tps": [91.73, 101.69],
+      "raw_greedy_default_tps": 101.14,
+      "raw_t06_default_vs_distillS2_tps": [98.32, 103.29],
+      "code_edit_t1_t2_tps": [123.31, 133.65],
+      "peak_vram_mib": 32152.8,
+      "host_rss_gib": 35.34
+    },
+    "ctx_160k": {
+      "global_warm_mib": 920,
+      "pp_145k_tps": 1260.5,
+      "tg_145k_tps": 46.3,
+      "needle_pass": true,
+      "peak_vram_mib": 31854.7,
+      "host_rss_gib": 32.56
+    },
+    "ctx_256k": {
+      "global_warm_mib": 1000,
+      "eval_prod_6task_avg_peak_tps": [78.58, 87.74],
+      "repo57k_tg_tps": 90.72,
+      "needle233k_pp_tg_tps": [1221.9, 50.37],
+      "needle233k_pass": true,
+      "peak_vram_mib": 31850.7,
+      "host_rss_gib": 33.89
+    },
+    "dual_2x64k": {
+      "global_warm_mib": 1350,
+      "concurrent_2slot_comb_tps": 151.3,
+      "parked38k_reuse_tg_tps": 74.76,
+      "peak_vram_mib": 32165.4,
+      "host_rss_gib": 34.13
+    },
+    "quad_4x32k": {
+      "global_warm_mib": 870,
+      "concurrent_4slot_comb_tps": 169.23,
+      "wall_agg_tps": 148.89,
+      "reuse28k_tg_tps": 84.39,
+      "peak_vram_mib": 32157.4,
+      "host_rss_gib": 33.59
+    },
+    "dual_2x128k": {
+      "global_warm_mib": 920,
+      "concurrent_2slot_comb_tps": 142.5,
+      "wall_agg_tps": 128.64,
+      "parked98k_pp_tg_tps": [1286.1, 72.21],
+      "parked98k_key_ok": true,
+      "peak_vram_mib": 31671.7,
+      "host_rss_gib": 32.73
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": {
+        "tg_tps": [81.21, 91.2],
+        "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"]
+      },
+      "gate2_control_p_n3": {
+        "tg_tps": [84.09, 88.61],
+        "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"]
+      },
+      "gate3_db33_blend50_n3": {
+        "tg_tps": [95.85, 93.48],
+        "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
+      }
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "u0",
+      "title": "Clean host sanity + exact tensor attribution of the 6.2/c rocBLAS (1.693 ms/c) & 18.7/c mul_mat_q (1.069 ms/c) decode fallbacks + exact per-buffer VRAM audit",
+      "status": "pending"
+    },
+    {
+      "id": "u1",
+      "title": "Bit-exact hardware floor & VRAM squeeze: eliminate unintended rocBLAS/MMQ decode fallbacks (BF16/F32 MMVF + RDNA4 mmq-few audit), fuse top remaining dense MMVQ pairs, reclaim ~200-350 MiB VRAM into gwarm, post-U1 rocprofv3",
+      "status": "pending"
+    },
+    {
+      "id": "u2",
+      "title": "Speculative drafting leap (0.0000 target KLD): U2.1 parallel block-diffusion DFlash drafter on qwen4exp (-1.1 GiB VRAM + 1-pass d=8..12 drafting + gwarm reinvestment) & U2.2 100% on-policy mixed FKL+RKL rank-32 LoRA DistillS3 MTP + controlled 4-suite live A/B",
+      "status": "pending"
+    },
+    {
+      "id": "u3",
+      "title": "Full 6-profile hardened matrix, deployment + authenticated systemd smoke test, patch sync (strata-disiri-track-u), offline+unit+3-gate bit-exact verify, FINAL_REPORT_U.md, tag & push",
+      "status": "pending"
+    }
+  ]
+}
