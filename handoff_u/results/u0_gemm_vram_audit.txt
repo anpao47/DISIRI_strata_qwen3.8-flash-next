@@ -1,0 +1,103 @@
+=== STRATA-DISIRI TRACK U STEP U0: EXACT GEMM FALLBACK ATTRIBUTION & VRAM BREAKDOWN ===
+Date: 2026-12-13
+Host: DISIRI (Ryzen 9 9950X, Radeon AI PRO R9700 gfx1201 32624 MiB, 64 GiB DDR5 EXPO I)
+Baseline Engine: llama.cpp strata-disiri @ 7cb0139 (strata-disiri-track-t, 60 patches)
+Host Sanity: 79 GiB free on /, 0 llama-* processes, both systemd services inactive, ROCm0 exclusive.
+
+------------------------------------------------------------------------
+1. EXACT ATTRIBUTION OF POST-T1 ROCPROFV3 rocBLAS (6.2/c) & mul_mat_q (18.7/c)
+------------------------------------------------------------------------
+Instrumented ggml_cuda_mul_mat(), ggml_cuda_mul_mat_id(), and fusion.cu on speed-64k dmax=4
+(prompts=512 & 4096, n_predict=64) across all graph phases:
+
+FINDING A — ZERO rocBLAS AND ZERO mul_mat_q DURING STEADY-STATE DECODE/VERIFY (b <= 12):
+  - Steady-state target verify (b = 5, 10,145 nodes) and MTP draft step (b = 1, 161 nodes):
+      * cublas (Cijk_Alik_Bljk...):  0 calls/cycle!
+      * mul_mat_q / mul_mat_q_few:   0 calls/cycle!
+      * mmid_mmq / mmid_sorted:      0 calls/cycle!
+  - Where did 6.2/c Cijk_Alik (1.693 ms/c) and 18.7/c mul_mat_q (1.069 ms/c) in
+    handoff_t/results/t1_rocprof_summary.txt come from?
+      * t1_rocprof_summary.txt averaged over 35 verify cycles whose trace window included
+        1 prompt prefill chunk (b=2048/1578/237):
+        - Prefill rocBLAS calls (~217 / 35 = 6.20/c):
+            48x blk.L.hc_attn_inject.weight   [F32  10240 x 4]
+            48x blk.L.hc_ffn_inject.weight    [F32  10240 x 4]
+            48x blk.L.ffn_gate_inp.weight     [F32   2560 x 512]
+            36x blk.L.ssm_beta.weight         [F32   2560 x 48]
+            36x blk.L.ssm_alpha.weight        [F32   2560 x 48]
+            12x blk.L.indexer.k_proj.weight   [BF16  2560 x 128]
+            12x blk.L.indexer.q_proj.weight   [BF16  2560 x 512]
+        - Prefill mul_mat_q calls (~655 / 35 = 18.71/c):
+            All dense quantized projections + MoE MUL_MAT_ID at b=2048/1578/237, plus
+            1x blk.48.nextn.eh_proj.weight [Q8_0 5120 x 2560] during draft prefill (b=16/20).
+
+FINDING B — COMPLETE STEADY-STATE b=5 TARGET VERIFY MUL_MAT INVENTORY (1 verify cycle):
+  - mul_mat_vec_q (single, non-fused):
+      48x blk.L.hc_attn_down.weight     [Q8_0 10240 x 320]  (shares src1 with F32 hc_attn_inject)
+      48x blk.L.hc_ffn_down.weight      [Q8_0 10240 x 320]  (shares src1 with F32 hc_ffn_inject)
+      36x blk.L.ssm_out.weight          [Q8_0  6144 x 2560] (unique src1)
+      12x blk.L.attn_output.weight      [Q6_K  6144 x 2560] (unique src1)
+       1x output_hc_down.weight         [Q8_0 10240 x 320]  (unique src1)
+       1x output_hc_up.weight           [Q8_0   320 x 10240](unique src1)
+       1x output.weight                 [Q6_K  2560 x 248320] (unique src1)
+      (+ 48x ffn_down_shexp fused w/ MUL epilogue in fusion.cu; + 56x mul_mat_vec_q_multi pairs/triples)
+  - mul_mat_vec_f (single, non-fused):
+      48x blk.L.hc_attn_inject.weight   [F32  10240 x 4]    (split-k kernel, ~0.18 ms/c)
+      48x blk.L.hc_ffn_inject.weight    [F32  10240 x 4]    (split-k kernel, ~0.18 ms/c)
+       1x blk.1.ple_conv1d.weight       [F32      4 x 1 x 10240]
+  - mul_mat_f (BF16 WMMA):
+      12x blk.L.indexer.k_proj.weight   [BF16  2560 x 128]  (shares src1 with indexer.q_proj; b=4..5 -> MMF)
+      12x blk.L.indexer.q_proj.weight   [BF16  2560 x 512]  (0.172 ms/c combined across 24 calls = 7.2 us/call)
+      Reason: mmvf.cu:1349 sets bf16_mma_hardware_available(cc) -> ne11 <= 3.
+  - Zero remaining unfused same-src1 quantized MMVQ pairs exist on target verify!
+    The only remaining same-src1 pairs are:
+      (1) 96x mixed-type hc_*_down (Q8_0 [10240,320]) + hc_*_inject (F32 [10240,4])
+      (2) 12x BF16 indexer.k_proj [2560,128] + indexer.q_proj [2560,512] (0.172 ms/c total).
+    In U1.1 we will test RDNA4 BF16 MMVF threshold (ne11 <= 5..8) and check whether any
+    bit-exact dense fusion (preserving 100% Gate 1-3 golden SHAs) yields a real net win.
+
+------------------------------------------------------------------------
+2. EXACT PER-BUFFER VRAM BREAKDOWN (speed-64k, gwarm=2580, dmax=4)
+------------------------------------------------------------------------
+Total ROCm0 VRAM: 32,624.0 MiB | Used: 32,152.0 MiB | Free: 472.0 MiB
+
+Target Model & Warm Weights (25,887.3 MiB):
+  - ROCm0 model buffer (incl. L47:341 cold->GPU ~865.8 MiB) : 24,046.38 MiB
+  - Dual-band static warm slice (800 experts / 12 layers)   :  1,705.52 MiB
+    (Total global warm = 2,571.3 MiB vs budget 2,580 MiB)
+  - MTP draft lm_head (q4_0 [2560, 98592] shortlist)        :    135.40 MiB
+
+Target Context / KV / RS (1,151.7 MiB):
+  - QSA 12-layer KV cache (65536 cells, q8_0/q8_0)          :    816.00 MiB
+  - QSA 12-layer indexer K cache (65536 cells, q8_0)        :    204.00 MiB
+  - GDN 36-layer recurrent state (RS)                       :    125.49 MiB
+  - Rotation buffers (3.19 + 3.00 MiB)                      :      6.19 MiB
+
+Target Compute Buffer (1,218.0 MiB):
+  - sched_reserve ROCm0 compute buffer (pp bs=2048, tg=1)   :  1,217.99 MiB
+
+Draft Context, Prefetch Staging & Runtime (3,894.0 MiB):
+  - ctx_dft MTP model weights (blk.48 IQ4_NL-exps-Fused)    :  1,447.04 MiB
+  - ctx_dft KV cache (65536 cells, 1L, F16: 128K+V + 32K)   :    160.00 MiB  <-- RECLAIMABLE!
+  - ctx_dft compute buffer (pp bs=256, tg=1)                :     42.51 MiB
+  - h_nextn_dev buffer (2050 x 10240 x F32)                 :     80.08 MiB  <-- RECLAIMABLE!
+  - Prefill async expert prefetch (3 slots x 457.89 MiB ZC) :  1,373.67 MiB  <-- RECLAIMABLE (2-slot = -457.89 MiB)!
+  - ROCm0 runtime / hipBLAS / HIP-Graph / alignment         :   ~791.00 MiB
+
+------------------------------------------------------------------------
+3. U1.2 RECLAIMABLE VRAM TARGETS (ZERO QUALITY LOSS, 100% BIT-EXACT)
+------------------------------------------------------------------------
+1. Prefill async expert prefetch 2-slot vs 3-slot in Dual-Band (has_dtod=false):
+   - llama-context.cpp:1130 already allows zero-copy with n_slots=2 when !has_dtod.
+   - Reclaims 457.89 MiB on ALL 6 profiles! Must benchmark pp t/s on 4K/24K/145K to confirm zero regression.
+2. ctx_dft KV cache (160 MiB on speed-64k, 170-212 MiB on ctx-160k/256k/multi-slot):
+   - When LLAMA_MTP_DRAFT_KV_WINDOW=4096 + SINKS=256 is active (or q8_0/q4_0 draft KV),
+     using q8_0 on speed-64k saves 75 MiB, or q4_0 saves 115 MiB (0.0000 target KLD).
+   - Even better: check if ctx_dft KV ring size can be safely bounded or draft KV quantized
+     without any draft acceptance loss.
+3. h_nextn_dev buffer (80.08 MiB at n_batch=2048):
+   - Check actual max rows written to h_nextn_dev (sizing to n_ubatch + 2*n_seq_max saves 40 MiB on ub=1024 profiles,
+     or even more if only draft_ubatch/last-token rows are needed).
+
+Total safely reclaimable VRAM on speed-64k: ~530–610 MiB -> reinvest directly into
+LLAMA_DUAL_BAND_GLOBAL_WARM_MIB (2580 -> ~3,100-3,200 MiB, promoting +2-3 full cold layers!).

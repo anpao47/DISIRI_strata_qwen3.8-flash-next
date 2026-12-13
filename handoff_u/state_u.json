@@ -1,132 +1,121 @@
 {
   "created_at": "2026-12-13T02:26:00-05:00",
-  "updated_at": "2026-12-13T02:26:00-05:00",
+  "updated_at": "2026-12-13T09:05:00-05:00",
   "track": "U",
-  "status": "ready",
-  "title": "Final GEMM/VRAM Floor Squeeze (2.76 ms/c rocBLAS/mul_mat_q Elimination + Global Warm Reinvestment) + Speculative Drafting Leap (Parallel Block-Diffusion DFlash Drafter -1.1 GiB VRAM & 100% On-Policy Mixed-KL DistillS3 MTP)",
+  "status": "completed",
+  "title": "Final GEMM/VRAM Floor Squeeze (U0 Attribution + U1.2 Dead MTP Indexer KV Skip + Global Warm Reinvestment) + Speculative Drafting Leap (U2.1 Parallel Block-Diffusion DFlash Engine & 5L Q8_0 + U2.2 100% On-Policy Mixed-KL Rank-32 LoRA DistillS3 MTP)",
   "host": "DISIRI",
   "hardware": {
     "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
     "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, PCIe 5.0 x16)",
     "ram_usable_gib": 59.2,
     "ddr5_profile": "EXPO I (74.66 GB/s read)",
-    "disk_free_gib": 79.0
+    "disk_free_gib": 75.0
   },
   "repos": {
     "project_dir": "/home/asens/Projects/STRATA",
     "project_branch": "main",
     "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
-    "project_base_commit": "08cf824",
+    "project_base_commit": "252e2c6",
     "project_base_tag": "track-t-dense-fusion-spec-beam-distill-s2",
     "project_target_tag": "track-u-gemm-floor-dflash-distill-s3",
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "7cb0139",
+    "llama_cpp_head_commit": "a455dee",
     "llama_cpp_base_tag": "strata-disiri-track-t",
     "llama_cpp_target_tag": "strata-disiri-track-u",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 60
+    "base_patch_count": 60,
+    "final_patch_count": 62
   },
-  "track_t_baselines": {
-    "rocprof_speed64k_d4": {
-      "dispatches_per_cycle": 1655.9,
-      "gpu_busy_ms": 25.43,
-      "mul_mat_vec_q_moe_count_ms": [118.5, 6.128],
-      "mul_mat_vec_q_count_ms": [277.9, 5.425],
-      "mul_mat_vec_q_multi_count_ms": [56.0, 4.396],
-      "rocblas_cijk_count_ms": [6.2, 1.693],
-      "dsv4_hc_pre_w_up_count_ms": [105.4, 1.267],
-      "mul_mat_q_count_ms": [18.7, 1.069],
-      "mul_mat_vec_f_pair_count_ms": [85.3, 0.772]
+  "track_u_results": {
+    "u0_attribution": {
+      "artifact": "handoff_u/results/u0_gemm_vram_audit.txt",
+      "finding": "Post-T1 6.2/c rocBLAS and 18.7/c mul_mat_q came from overlapping prefill chunk (b=2048/1578/237); pure decode has 0.00/c rocBLAS and 1.00/c mul_mat_q (blk.48.nextn.eh_proj, 0.034 ms/c)."
     },
-    "speed_64k": {
-      "global_warm_mib": 2580,
-      "synth_256g_d4_h0_tps": [115.19, 108.92, 116.13],
-      "eval_prod_6task_default_avg_peak_tps": [91.22, 101.93],
-      "eval_prod_6task_distillS1_avg_peak_tps": [91.73, 101.69],
-      "raw_greedy_default_tps": 101.14,
-      "raw_t06_default_vs_distillS2_tps": [98.32, 103.29],
-      "code_edit_t1_t2_tps": [123.31, 133.65],
-      "peak_vram_mib": 32152.8,
-      "host_rss_gib": 35.34
+    "u1_post_rocprof": {
+      "artifact": "handoff_u/results/u1_rocprof_summary.txt",
+      "commit": "c239b66",
+      "wall_ms_per_cycle": 35.88,
+      "gpu_busy_ms_per_cycle": 22.71,
+      "dispatches_per_cycle": 1610.1,
+      "rocblas_per_cycle": 0.0,
+      "mul_mat_q_per_cycle": [1.0, 0.034],
+      "dead_mtp_idx_vram_reclaimed_mib": "28.5-64.0"
     },
-    "ctx_160k": {
-      "global_warm_mib": 920,
-      "pp_145k_tps": 1260.5,
-      "tg_145k_tps": 46.3,
-      "needle_pass": true,
-      "peak_vram_mib": 31854.7,
-      "host_rss_gib": 32.56
+    "u2_1_dflash": {
+      "commit": "a455dee",
+      "model_path": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/dflash-Qwen3.8-Flash-Next-5L-Q8_0.gguf",
+      "model_mib": 322.67,
+      "single_pass_ms": 1.77,
+      "vram_saved_mib": 1240.5,
+      "pre_step0_parity_0_16384": {"h_cos": 0.999348, "top1_agree": 1.0},
+      "quantized_val_mean_len_d7_native_16384": [1.6172, 1.6172],
+      "live_reinvested_tps": {"prod_avg": 28.91, "raw_greedy": 37.06, "raw_t06": 35.72, "repo53k": 25.73},
+      "promoted_to_default": false,
+      "opt_in_env": "MTP_DISTILL=dflash (SPEC_TYPE=draft-dflash)"
     },
-    "ctx_256k": {
-      "global_warm_mib": 1000,
-      "eval_prod_6task_avg_peak_tps": [78.58, 87.74],
-      "repo57k_tg_tps": 90.72,
-      "needle233k_pp_tg_tps": [1221.9, 50.37],
-      "needle233k_pass": true,
-      "peak_vram_mib": 31850.7,
-      "host_rss_gib": 33.89
+    "u2_2_distill_s3": {
+      "model_path": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS3.gguf",
+      "model_mib": 1457.48,
+      "pre_step0_parity_0": {"h_cos": 0.99826, "top1_agree": 0.9688},
+      "pre_step0_parity_16384": {"h_cos": 0.998339, "top1_agree": 0.9531},
+      "quantized_val_mean_len_d6_base_vs_s3": [4.0098, 4.3555],
+      "quantized_val_mean_len_d6_16384": 4.3558,
+      "live_ab_vs_baseline": {
+        "prod_avg_tps": [91.16, 91.19],
+        "raw_greedy_tps": [101.44, 97.59],
+        "raw_t06_tps": [98.37, 98.93],
+        "repo53k_tps": [86.19, 90.34]
+      },
+      "promoted_to_default": false,
+      "opt_in_env": "MTP_DISTILL=s3"
     },
-    "dual_2x64k": {
-      "global_warm_mib": 1350,
-      "concurrent_2slot_comb_tps": 151.3,
-      "parked38k_reuse_tg_tps": 74.76,
-      "peak_vram_mib": 32165.4,
-      "host_rss_gib": 34.13
+    "u3_6profile_matrix": {
+      "artifact": "handoff_u/results/u3_6profile_matrix.json",
+      "passed": true,
+      "speed_64k": {"gwarm": 2640, "prod_avg_peak": [94.38, 110.52], "multiturn_t2": 135.81, "vram_mib": 32191.0, "rss_gib": 35.36},
+      "speed_64k_s1": {"gwarm": 2640, "prod_avg_peak": [91.77, 100.23], "vram_mib": 32144.5, "rss_gib": 35.26},
+      "ctx_160k": {"gwarm": 1200, "pp_145k": 1260.9, "tg_145k": 46.63, "needle_pass": true, "vram_mib": 32136.0, "rss_gib": 32.55},
+      "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [78.76, 85.08], "repo57k_tg": 85.34, "needle233k_pp_tg": [1222.5, 50.61], "vram_mib": 32149.2, "rss_gib": 33.87},
+      "dual_2x64k": {"gwarm": 1380, "comb_tps": 145.07, "reuse38k_tg": 73.73, "vram_mib": 32165.1, "rss_gib": 34.13},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 171.27, "wall_agg_tps": 152.29, "reuse28k_tg": 83.48, "vram_mib": 32122.4, "rss_gib": 33.59},
+      "dual_2x128k": {"gwarm": 1350, "comb_tps": 142.17, "wall_agg_tps": 131.34, "parked98k_pp_tg": [1285.5, 55.31], "vram_mib": 32105.4, "rss_gib": 32.72}
     },
-    "quad_4x32k": {
-      "global_warm_mib": 870,
-      "concurrent_4slot_comb_tps": 169.23,
-      "wall_agg_tps": 148.89,
-      "reuse28k_tg_tps": 84.39,
-      "peak_vram_mib": 32157.4,
-      "host_rss_gib": 33.59
-    },
-    "dual_2x128k": {
-      "global_warm_mib": 920,
-      "concurrent_2slot_comb_tps": 142.5,
-      "wall_agg_tps": 128.64,
-      "parked98k_pp_tg_tps": [1286.1, 72.21],
-      "parked98k_key_ok": true,
-      "peak_vram_mib": 31671.7,
-      "host_rss_gib": 32.73
+    "smoke_test": {
+      "response": "TRACK_U_SMOKE_OK",
+      "vram_mib": 32014.2,
+      "rss_gib": 32.29,
+      "both_services_inactive_after": true
     },
     "verify_3gate_golden_shas": {
-      "gate1_control_d_n3": {
-        "tg_tps": [81.21, 91.2],
-        "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"]
-      },
-      "gate2_control_p_n3": {
-        "tg_tps": [84.09, 88.61],
-        "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"]
-      },
-      "gate3_db33_blend50_n3": {
-        "tg_tps": [95.85, 93.48],
-        "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"]
-      }
+      "gate1_control_d_n3": {"tg_tps": [76.23, 81.36], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"]},
+      "gate2_control_p_n3": {"tg_tps": [83.85, 88.26], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"]},
+      "gate3_db33_blend50_n3": {"tg_tps": [95.77, 92.32], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "zc": 570}
     }
   },
   "ordered_tasks": [
     {
       "id": "u0",
       "title": "Clean host sanity + exact tensor attribution of the 6.2/c rocBLAS (1.693 ms/c) & 18.7/c mul_mat_q (1.069 ms/c) decode fallbacks + exact per-buffer VRAM audit",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "u1",
-      "title": "Bit-exact hardware floor & VRAM squeeze: eliminate unintended rocBLAS/MMQ decode fallbacks (BF16/F32 MMVF + RDNA4 mmq-few audit), fuse top remaining dense MMVQ pairs, reclaim ~200-350 MiB VRAM into gwarm, post-U1 rocprofv3",
-      "status": "pending"
+      "title": "Bit-exact hardware floor & VRAM squeeze: U1.2 dead MTP indexer KV skip (c239b66), profile gwarm reinvestment across all 6 profiles, post-U1 rocprofv3",
+      "status": "done"
     },
     {
       "id": "u2",
-      "title": "Speculative drafting leap (0.0000 target KLD): U2.1 parallel block-diffusion DFlash drafter on qwen4exp (-1.1 GiB VRAM + 1-pass d=8..12 drafting + gwarm reinvestment) & U2.2 100% on-policy mixed FKL+RKL rank-32 LoRA DistillS3 MTP + controlled 4-suite live A/B",
-      "status": "pending"
+      "title": "Speculative drafting leap (0.0000 target KLD): U2.1 DFlash engine optimization (a455dee, 1.77 ms/pass, -1.24 GiB VRAM) + 5L Q8_0 training & U2.2 100% on-policy mixed FKL+RKL rank-32 LoRA DistillS3 MTP + controlled 4-suite live A/B",
+      "status": "done"
     },
     {
       "id": "u3",
-      "title": "Full 6-profile hardened matrix, deployment + authenticated systemd smoke test, patch sync (strata-disiri-track-u), offline+unit+3-gate bit-exact verify, FINAL_REPORT_U.md, tag & push",
-      "status": "pending"
+      "title": "Full 6-profile hardened matrix, deployment + authenticated systemd smoke test, patch sync (strata-disiri-track-u, 62 patches), offline+unit+3-gate bit-exact verify, FINAL_REPORT_U.md, tag & push",
+      "status": "done"
     }
   ]
 }

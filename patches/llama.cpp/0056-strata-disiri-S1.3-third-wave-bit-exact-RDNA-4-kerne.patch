@@ -1,7 +1,7 @@
 From b6c0a6e375cebf1a4a805d4f49d21130fb3d858a Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Fri, 11 Dec 2026 17:39:46 -0500
-Subject: [PATCH 56/60] strata-disiri: S1.3 third-wave bit-exact RDNA 4 kernel
+Subject: [PATCH 56/62] strata-disiri: S1.3 third-wave bit-exact RDNA 4 kernel
  fusions (GDN ssm_conv+get_rows, QSA K-Pool, FWHT+Q8_0, FILL+TOP_K_MASK)
 
 ---

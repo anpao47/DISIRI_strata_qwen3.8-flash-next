@@ -1,0 +1,43 @@
+From c239b66a460795397549e3f1b749b619695148ec Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Sun, 13 Dec 2026 02:44:03 -0500
+Subject: [PATCH 61/62] llama-model: U1.2 skip unused MTP indexer KV cache on
+ qwen4exp when compress_ratio==0
+
+---
+ src/llama-model.cpp | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index e263bec..cbfd7c1 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -4573,12 +4573,23 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                             };
+                         }
+ 
+-                        // the MTP draft context holds the MTP block alone: its attention and indexer, no recurrent layer
++                        // the MTP draft context holds the MTP block alone: its attention and (only if compressed) indexer, no recurrent layer
+                         if (arch == LLM_ARCH_QWEN4EXP && params.ctx_type == LLAMA_CONTEXT_TYPE_MTP) {
+                             filter_attn = [&](uint32_t il) { return il >= hparams.n_layer(); };
+                             filter_recr = [&](uint32_t)    { return false; };
+                             if (filter_idx) {
+-                                filter_idx = [&](uint32_t il) { return il >= hparams.n_layer(); };
++                                bool mtp_has_idx = false;
++                                for (uint32_t il = hparams.n_layer(); il < hparams.n_layer_all; ++il) {
++                                    if (hparams.dsv4_compress_ratios[il] > 0) {
++                                        mtp_has_idx = true;
++                                        break;
++                                    }
++                                }
++                                if (mtp_has_idx) {
++                                    filter_idx = [&](uint32_t il) { return il >= hparams.n_layer() && hparams.dsv4_compress_ratios[il] > 0; };
++                                } else {
++                                    filter_idx = nullptr;
++                                }
+                             }
+                         }
+                     }
+-- 
+2.53.0
+

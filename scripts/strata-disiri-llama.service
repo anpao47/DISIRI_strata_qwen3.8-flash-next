@@ -27,15 +27,15 @@ Environment=SLOT_SIMILARITY=0.50
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Selectable Track T profiles on DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=; opt-in MTP_DISTILL=s2 for DistillS2, s1 for DistillS1, or r1 for DistillR1):
-#   speed-64k  (default): 1x64K, 3-slot ZC, mapped-split=1, gwarm=2580+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, cache-ram=3072, 6/6 prod (91.2 avg / 101.9 peak; 91.7 / 101.7 w/ MTP_DISTILL=s1), 115.2/108.9/116.1 (256g dmax=4), 32,153 MiB VRAM
-#   ctx-96k             : 1x96K, 3-slot ZC, mapped-split=1, gwarm=1800+epf1, dmax=4+q4_0, cache-ram=2048
-#   ctx-128k            : 1x128K, 3-slot ZC, mapped-split=1, gwarm=1280+epf1, dmax=4+q4_0, cache-ram=2048
-#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=920+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 1,260.5 t/s pp @ 145K, 31,855 MiB VRAM
-#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1000+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 6/6 prod (78.6 avg / 87.7 peak), 90.7 t/s 57K edit, 233K needle PASS (1,221.9 t/s pp), 31,851 MiB VRAM
-#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, dmax=3, spread, 151.30 t/s combined 2-slot decode, 74.8 t/s 37.8K reuse, 32,165 MiB VRAM
-#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=870+epf1 (L47:341), dmax=2+q4_0, spread, 169.23 t/s combined 4-slot decode, 84.4 t/s 28.4K reuse, 32,157 MiB VRAM
-#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=920+epf1, dmax=3+q4_0, spread, 142.50 t/s combined 2-slot decode, 1,286.1 t/s pp @ 97.8K reuse, 31,672 MiB VRAM
+# Selectable Track U profiles on DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (override PROFILE=; opt-in MTP_DISTILL=s3 for DistillS3, s2, s1, r1, or dflash for 5L DFlash):
+#   speed-64k  (default): 1x64K, 3-slot ZC, mapped-split=1, gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, cache-ram=3072, 6/6 prod (94.4 avg / 110.5 peak; 91.8 / 100.2 w/ MTP_DISTILL=s1), 135.8 t/s multi-turn, 32,191 MiB VRAM
+#   ctx-96k             : 1x96K, 3-slot ZC, mapped-split=1, gwarm=1830+epf1, dmax=4+q4_0, cache-ram=2048
+#   ctx-128k            : 1x128K, 3-slot ZC, mapped-split=1, gwarm=1310+epf1, dmax=4+q4_0, cache-ram=2048
+#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 1,260.9 t/s pp @ 145K (46.6 tg), 32,136 MiB VRAM
+#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 6/6 prod (78.8 avg / 85.1 peak), 85.3 t/s 57K edit (90.3 w/ s3), 233K needle PASS (1,222.5 t/s pp), 32,149 MiB VRAM
+#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1380+epf1, dmax=3, spread, 145.07 t/s combined 2-slot decode, 73.7 t/s 37.8K reuse, 32,165 MiB VRAM
+#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, 171.27 t/s combined 4-slot decode (152.3 wall agg), 83.5 t/s 28.4K reuse, 32,122 MiB VRAM
+#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, 142.17 t/s combined 2-slot decode (131.3 wall agg), 1,285.5 t/s pp @ 97.8K reuse, 32,105 MiB VRAM
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5

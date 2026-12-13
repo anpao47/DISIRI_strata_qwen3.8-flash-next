@@ -34,7 +34,7 @@ LAUNCH = ROOT / "scripts/launch_strata_disiri.sh"
 PY = ROOT / ".venv/bin/python"
 PORT = 8097
 BASE = f"http://127.0.0.1:{PORT}"
-LOG_DIR = ROOT / "handoff_s/results/s3_logs"
+LOG_DIR = Path(os.environ.get("S3_MATRIX_LOG_DIR", str(ROOT / "handoff_s/results/s3_logs")))
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -632,7 +632,8 @@ def main() -> int:
     ok, failures = validate_matrix_results(results)
     results["_validation"] = {"passed": ok, "failures": failures}
 
-    out_path = ROOT / "handoff_s/results/s3_6profile_matrix.json"
+    out_path = Path(os.environ.get("S3_MATRIX_OUT", str(ROOT / "handoff_s/results/s3_6profile_matrix.json")))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print(f"\n[S3] Matrix saved to {out_path}", flush=True)
 
