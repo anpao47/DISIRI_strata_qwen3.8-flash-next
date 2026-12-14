@@ -1,7 +1,7 @@
 From 2a0f58bf62199ff48dfae6aeea48ff1264067f08 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Sun, 13 Dec 2026 10:44:20 -0500
-Subject: [PATCH 64/70] strata-disiri(V2.2): wire O(1) hybrid prompt-lookup
+Subject: [PATCH 64/73] strata-disiri(V2.2): wire O(1) hybrid prompt-lookup
  n-gram front-end onto draft-dflash (27.35 -> 127.51 t/s code-edit, 0 graph
  fails)
 

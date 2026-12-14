@@ -1,0 +1,221 @@
+From 9725859952a6c1353494b3ff06b96ef6907c3b59 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Mon, 14 Dec 2026 11:06:10 -0500
+Subject: [PATCH 73/73] hip(rdna4): Track Z1.2 pure-GDDR6 hot+warm 2-band +
+ 3D-grid down (zero DDR5 CPU cold_out contention)
+
+---
+ ggml/src/ggml-cuda/fusion.cu |  2 +-
+ ggml/src/ggml-cuda/mmvq.cu   | 45 +++++++++++++++++-------------------
+ src/llama-graph.cpp          | 41 ++++++++++++++++----------------
+ 3 files changed, 42 insertions(+), 46 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 4b6b25b..743a3e7 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -4117,7 +4117,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+                     n_tok  = gu->ne[2];
+                     if (n_tok < 2 || n_tok > MMVQ_MAX_BATCH_SIZE ||
+                         n_ff <= 0 || (n_ff % QK8_1 != 0) || n_ff > 1024 ||
+-                        n_embd <= 0 || (n_embd % 8 != 0)) {
++                        n_embd <= 0 || (n_embd % 32 != 0)) {
+                         ok = false; break;
+                     }
+                 } else if (b_src1 != src1 || gl->ne[0] != n_ff || dn->ne[0] != n_embd ||
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index fdd39b8..88c46ad 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1626,8 +1626,8 @@ static __device__ __forceinline__ void moe_dn_multiband_eval(
+     }
+ }
+ 
+-template <ggml_type hot_type, ggml_type cold_type, int c_rows_per_block, bool wide_batch>
+-__launch_bounds__((wide_batch ? MMVQ_MMID_MAX_BATCH_RDNA4 : MMVQ_MAX_BATCH_SIZE) * 32, 1)
++template <ggml_type hot_type, ggml_type cold_type, int c_rows_per_warp, int nwarps_y>
++__launch_bounds__(nwarps_y * 32, 1)
+ static __global__ void mul_mat_vec_q_moe_multiband(
+         const void * __restrict__ vx0,
+         const void * __restrict__ vx1,
+@@ -1644,30 +1644,26 @@ static __global__ void mul_mat_vec_q_moe_multiband(
+         const uint32_t stride_row_x2, const uint32_t stride_channel_x2,
+         const uint32_t stride_col_y,  const uint32_t stride_channel_y,
+         const uint32_t stride_col_dst, const uint32_t stride_channel_dst,
+-        const uint32_t ncols_dst,
+         const uint32_t ids0_stride, const uint32_t ids1_stride, const uint32_t ids2_stride) {
+     constexpr int warp_size = 32;
+-    const uint32_t token_idx   = threadIdx.y;
+-    const int      row0        = c_rows_per_block * (int) blockIdx.x;
+     const uint32_t channel_dst = blockIdx.y;
+-
+-    if (token_idx >= ncols_dst) {
+-        return;
+-    }
++    const uint32_t token_idx   = blockIdx.z;
++    const int      wy          = (int) threadIdx.y;
++    const int      row0        = (c_rows_per_warp * nwarps_y) * (int) blockIdx.x + c_rows_per_warp * wy;
+ 
+     ggml_cuda_pdl_sync();
+     const int32_t id0 = ids0[channel_dst + token_idx * ids0_stride];
+     const int32_t id1 = ids1 ? ids1[channel_dst + token_idx * ids1_stride] : -1;
+     const int32_t id2 = ids2 ? ids2[channel_dst + token_idx * ids2_stride] : -1;
+     if (id0 < 0 && id1 < 0 && id2 < 0) {
+-        if (threadIdx.x < c_rows_per_block && uint32_t(row0 + threadIdx.x) < nrows_x) {
++        if (threadIdx.x < c_rows_per_warp && uint32_t(row0 + threadIdx.x) < nrows_x) {
+             dst[channel_dst * stride_channel_dst + token_idx * stride_col_dst + row0 + threadIdx.x] = 0.0f;
+         }
+         return;
+     }
+ 
+     const block_q8_1 * y = ((const block_q8_1 *) vy) + channel_dst * stride_channel_y + token_idx * stride_col_y;
+-    float tmp[c_rows_per_block] = {0.0f};
++    float tmp[c_rows_per_warp] = {0.0f};
+ 
+     if constexpr (hot_type == cold_type) {
+         const void * vx;
+@@ -1679,31 +1675,31 @@ static __global__ void mul_mat_vec_q_moe_multiband(
+         } else {
+             vx = vx2; ch_x = (uint32_t) id2; s_row = stride_row_x2; s_chan = stride_channel_x2;
+         }
+-        moe_dn_multiband_eval<hot_type, c_rows_per_block>(vx, y, (int) (ch_x * s_chan) + row0 * (int) s_row, ncols_x, s_row, tmp);
++        moe_dn_multiband_eval<hot_type, c_rows_per_warp>(vx, y, (int) (ch_x * s_chan) + row0 * (int) s_row, ncols_x, s_row, tmp);
+     } else {
+         if (id0 >= 0) {
+-            moe_dn_multiband_eval<hot_type, c_rows_per_block>(vx0, y, (int) ((uint32_t) id0 * stride_channel_x0) + row0 * (int) stride_row_x0, ncols_x, stride_row_x0, tmp);
++            moe_dn_multiband_eval<hot_type, c_rows_per_warp>(vx0, y, (int) ((uint32_t) id0 * stride_channel_x0) + row0 * (int) stride_row_x0, ncols_x, stride_row_x0, tmp);
+         } else {
+             const void * vx_c = (id1 >= 0) ? vx1 : vx2;
+             const uint32_t ch_c = (uint32_t) ((id1 >= 0) ? id1 : id2);
+             const uint32_t sr_c = (id1 >= 0) ? stride_row_x1 : stride_row_x2;
+             const uint32_t sc_c = (id1 >= 0) ? stride_channel_x1 : stride_channel_x2;
+-            moe_dn_multiband_eval<cold_type, c_rows_per_block>(vx_c, y, (int) (ch_c * sc_c) + row0 * (int) sr_c, ncols_x, sr_c, tmp);
++            moe_dn_multiband_eval<cold_type, c_rows_per_warp>(vx_c, y, (int) (ch_c * sc_c) + row0 * (int) sr_c, ncols_x, sr_c, tmp);
+         }
+     }
+ 
+     ggml_cuda_pdl_lc();
+ 
+ #pragma unroll
+-    for (int i = 0; i < c_rows_per_block; ++i) {
++    for (int i = 0; i < c_rows_per_warp; ++i) {
+         tmp[i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[i]) : warp_reduce_sum<warp_size>(tmp[i]);
+     }
+ 
+-    if (threadIdx.x < c_rows_per_block && uint32_t(row0 + threadIdx.x) < nrows_x) {
++    if (threadIdx.x < c_rows_per_warp && uint32_t(row0 + threadIdx.x) < nrows_x) {
+         float result = tmp[0];
+-        if constexpr (c_rows_per_block > 1) {
++        if constexpr (c_rows_per_warp > 1) {
+ #pragma unroll
+-            for (int i = 1; i < c_rows_per_block; ++i) {
++            for (int i = 1; i < c_rows_per_warp; ++i) {
+                 if (threadIdx.x == i) {
+                     result = tmp[i];
+                 }
+@@ -2797,7 +2793,7 @@ void ggml_cuda_mul_mat_vec_q_moe_multiband(
+     const int64_t ne13          = src1->ne[3];
+ 
+     GGML_ASSERT(gu0->ne[1] == 2 * n_ff && n_ff > 0 && (n_ff % QK8_1 == 0));
+-    GGML_ASSERT(dn0->ne[0] == n_ff && dn0->ne[1] == n_embd && (n_embd % 8 == 0));
++    GGML_ASSERT(dn0->ne[0] == n_ff && dn0->ne[1] == n_embd && (n_embd % 32 == 0));
+     GGML_ASSERT(ncols_dst >= 2 && ncols_dst <= MMVQ_MAX_BATCH_SIZE);
+     GGML_ASSERT(src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32);
+     GGML_ASSERT(!gu2 || gu2->type == gu1->type);
+@@ -2971,15 +2967,16 @@ void ggml_cuda_mul_mat_vec_q_moe_multiband(
+     const uint32_t dst_s1 = (uint32_t) (dst->nb[1] / ts_dst);
+     const uint32_t dst_s2 = (uint32_t) (dst->nb[2] / ts_dst);
+ 
+-    constexpr int dn_rpb = 8;
+-    const dim3 dn_grid((unsigned int) (n_embd / dn_rpb), (unsigned int) nchannels_dst);
+-    const dim3 dn_block(32, (unsigned int) ncols_dst);
++    constexpr int dn_rpw   = 8;
++    constexpr int dn_warps = 4;
++    const dim3 dn_grid((unsigned int) (n_embd / (dn_rpw * dn_warps)), (unsigned int) nchannels_dst, (unsigned int) ncols_dst);
++    const dim3 dn_block(32, dn_warps, 1);
+     const ggml_cuda_kernel_launch_params dn_lp(dn_grid, dn_block, 0, stream);
+ 
+     auto launch_dn = [&](auto ht_tag, auto ct_tag) {
+         constexpr ggml_type HT = decltype(ht_tag)::value;
+         constexpr ggml_type CT = decltype(ct_tag)::value;
+-        ggml_cuda_kernel_launch(mul_mat_vec_q_moe_multiband<HT, CT, dn_rpb, false>, dn_lp,
++        ggml_cuda_kernel_launch(mul_mat_vec_q_moe_multiband<HT, CT, dn_rpw, dn_warps>, dn_lp,
+             dn0->data, dn1->data, dn2 ? dn2->data : nullptr,
+             glu_q8_1_ptr,
+             (const int32_t *) id0->data, (const int32_t *) id1->data, id2 ? (const int32_t *) id2->data : nullptr,
+@@ -2987,7 +2984,7 @@ void ggml_cuda_mul_mat_vec_q_moe_multiband(
+             (uint32_t) n_ff, (uint32_t) n_embd,
+             dn_s01_0, dn_s02_0, dn_s01_1, dn_s02_1, dn_s01_2, dn_s02_2,
+             dn_s12, dn_s11, dst_s2, dst_s1,
+-            (uint32_t) ncols_dst, id0_s, id1_s, id2_s);
++            id0_s, id1_s, id2_s);
+     };
+ 
+     if      (dn0->type == GGML_TYPE_IQ4_NL && dn1->type == GGML_TYPE_IQ4_NL) launch_dn(std::integral_constant<ggml_type, GGML_TYPE_IQ4_NL>{}, std::integral_constant<ggml_type, GGML_TYPE_IQ4_NL>{});
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 6b82bbf..25c38a4 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2964,7 +2964,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                 gate_up_exps != nullptr &&
+                 !has_bias &&
+                 type_op == LLM_FFN_SILU &&
+-                (use_static_warm || (cold_gpu_ids != nullptr && split_cold_gpu != nullptr));
++                use_static_warm;
+ 
+             ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+             ggml_build_forward_expand(gf, hot_out);
+@@ -2974,31 +2974,30 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+             ggml_tensor * warm_out = nullptr;
+             ggml_tensor * cold_gpu_out = nullptr;
+             if (can_multiband_gpu) {
+-                // Z1: Place hot + warm + cold_gpu consecutively and sum into one unified GPU tensor so
+-                // fusion.cu dispatches all GPU MoE bands concurrently in 1 glu + 1 down launch, while
+-                // keeping on_after_hot() (ffn_shexp) in the same GPU split overlapping CPU cold_out.
+-                if (use_static_warm) {
+-                    warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
+-                    ggml_build_forward_expand(gf, warm_out);
++                // Z1: Fuse pure-GDDR6 hot + warm consecutively so fusion.cu dispatches them in 1 glu + 1 down
++                // launch, while keeping on_after_hot() (ffn_shexp) before PCIe cold_gpu_out to preserve
++                // uncontended DDR5 bandwidth for CPU cold_out.
++                warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
++                ggml_build_forward_expand(gf, warm_out);
++                hot_out = ggml_add(ctx0, hot_out, warm_out);
++                warm_out = nullptr;
++                ggml_build_forward_expand(gf, hot_out);
++
++                if (on_after_hot && n_tokens <= 32) {
++                    on_after_hot();
+                 }
++
+                 if (cold_gpu_ids != nullptr && split_cold_gpu != nullptr) {
+                     cold_gpu_out = build_experts_with(
+                         layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold,
+                         cur, selected_experts, cold_gpu_ids, false, split_cold_gpu);
+-                    ggml_build_forward_expand(gf, cold_gpu_out);
+-                }
+-                if (warm_out != nullptr) {
+-                    hot_out = ggml_add(ctx0, hot_out, warm_out);
+-                    warm_out = nullptr;
+-                }
+-                if (cold_gpu_out != nullptr) {
+-                    hot_out = ggml_add(ctx0, hot_out, cold_gpu_out);
+-                    cold_gpu_out = nullptr;
+-                }
+-                ggml_build_forward_expand(gf, hot_out);
+-
+-                if (on_after_hot && n_tokens <= 32) {
+-                    on_after_hot();
++                    if (defer_band_adds) {
++                        ggml_build_forward_expand(gf, cold_gpu_out);
++                    } else {
++                        hot_out = ggml_add(ctx0, hot_out, cold_gpu_out);
++                        ggml_build_forward_expand(gf, hot_out);
++                        cold_gpu_out = nullptr;
++                    }
+                 }
+             } else {
+                 if (use_static_warm) {
+-- 
+2.53.0
+

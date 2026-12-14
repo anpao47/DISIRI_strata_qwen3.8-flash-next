@@ -1,0 +1,151 @@
+{
+  "speed-64k": {
+    "eval_prod_pass": true,
+    "eval_prod_avg_tps": 97.03,
+    "eval_prod_peak_tps": 110.41,
+    "code_edit_t1_tps": 119.56,
+    "multiturn_t2_tps": 142.12,
+    "multiturn_t2_cache_n": 2043,
+    "peak_vram_mib": 32165.5,
+    "peak_vram_mib_raw": 32165.52734375,
+    "peak_rss_gib": 35.37,
+    "peak_rss_gib_raw": 35.37352752685547,
+    "monitor_samples": 150,
+    "swap_delta_mib": 0.0,
+    "swap_delta_mib_raw": 0.0,
+    "graph_fails": 0,
+    "warm_info": "0.00.502.886 I load_tensors: global warm allocator (budget=2740 MiB, epf1=yes): used=2726.6 MiB, spec=25:56,38:64,17:64,18:72,27:72,7:80,35:72,22:80,2:56,28:80,29:80,0:96,47:341"
+  },
+  "speed-64k-distillS1": {
+    "eval_prod_pass": true,
+    "eval_prod_avg_tps": 96.64,
+    "eval_prod_peak_tps": 102.86,
+    "peak_vram_mib": 32116.1,
+    "peak_vram_mib_raw": 32116.11328125,
+    "peak_rss_gib": 35.27,
+    "peak_rss_gib_raw": 35.26558303833008,
+    "monitor_samples": 114,
+    "swap_delta_mib": 0.0,
+    "swap_delta_mib_raw": 0.0,
+    "graph_fails": 0
+  },
+  "ctx-160k": {
+    "prompt_n": 144808,
+    "pp_tps": 1309.6,
+    "tg_tps": 46.74,
+    "needle_pass": true,
+    "peak_vram_mib": 32187.0,
+    "peak_vram_mib_raw": 32187.046875,
+    "peak_rss_gib": 32.55,
+    "peak_rss_gib_raw": 32.54787063598633,
+    "monitor_samples": 453,
+    "swap_delta_mib": 0.0,
+    "swap_delta_mib_raw": 0.0,
+    "graph_fails": 0,
+    "warm_info": "0.00.127.878 I load_tensors: global warm allocator (budget=1280 MiB, epf1=yes): used=1277.1 MiB, spec=29:88,0:104,47:341"
+  },
+  "ctx-256k": {
+    "eval_prod_pass": true,
+    "eval_prod_avg_tps": 86.22,
+    "eval_prod_peak_tps": 96.4,
+    "repo53k_prompt_n": 57078,
+    "repo53k_pp_tps": 1245.0,
+    "repo53k_tg_tps": 86.73,
+    "needle233k_prompt_n": 233181,
+    "needle233k_pass": true,
+    "needle233k_pp_tps": 1228.3,
+    "needle233k_tg_tps": 50.18,
+    "peak_vram_mib": 32192.2,
+    "peak_vram_mib_raw": 32192.17578125,
+    "peak_rss_gib": 33.87,
+    "peak_rss_gib_raw": 33.86928939819336,
+    "monitor_samples": 1078,
+    "swap_delta_mib": 0.0,
+    "swap_delta_mib_raw": 0.0,
+    "graph_fails": 0,
+    "warm_info": "0.00.128.767 I load_tensors: global warm allocator (budget=1410 MiB, epf1=yes): used=1403.9 MiB, spec=28:80,29:80,0:88,47:341"
+  },
+  "dual-2x64k": {
+    "concurrent_2slot": {
+      "n_slots": 2,
+      "tot_pred": 768,
+      "wall_s": 5.21,
+      "per_slot_tps": [
+        79.85,
+        80.28
+      ],
+      "combined_decode_tps": 160.13,
+      "wall_agg_tps": 147.43
+    },
+    "parked34k_prompt_n": 37813,
+    "parked34k_reuse_cache_n": 37940,
+    "parked34k_reuse_tg_tps": 76.3,
+    "peak_vram_mib": 32172.9,
+    "peak_vram_mib_raw": 32172.8515625,
+    "peak_rss_gib": 34.12,
+    "peak_rss_gib_raw": 34.12373733520508,
+    "monitor_samples": 154,
+    "swap_delta_mib": 0.0,
+    "swap_delta_mib_raw": 0.0,
+    "graph_fails": 0,
+    "warm_info": "0.00.127.529 I load_tensors: global warm allocator (budget=1460 MiB, epf1=yes): used=1449.0 MiB, spec=22:64,28:64,29:64,0:80,47:341"
+  },
+  "quad-4x32k": {
+    "concurrent_4slot": {
+      "n_slots": 4,
+      "tot_pred": 1280,
+      "wall_s": 8.03,
+      "per_slot_tps": [
+        43.54,
+        45.49,
+        45.82,
+        44.79
+      ],
+      "combined_decode_tps": 179.64,
+      "wall_agg_tps": 159.34
+    },
+    "reuse25k_prompt_n": 28432,
+    "reuse25k_cache_n": 28527,
+    "reuse25k_tg_tps": 93.36,
+    "peak_vram_mib": 32199.4,
+    "peak_vram_mib_raw": 32199.43359375,
+    "peak_rss_gib": 33.58,
+    "peak_rss_gib_raw": 33.57616424560547,
+    "monitor_samples": 127,
+    "swap_delta_mib": 0.0,
+    "swap_delta_mib_raw": 0.0,
+    "graph_fails": 0,
+    "warm_info": "0.00.124.822 I load_tensors: global warm allocator (budget=1020 MiB, epf1=yes): used=1015.2 MiB, spec=0:72,47:341"
+  },
+  "dual-2x128k": {
+    "concurrent_2slot": {
+      "n_slots": 2,
+      "tot_pred": 768,
+      "wall_s": 5.52,
+      "per_slot_tps": [
+        74.58,
+        79.36
+      ],
+      "combined_decode_tps": 153.94,
+      "wall_agg_tps": 139.13
+    },
+    "parked102k_prompt_n": 97794,
+    "parked102k_pp_tps": 1335.5,
+    "parked102k_reuse_cache_n": 97810,
+    "parked102k_reuse_tg_tps": 79.57,
+    "parked102k_key_ok": true,
+    "peak_vram_mib": 32170.6,
+    "peak_vram_mib_raw": 32170.55078125,
+    "peak_rss_gib": 32.73,
+    "peak_rss_gib_raw": 32.72723388671875,
+    "monitor_samples": 329,
+    "swap_delta_mib": 0.0,
+    "swap_delta_mib_raw": 0.0,
+    "graph_fails": 0,
+    "warm_info": "0.00.127.567 I load_tensors: global warm allocator (budget=1440 MiB, epf1=yes): used=1432.4 MiB, spec=22:64,28:64,29:64,0:72,47:341"
+  },
+  "_validation": {
+    "passed": true,
+    "failures": []
+  }
+}

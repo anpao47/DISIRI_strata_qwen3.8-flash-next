@@ -1,7 +1,7 @@
 From 683abe44865bd995f92c41db4d19564f211ce34c Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 19:33:39 -0500
-Subject: [PATCH 44/70] strata-disiri: P2 direct Q4_0/Q8_0 RDNA4 WMMA+Tile FA,
+Subject: [PATCH 44/73] strata-disiri: P2 direct Q4_0/Q8_0 RDNA4 WMMA+Tile FA,
  sparse WMMA prefill, indexer fusion fix & async staging
 
 ---

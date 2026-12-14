@@ -1,7 +1,7 @@
 From c441768fb95f360d9d6df5d41de25be5f66227f2 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Sun, 13 Dec 2026 21:15:29 -0500
-Subject: [PATCH 66/70] strata-disiri(W1.1): dual-bus DDR5+PCIe 5.0 Split-Cold
+Subject: [PATCH 66/73] strata-disiri(W1.1): dual-bus DDR5+PCIe 5.0 Split-Cold
  MoE via zero-copy ROCm_Host & topk_moe partitioner
 
 ---

@@ -1,0 +1,103 @@
+From 8f252c5b5d91d4d5da5d748c14982690c7516d04 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Mon, 14 Dec 2026 10:08:51 -0500
+Subject: [PATCH 72/73] hip(rdna4): Track Z2 decode-gated alloc_deps for
+ ADD+HC_POST+RMS_NORM+MUL+INJECT (-13 dispatches/c, 0 MiB prefill VRAM)
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 79 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 79 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index d10c615..4b6b25b 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -5110,6 +5110,85 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
+             }
+         }
+ 
++        // Z2.2a: Keep external inputs alive across [ADD ->] SCALE -> SIGMOID -> SCALE -> DSV4_HC_POST -> RMS_NORM -> MUL [-> MUL_MAT(inj)]
++        // so ggml_gallocr does not alias mul_node/inj onto x0/x1/res_t/post_dst and break fusion on FFN layers (-36 dispatches/c).
++        if (cgraph->nodes[i]->op == GGML_OP_ADD || cgraph->nodes[i]->op == GGML_OP_SCALE) {
++            auto next_c = [&](int start) -> int {
++                for (int k = start; k < cgraph->n_nodes; ++k) {
++                    if (!ggml_cuda_is_view_or_noop(cgraph->nodes[k])) {
++                        return k;
++                    }
++                }
++                return -1;
++            };
++            const bool has_add = (cgraph->nodes[i]->op == GGML_OP_ADD);
++            const int i_sc0 = has_add ? next_c(i + 1) : i;
++            const int i_sig = i_sc0 >= 0 ? next_c(i_sc0 + 1) : -1;
++            const int i_sc1 = i_sig >= 0 ? next_c(i_sig + 1) : -1;
++            const int i_pst = i_sc1 >= 0 ? next_c(i_sc1 + 1) : -1;
++            const int i_rn  = i_pst >= 0 ? next_c(i_pst + 1) : -1;
++            const int i_mul = i_rn  >= 0 ? next_c(i_rn  + 1) : -1;
++            if (i_mul >= 0 &&
++                cgraph->nodes[i_sc0]->op == GGML_OP_SCALE &&
++                cgraph->nodes[i_sig]->op == GGML_OP_UNARY && ggml_get_unary_op(cgraph->nodes[i_sig]) == GGML_UNARY_OP_SIGMOID &&
++                cgraph->nodes[i_sc1]->op == GGML_OP_SCALE &&
++                cgraph->nodes[i_pst]->op == GGML_OP_DSV4_HC_POST &&
++                cgraph->nodes[i_rn]->op  == GGML_OP_RMS_NORM &&
++                cgraph->nodes[i_mul]->op == GGML_OP_MUL) {
++                ggml_tensor * add_n    = has_add ? cgraph->nodes[i] : nullptr;
++                ggml_tensor * sc0_n    = cgraph->nodes[i_sc0];
++                ggml_tensor * sc1_n    = cgraph->nodes[i_sc1];
++                ggml_tensor * post_dst = cgraph->nodes[i_pst];
++                ggml_tensor * rn_n     = cgraph->nodes[i_rn];
++                ggml_tensor * mul_node = cgraph->nodes[i_mul];
++                if ((!has_add || post_dst->src[0] == add_n) &&
++                    cgraph->nodes[i_sig]->src[0] == sc0_n &&
++                    sc1_n->src[0] == cgraph->nodes[i_sig] &&
++                    post_dst->src[2] == sc1_n && post_dst->src[3] == nullptr &&
++                    rn_n->src[0] == post_dst &&
++                    (mul_node->src[0] == rn_n || mul_node->src[1] == rn_n) &&
++                    post_dst->ne[0] % 4 == 0 && post_dst->ne[0] / 4 > 512 && post_dst->ne[0] / 4 <= 1024 &&
++                    post_dst->ne[2] <= 16) {
++                    auto dep_root = [&](ggml_tensor * t, ggml_tensor * until) {
++                        if (!t || t == until) return;
++                        params->add_alloc_dep(params->user_data, t, until);
++                        for (ggml_tensor * v = t->view_src; v != nullptr; v = v->view_src) {
++                            params->add_alloc_dep(params->user_data, v, until);
++                        }
++                    };
++                    if (has_add) {
++                        dep_root(add_n->src[0], mul_node);
++                        dep_root(add_n->src[1], mul_node);
++                    } else {
++                        dep_root(post_dst->src[0], mul_node);
++                    }
++                    dep_root(post_dst->src[1], mul_node);
++                    dep_root(sc0_n->src[0], mul_node);
++                    dep_root(post_dst, mul_node);
++
++                    const int i_inj = next_c(i_mul + 1);
++                    if (i_inj >= 0 && cgraph->nodes[i_inj]->op == GGML_OP_MUL_MAT &&
++                        cgraph->nodes[i_inj]->ne[0] == 4 && cgraph->nodes[i_inj]->type == GGML_TYPE_F32) {
++                        ggml_tensor * inj = cgraph->nodes[i_inj];
++                        const ggml_tensor * xn_in = inj->src[1];
++                        const bool xn_ok = (xn_in == mul_node) ||
++                            (xn_in->op == GGML_OP_RESHAPE && xn_in->view_src == mul_node && xn_in->view_offs == 0);
++                        if (xn_ok) {
++                            if (has_add) {
++                                dep_root(add_n->src[0], inj);
++                                dep_root(add_n->src[1], inj);
++                            } else {
++                                dep_root(post_dst->src[0], inj);
++                            }
++                            dep_root(post_dst->src[1], inj);
++                            dep_root(post_dst, inj);
++                            dep_root(mul_node, inj);
++                        }
++                    }
++                }
++            }
++        }
++
+         // Keep inputs alive across fused SCALE -> SILU -> MUL_MAT(w_up Q8_0) -> [RESHAPE] -> DSV4_HC_PRE_GATED
+         if (cgraph->nodes[i]->op == GGML_OP_SCALE && cgraph->nodes[i]->src[0]->ne[1] <= 16) {
+             auto next_c = [&](int start) -> int {
+-- 
+2.53.0
+

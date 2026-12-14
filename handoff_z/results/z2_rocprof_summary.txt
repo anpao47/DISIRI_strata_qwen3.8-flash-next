@@ -1,0 +1,67 @@
+=== STRATA-DISIRI TRACK Z STEP Z2: POST-Z2 ROCPROFV3 ATTRIBUTION ===
+Date: 2026-12-14
+Host: DISIRI — AMD Ryzen 9 9950X + AMD Radeon AI PRO R9700 (gfx1201, 32,624 MiB GDDR6)
+Baseline: llama.cpp strata-disiri @ 0ff9f9e (Track Y, 70 patches) + d0f8086 (Track Z1)
+
+Z2 Empirical Gate Decisions (Strict 0-ULP + Net Wall-Time + 0-MiB VRAM Discipline):
+  - Z2.2a [KEPT]: Decode-gated (nt <= 16) ggml_cuda_fusion_add_alloc_deps for [ADD ->] SCALE -> SIGMOID ->
+                  SCALE -> DSV4_HC_POST -> RMS_NORM -> MUL [-> MUL_MAT(inj)] in fusion.cu.
+                  Eliminates 100% of remaining target unfused dsv4_hc_post (-13.0 dispatches/c on speed-64k,
+                  -131.0/c cumulative vs Track Y), cuts wall time 30.251 -> 30.029 ms/c (-0.222 ms/c), lifts
+                  speed-64k rocprof decode 113.92 -> 114.79 t/s (+0.87 t/s, +2.75 t/s vs Track Y), 0 MiB
+                  prefill VRAM overhead (Gate 3 7722 VRAM = 30,341.6 MiB vs Z1 30,342.7 MiB), 100% bit-exact.
+  - Z2.1  [REVERTED]: gated_delta_net_cuda occupancy-preserving atomic last-CTA epilogue (-36/c rms_norm_mul_sigmoid_f32).
+                  Verified 100% bit-exact on Gate 3, but __threadfence() + agent-scope acquire loads slowed
+                  gated_delta_net_cuda (+0.119 ms/c on speed-64k, +0.286 ms/c on quad-4x32k), regressed Gate 3
+                  (97.28/95.20 -> 96.53/93.65 t/s), regressed speed-64k (114.79 -> 114.23) & quad-4x32k
+                  (175.42 -> 173.86), and added +99 MiB peak VRAM from keeping gdn state tail alive. Reverted cleanly.
+  - Z2.2b [REVERTED]: fattn.cu:791 direct Q8_0 KV FlashAttention for K->ne[1] <= 16384 (-24/c dequantize_block_q8_0_f16).
+                  Verified 100% bit-exact on Gate 3, but regressed Gate 3 tg -1.03/-1.08 t/s (97.28/95.20 ->
+                  96.25/94.12 t/s) because GQA=12 repeats Q8_0 dequantization 12x per KV head on small caches
+                  where F16 dequant fits in L2/Infinity Cache (0.035 ms/c). Reverted cleanly.
+
+--------------------------------------------------------------------------------
+1. speed-64k SC=1 (n=5, dmax=4, gwarm=2640, 30 steady-state cycles, rocprofv3)
+--------------------------------------------------------------------------------
+  Metric                        | Track Y (0ff9f9e) | Post-Z1 | Post-Z2 | Total Delta (Z2 vs Y)
+  ------------------------------+-------------------+---------+---------+----------------------
+  Decode t/s (under rocprof)    |       112.04 t/s  |  113.92 |  114.79 | +2.75 t/s (+2.45%)
+  Wall time / cycle             |       30.708 ms/c |  30.251 |  30.029 | -0.679 ms/c (-2.21%)
+  GPU busy / cycle              |       23.692 ms/c |  23.295 |  23.156 | -0.536 ms/c (-2.26%)
+  GPU duty                      |       77.15%      |  77.00% |  77.11% | -0.04 pp
+  B_kernel_launch_intergap      |        4.129 ms/c |   3.736 |   3.673 | -0.456 ms/c (-11.04%)
+  Non-cold-tail host bubble     |        5.560 ms/c |   5.235 |   5.136 | -0.424 ms/c (-7.63%)
+  Dispatches / cycle            |       1,425.6 / c | 1,307.6 | 1,294.6 | -131.0 / c (-9.19%)
+  HIP-Graph reallocs (changed)  |            0      |       0 |       0 | 0 (51 graphs reused)
+
+--------------------------------------------------------------------------------
+2. quad-4x32k SC=1 (n=12, dmax=2, gwarm=900, G=6, 30 steady-state cycles, rocprofv3)
+--------------------------------------------------------------------------------
+  Metric                        | Track Y (0ff9f9e) | Post-Z1 | Post-Z2 | Total Delta (Z2 vs Y)
+  ------------------------------+-------------------+---------+---------+----------------------
+  Decode t/s (under rocprof)    |       174.10 t/s  |  175.42 |  174.81 | +0.71 t/s (+0.41%)
+  Non-cold-tail host bubble     |        8.674 ms/c |   8.592 |   8.182 | -0.492 ms/c (-5.67%)
+  Dispatches / cycle            |       1,685.7 / c | 1,688.6 | 1,684.1 | -1.6 / c (0 regression)
+
+--------------------------------------------------------------------------------
+3. Gate 3 Quick Bit-Exact Check (reg_db33_blend50_rocm_host_n3)
+--------------------------------------------------------------------------------
+  Track Y (0ff9f9e): pp=1343.1/1651.2 t/s | tg=95.85/94.04 t/s | sha=96602c52ea0bdc2e/ed16f9891ef8a678 | zc=570
+  Post-Z2          : pp=1347.2/1664.6 t/s | tg=96.47/94.26 t/s | sha=96602c52ea0bdc2e/ed16f9891ef8a678 (EXACT!) | zc=570 | VRAM=30,341.6 MiB
+
+--------------------------------------------------------------------------------
+4. Post-Z1.2 Final Production Refinement (llama.cpp HEAD 9725859 — Pure-GDDR6 2-Band + 3D-Grid Down)
+--------------------------------------------------------------------------------
+  Production matrix A/B (Z3 sweep) uncovered a DDR5 memory-controller contention effect when 3-band
+  fusion pulled PCIe 5.0 cold_gpu forward to t=0 alongside CPU cold_out (regressing non-rocprof
+  eval_prod_suite -1.96 t/s and dual-2x64k -3.50 t/s despite rocprof dispatch savings).
+  Refining Z1 (commit 9725859) to pure-GDDR6 hot+warm 2-band fusion + 3D-grid down (block=(32,4))
+  while keeping ffn_shexp before PCIe cold_gpu preserves 100% uncontended DDR5 bandwidth for CPU
+  cold_out and eliminates all production regressions:
+    - speed-64k SC=1 rocprof (9725859): 1,388.6 dispatches/c (-37.0/c vs Track Y: -24/c Z1.2 + -13/c Z2),
+      B_kernel_launch_intergap = 4.000 ms/c (-0.129 ms/c vs Y), decode = 112.61 t/s (+0.57 t/s vs Y),
+      0 changed graph reallocs (51 reused, 143 splits).
+    - Full 3-gate verify_strata_disiri.sh (9725859):
+      * Gate 1 (reg_control_d_n3):        pp=833.5/1340.7  | tg=82.85/92.08 | sha=8d317a45e9a3dc94/ee74d132da05bfc0
+      * Gate 2 (reg_control_p_n3):        pp=857.9/1447.7  | tg=85.16/89.22 | sha=4c7b066d18d2bcac/f89727d27fbd9e72
+      * Gate 3 (reg_db33_blend50_n3):     pp=1343.6/1657.8 | tg=97.46/95.19 | sha=96602c52ea0bdc2e/ed16f9891ef8a678 | zc=570

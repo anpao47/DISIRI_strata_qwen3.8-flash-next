@@ -1,7 +1,7 @@
 From 15d147497782ae715cda1644319cf7e3b8e9eaf2 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Mon, 14 Dec 2026 00:31:54 -0500
-Subject: [PATCH 67/70] strata-disiri(X1): bit-exact non-cold-tail host-bubble
+Subject: [PATCH 67/73] strata-disiri(X1): bit-exact non-cold-tail host-bubble
  trim (mapped argmax D2H, lazy flat seq_pos_vec, templated small-batch
  multi-add moe_weighted_reduction fusion)
 

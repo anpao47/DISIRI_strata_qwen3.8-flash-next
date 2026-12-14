@@ -1,7 +1,7 @@
 From c3db5336e0034522fab1cb78f3f2c5c3a12a32cb Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 09:46:06 -0500
-Subject: [PATCH 34/70] hip: enable RDNA sparse FlashAttention tile and Q4_0
+Subject: [PATCH 34/73] hip: enable RDNA sparse FlashAttention tile and Q4_0
  row-sparse dequant
 
 On RDNA (including RDNA 4 / gfx1201), long-context sparse decode (e.g. QSA

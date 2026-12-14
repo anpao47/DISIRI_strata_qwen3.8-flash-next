@@ -1,0 +1,878 @@
+From d0f80868d09d1bd4a7bd7be29f49ebb4462e00d2 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Mon, 14 Dec 2026 09:51:40 -0500
+Subject: [PATCH 71/73] hip(rdna4): Track Z1 unified multi-band GPU MoE
+ dispatch (hot+warm+cold_gpu, -118 dispatches/c, 100% bit-exact)
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 216 ++++++++++++++++
+ ggml/src/ggml-cuda/mmvq.cu   | 483 +++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/mmvq.cuh  |   8 +
+ src/llama-graph.cpp          |  84 ++++--
+ 4 files changed, 767 insertions(+), 24 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 99d1b16..d10c615 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -4060,6 +4060,161 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+         return fused_node_count - 1;
+     }
+ 
++    // Z1: Unified Multi-Band GPU MoE Dispatch (hot + warm + cold_gpu in 1 glu_q8_1 + 1 down launch, 100% bit-exact).
++    // Matches 2-band (11 nodes) or 3-band (17 nodes) consecutive merged-gate_up MoE blocks summed into one GPU tensor.
++    auto match_moe_multiband = [&](int start, int & out_n_bands, int & out_node_count,
++            const ggml_tensor * (&out_gu_w)[3], const ggml_tensor * (&out_dn_w)[3],
++            const ggml_tensor * (&out_ids)[3], const ggml_tensor * & out_src1, ggml_tensor * & out_dst) -> bool {
++        const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
++        if (!GGML_CUDA_CC_IS_RDNA4(cc)) {
++            return false;
++        }
++        for (int n_bands = 3; n_bands >= 2; --n_bands) {
++            const int total_nodes = 5 * n_bands + (n_bands - 1);
++            if (start + total_nodes > cgraph->n_nodes) {
++                continue;
++            }
++            bool ok = true;
++            const ggml_tensor * src1 = nullptr;
++            const ggml_tensor * dn_nodes[3] = { nullptr, nullptr, nullptr };
++            int64_t n_ff = 0, n_embd = 0, n_used = 0, n_tok = 0;
++
++            for (int b = 0; b < n_bands; ++b) {
++                const int base = start + 5 * b;
++                const ggml_tensor * gu = cgraph->nodes[base + 0];
++                const ggml_tensor * v0 = cgraph->nodes[base + 1];
++                const ggml_tensor * v1 = cgraph->nodes[base + 2];
++                const ggml_tensor * gl = cgraph->nodes[base + 3];
++                const ggml_tensor * dn = cgraph->nodes[base + 4];
++                if (gu->op != GGML_OP_MUL_MAT_ID || v0->op != GGML_OP_VIEW ||
++                    v1->op != GGML_OP_VIEW || gl->op != GGML_OP_GLU || dn->op != GGML_OP_MUL_MAT_ID) {
++                    ok = false; break;
++                }
++                if (ggml_get_glu_op(gl) != GGML_GLU_OP_SWIGLU ||
++                    gl->src[0] != v0 || gl->src[1] != v1 ||
++                    v0->view_src != gu || v1->view_src != gu ||
++                    v0->view_offs != 0 ||
++                    dn->src[1] != gl || dn->src[2] != gu->src[2]) {
++                    ok = false; break;
++                }
++                const ggml_tensor * gu_w = gu->src[0];
++                const ggml_tensor * dn_w = dn->src[0];
++                const ggml_tensor * b_src1 = gu->src[1];
++                const ggml_tensor * b_ids  = gu->src[2];
++                if (!gu_w || !dn_w || !b_src1 || !b_ids ||
++                    gu->type != GGML_TYPE_F32 || gl->type != GGML_TYPE_F32 || dn->type != GGML_TYPE_F32 ||
++                    b_src1->type != GGML_TYPE_F32 || b_ids->type != GGML_TYPE_I32 ||
++                    !ggml_is_contiguous(gu_w) || !ggml_is_contiguous(dn_w) ||
++                    ggml_get_src_scale(gu, 0) != nullptr || ggml_get_src_scale(dn, 0) != nullptr ||
++                    gu_w->ne[3] != 1 || dn_w->ne[3] != 1 || gu->ne[3] != 1 || gl->ne[3] != 1 || dn->ne[3] != 1) {
++                    ok = false; break;
++                }
++                if (b == 0) {
++                    src1   = b_src1;
++                    n_ff   = gl->ne[0];
++                    n_embd = dn->ne[0];
++                    n_used = gu->ne[1];
++                    n_tok  = gu->ne[2];
++                    if (n_tok < 2 || n_tok > MMVQ_MAX_BATCH_SIZE ||
++                        n_ff <= 0 || (n_ff % QK8_1 != 0) || n_ff > 1024 ||
++                        n_embd <= 0 || (n_embd % 8 != 0)) {
++                        ok = false; break;
++                    }
++                } else if (b_src1 != src1 || gl->ne[0] != n_ff || dn->ne[0] != n_embd ||
++                           gu->ne[1] != n_used || gu->ne[2] != n_tok) {
++                    ok = false; break;
++                }
++                if (gu->ne[0] != 2 * n_ff || gu_w->ne[0] != n_embd || gu_w->ne[1] != 2 * n_ff ||
++                    dn_w->ne[0] != n_ff || dn_w->ne[1] != n_embd ||
++                    v0->ne[0] != n_ff || v1->ne[0] != n_ff ||
++                    v1->view_offs != (size_t) n_ff * gu->nb[0] ||
++                    v0->ne[1] != n_used || v1->ne[1] != n_used ||
++                    v0->ne[2] != n_tok  || v1->ne[2] != n_tok  ||
++                    gl->ne[1] != n_used || gl->ne[2] != n_tok  ||
++                    dn->ne[1] != n_used || dn->ne[2] != n_tok) {
++                    ok = false; break;
++                }
++                out_gu_w[b] = gu_w;
++                out_dn_w[b] = dn_w;
++                out_ids[b]  = b_ids;
++                dn_nodes[b] = dn;
++            }
++            if (!ok) {
++                continue;
++            }
++            if (n_bands == 3 && (out_gu_w[1]->type != out_gu_w[2]->type || out_dn_w[1]->type != out_dn_w[2]->type)) {
++                continue;
++            }
++            if (!ggml_cuda_moe_multiband_supports_gu(out_gu_w[0]->type, out_gu_w[1]->type) ||
++                !ggml_cuda_moe_multiband_supports_dn(out_dn_w[0]->type, out_dn_w[1]->type)) {
++                continue;
++            }
++            const int add_base = start + 5 * n_bands;
++            ggml_tensor * add0 = cgraph->nodes[add_base];
++            if (add0->op != GGML_OP_ADD || add0->type != GGML_TYPE_F32 ||
++                !((add0->src[0] == dn_nodes[0] && add0->src[1] == dn_nodes[1]) ||
++                  (add0->src[0] == dn_nodes[1] && add0->src[1] == dn_nodes[0]))) {
++                continue;
++            }
++            ggml_tensor * final_add = add0;
++            if (n_bands == 3) {
++                ggml_tensor * add1 = cgraph->nodes[add_base + 1];
++                if (add1->op != GGML_OP_ADD || add1->type != GGML_TYPE_F32 ||
++                    !((add1->src[0] == add0 && add1->src[1] == dn_nodes[2]) ||
++                      (add1->src[0] == dn_nodes[2] && add1->src[1] == add0))) {
++                    continue;
++                }
++                final_add = add1;
++            }
++            if (!ggml_is_contiguous(final_add) || !ggml_are_same_shape(final_add, dn_nodes[0])) {
++                continue;
++            }
++            ggml_op ops[17];
++            for (int b = 0; b < n_bands; ++b) {
++                ops[5 * b + 0] = GGML_OP_MUL_MAT_ID;
++                ops[5 * b + 1] = GGML_OP_VIEW;
++                ops[5 * b + 2] = GGML_OP_VIEW;
++                ops[5 * b + 3] = GGML_OP_GLU;
++                ops[5 * b + 4] = GGML_OP_MUL_MAT_ID;
++            }
++            for (int a = 0; a < n_bands - 1; ++a) {
++                ops[5 * n_bands + a] = GGML_OP_ADD;
++            }
++            const int out_idx = start + total_nodes - 1;
++            if (!ggml_can_fuse_subgraph(cgraph, start, total_nodes, ops, &out_idx, 1)) {
++                continue;
++            }
++            bool mem_ok = !ggml_cuda_tensors_overlap(final_add, src1);
++            for (int b = 0; b < n_bands && mem_ok; ++b) {
++                mem_ok = !ggml_cuda_tensors_overlap(final_add, out_ids[b]) &&
++                         !ggml_cuda_tensors_overlap(final_add, out_gu_w[b]) &&
++                         !ggml_cuda_tensors_overlap(final_add, out_dn_w[b]);
++            }
++            if (!mem_ok) {
++                continue;
++            }
++            out_n_bands    = n_bands;
++            out_node_count = total_nodes;
++            out_src1       = src1;
++            out_dst        = final_add;
++            return true;
++        }
++        return false;
++    };
++
++    if (node->op == GGML_OP_MUL_MAT_ID) {
++        int n_bands = 0, node_count = 0;
++        const ggml_tensor * gu_w[3] = { nullptr, nullptr, nullptr };
++        const ggml_tensor * dn_w[3] = { nullptr, nullptr, nullptr };
++        const ggml_tensor * mb_ids[3] = { nullptr, nullptr, nullptr };
++        const ggml_tensor * mb_src1 = nullptr;
++        ggml_tensor * mb_dst = nullptr;
++        if (match_moe_multiband(i, n_bands, node_count, gu_w, dn_w, mb_ids, mb_src1, mb_dst)) {
++            ggml_cuda_mul_mat_vec_q_moe_multiband(*cuda_ctx, gu_w, dn_w, mb_ids, mb_src1, mb_dst, n_bands);
++            return node_count - 1;
++        }
++    }
++
+     // Y1.1: Fused merged gate_up MUL_MAT_ID -> VIEW(gate) -> VIEW(up) -> GLU(SWIGLU) + q8_1_cache seed on RDNA4.
+     // Eliminates ~112 unary_gated_op_kernel dispatches/cycle across hot, warm, cold_gpu, and MTP MoE bands.
+     if (i + 3 < cgraph->n_nodes &&
+@@ -5029,6 +5184,67 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
+             }
+         }
+ 
++        // Keep external inputs alive across Z1 unified multi-band GPU MoE (2-band=11 nodes or 3-band=17 nodes)
++        // so ggml_gallocr never aliases final_add onto src1 or any band ids while leaving dead intermediates free.
++        if (cgraph->nodes[i]->op == GGML_OP_MUL_MAT_ID) {
++            const int cc = ggml_cuda_info().devices[cuda_ctx->device].cc;
++            if (GGML_CUDA_CC_IS_RDNA4(cc)) {
++                for (int n_bands = 3; n_bands >= 2; --n_bands) {
++                    const int total_nodes = 5 * n_bands + (n_bands - 1);
++                    if (i + total_nodes > cgraph->n_nodes) {
++                        continue;
++                    }
++                    bool ok = true;
++                    const ggml_tensor * src1 = cgraph->nodes[i]->src[1];
++                    const ggml_tensor * dn_nodes[3] = { nullptr, nullptr, nullptr };
++                    for (int b = 0; b < n_bands; ++b) {
++                        const int base = i + 5 * b;
++                        if (cgraph->nodes[base + 0]->op != GGML_OP_MUL_MAT_ID ||
++                            cgraph->nodes[base + 1]->op != GGML_OP_VIEW ||
++                            cgraph->nodes[base + 2]->op != GGML_OP_VIEW ||
++                            cgraph->nodes[base + 3]->op != GGML_OP_GLU ||
++                            cgraph->nodes[base + 4]->op != GGML_OP_MUL_MAT_ID ||
++                            cgraph->nodes[base + 0]->src[1] != src1) {
++                            ok = false; break;
++                        }
++                        dn_nodes[b] = cgraph->nodes[base + 4];
++                    }
++                    if (!ok) {
++                        continue;
++                    }
++                    const int add_base = i + 5 * n_bands;
++                    ggml_tensor * add0 = cgraph->nodes[add_base];
++                    if (add0->op != GGML_OP_ADD ||
++                        !((add0->src[0] == dn_nodes[0] && add0->src[1] == dn_nodes[1]) ||
++                          (add0->src[0] == dn_nodes[1] && add0->src[1] == dn_nodes[0]))) {
++                        continue;
++                    }
++                    ggml_tensor * final_add = add0;
++                    if (n_bands == 3) {
++                        ggml_tensor * add1 = cgraph->nodes[add_base + 1];
++                        if (add1->op != GGML_OP_ADD ||
++                            !((add1->src[0] == add0 && add1->src[1] == dn_nodes[2]) ||
++                              (add1->src[0] == dn_nodes[2] && add1->src[1] == add0))) {
++                            continue;
++                        }
++                        final_add = add1;
++                    }
++                    auto add_dep_root = [&](ggml_tensor * t) {
++                        params->add_alloc_dep(params->user_data, t, final_add);
++                        for (ggml_tensor * v = t->view_src; v != nullptr; v = v->view_src) {
++                            params->add_alloc_dep(params->user_data, v, final_add);
++                        }
++                    };
++                    add_dep_root(const_cast<ggml_tensor *>(src1));
++                    for (int b = 0; b < n_bands; ++b) {
++                        add_dep_root(cgraph->nodes[i + 5 * b]->src[2]);
++                    }
++                    i += total_nodes - 1;
++                    break;
++                }
++            }
++        }
++
+         // Keep the inputs of the fused gate/up/GLU MMQ kernel alive until the GLU so that they cannot alias its output (under op offload the weights are buffer copies).
+         if (i + 2 < cgraph->n_nodes && cgraph->nodes[i + 2]->op == GGML_OP_GLU) {
+             ggml_tensor * glu  = cgraph->nodes[i + 2];
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 74309ad..fdd39b8 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1474,6 +1474,245 @@ static __global__ void mul_mat_vec_q_moe_glu_q8_1(
+     }
+ }
+ 
++// Z1: Unified Multi-Band GPU MoE Dispatch (hot + warm + cold_gpu in 1 glu_q8_1 + 1 down launch, 100% bit-exact).
++// Strictly mutually disjoint (id0, id1, id2) per (slot, token): executes GDDR6 hot/warm and PCIe 5.0 cold_gpu
++// blocks concurrently across all 64 RDNA4 CUs with zero F32 intermediate writes and zero divergence inside each warp.
++template <ggml_type type>
++static __device__ __forceinline__ void moe_glu_multiband_eval(
++        const void * __restrict__ vx,
++        const block_q8_1 * __restrict__ y,
++        const uint32_t channel_x,
++        const int r0,
++        const uint32_t ncols_x,
++        const uint32_t nrows_x,
++        const uint32_t stride_row_x,
++        const uint32_t stride_channel_x,
++        const int lane,
++        float & out0,
++        float & out1) {
++    constexpr int qk  = ggml_cuda_type_traits<type>::qk;
++    constexpr int qi  = ggml_cuda_type_traits<type>::qi;
++    constexpr int vdr = get_vdr_mmvq(type);
++    constexpr int warp_size = 32;
++    constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
++
++    const int blocks_per_row_x = (int) (ncols_x / qk);
++    constexpr int blocks_per_iter = vdr * warp_size / qi;
++    const int kbx_chan = (int) (channel_x * stride_channel_x);
++    const int kbx_up_delta = (int) (nrows_x * stride_row_x);
++    const int kbx_off_g = kbx_chan + r0 * (int) stride_row_x;
++    const int kbx_off_u = kbx_off_g + kbx_up_delta;
++
++    float g0 = 0.0f, g1 = 0.0f, u0 = 0.0f, u1 = 0.0f;
++    for (int kbx = lane / (qi / vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
++        const int kby = kbx * (qk / QK8_1);
++        const int kqs = vdr * (lane % (qi / vdr));
++        const block_q8_1 * yk = &y[kby];
++        g0 += vec_dot_q_cuda(vx, yk, kbx_off_g + kbx, kqs);
++        g1 += vec_dot_q_cuda(vx, yk, kbx_off_g + (int) stride_row_x + kbx, kqs);
++        u0 += vec_dot_q_cuda(vx, yk, kbx_off_u + kbx, kqs);
++        u1 += vec_dot_q_cuda(vx, yk, kbx_off_u + (int) stride_row_x + kbx, kqs);
++    }
++
++    g0 = warp_reduce_sum<warp_size, true>(g0);
++    u0 = warp_reduce_sum<warp_size, true>(u0);
++    g1 = warp_reduce_sum<warp_size, true>(g1);
++    u1 = warp_reduce_sum<warp_size, true>(u1);
++
++    out0 = u0 * ggml_cuda_op_silu_single(g0);
++    out1 = u1 * ggml_cuda_op_silu_single(g1);
++}
++
++template <ggml_type hot_type, ggml_type cold_type>
++__launch_bounds__(512, 1)
++static __global__ void mul_mat_vec_q_moe_glu_multiband(
++        const void * __restrict__ vx0,
++        const void * __restrict__ vx1,
++        const void * __restrict__ vx2,
++        const void * __restrict__ vy,
++        const int32_t * __restrict__ ids0,
++        const int32_t * __restrict__ ids1,
++        const int32_t * __restrict__ ids2,
++        block_q8_1 * __restrict__ q8_1_out,
++        const int64_t q8_1_blocks_padded,
++        const uint32_t ncols_x,
++        const uint3    nchannels_y,
++        const uint32_t nrows_x,
++        const uint32_t stride_row_x0, const uint32_t stride_channel_x0,
++        const uint32_t stride_row_x1, const uint32_t stride_channel_x1,
++        const uint32_t stride_row_x2, const uint32_t stride_channel_x2,
++        const uint32_t stride_col_y,  const uint32_t stride_channel_y,
++        const uint32_t ids0_stride,   const uint32_t ids1_stride, const uint32_t ids2_stride) {
++    const uint32_t channel_dst = blockIdx.y;
++    const uint32_t token_idx   = blockIdx.z;
++    const int row_base = QK8_1 * (int) blockIdx.x;
++    const int lane     = (int) threadIdx.x;
++    const int wy       = (int) threadIdx.y; // 0..15
++
++    ggml_cuda_pdl_sync();
++    const int32_t id0 = ids0[channel_dst + token_idx * ids0_stride];
++    const int32_t id1 = ids1 ? ids1[channel_dst + token_idx * ids1_stride] : -1;
++    const int32_t id2 = ids2 ? ids2[channel_dst + token_idx * ids2_stride] : -1;
++    if (id0 < 0 && id1 < 0 && id2 < 0) {
++        return;
++    }
++
++    const uint32_t channel_y = fastmodulo(channel_dst, nchannels_y);
++    const block_q8_1 * y = ((const block_q8_1 *) vy) + channel_y * stride_channel_y + token_idx * stride_col_y;
++    const int r0 = row_base + wy * 2;
++
++    float out0 = 0.0f, out1 = 0.0f;
++    if constexpr (hot_type == cold_type) {
++        const void * vx;
++        uint32_t ch_x, s_row, s_chan;
++        if (id0 >= 0) {
++            vx = vx0; ch_x = (uint32_t) id0; s_row = stride_row_x0; s_chan = stride_channel_x0;
++        } else if (id1 >= 0) {
++            vx = vx1; ch_x = (uint32_t) id1; s_row = stride_row_x1; s_chan = stride_channel_x1;
++        } else {
++            vx = vx2; ch_x = (uint32_t) id2; s_row = stride_row_x2; s_chan = stride_channel_x2;
++        }
++        moe_glu_multiband_eval<hot_type>(vx, y, ch_x, r0, ncols_x, nrows_x, s_row, s_chan, lane, out0, out1);
++    } else {
++        if (id0 >= 0) {
++            moe_glu_multiband_eval<hot_type>(vx0, y, (uint32_t) id0, r0, ncols_x, nrows_x, stride_row_x0, stride_channel_x0, lane, out0, out1);
++        } else {
++            const void * vx_c = (id1 >= 0) ? vx1 : vx2;
++            const uint32_t ch_c = (uint32_t) ((id1 >= 0) ? id1 : id2);
++            const uint32_t sr_c = (id1 >= 0) ? stride_row_x1 : stride_row_x2;
++            const uint32_t sc_c = (id1 >= 0) ? stride_channel_x1 : stride_channel_x2;
++            moe_glu_multiband_eval<cold_type>(vx_c, y, ch_c, r0, ncols_x, nrows_x, sr_c, sc_c, lane, out0, out1);
++        }
++    }
++
++    __shared__ float s_blk[QK8_1];
++    if (lane == 0) {
++        s_blk[wy * 2 + 0] = out0;
++        s_blk[wy * 2 + 1] = out1;
++    }
++    __syncthreads();
++    ggml_cuda_pdl_lc();
++
++    if (wy == 0) {
++        const int64_t row_idx = (int64_t) token_idx * gridDim.y + channel_dst;
++        ggml_cuda_store_q8_1_1(q8_1_out, row_idx, (int64_t) (row_base + lane), (int64_t) nrows_x, q8_1_blocks_padded, s_blk[lane]);
++    }
++}
++
++template <ggml_type type, int c_rows_per_block>
++static __device__ __forceinline__ void moe_dn_multiband_eval(
++        const void * __restrict__ vx,
++        const block_q8_1 * __restrict__ y,
++        const int kbx_offset,
++        const uint32_t ncols_x,
++        const uint32_t stride_row_x,
++        float (&tmp)[c_rows_per_block]) {
++    constexpr int qk  = ggml_cuda_type_traits<type>::qk;
++    constexpr int qi  = ggml_cuda_type_traits<type>::qi;
++    constexpr int vdr = get_vdr_mmvq(type);
++    constexpr int warp_size = 32;
++    constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
++
++    const int blocks_per_row_x = (int) (ncols_x / qk);
++    constexpr int blocks_per_iter = vdr * warp_size / qi;
++
++    for (int kbx = threadIdx.x / (qi / vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
++        const int kby = kbx * (qk / QK8_1);
++        const int kqs = vdr * (threadIdx.x % (qi / vdr));
++#pragma unroll
++        for (int i = 0; i < c_rows_per_block; ++i) {
++            tmp[i] += vec_dot_q_cuda(vx, &y[kby], kbx_offset + i * (int) stride_row_x + kbx, kqs);
++        }
++    }
++}
++
++template <ggml_type hot_type, ggml_type cold_type, int c_rows_per_block, bool wide_batch>
++__launch_bounds__((wide_batch ? MMVQ_MMID_MAX_BATCH_RDNA4 : MMVQ_MAX_BATCH_SIZE) * 32, 1)
++static __global__ void mul_mat_vec_q_moe_multiband(
++        const void * __restrict__ vx0,
++        const void * __restrict__ vx1,
++        const void * __restrict__ vx2,
++        const void * __restrict__ vy,
++        const int32_t * __restrict__ ids0,
++        const int32_t * __restrict__ ids1,
++        const int32_t * __restrict__ ids2,
++        float * __restrict__ dst,
++        const uint32_t ncols_x,
++        const uint32_t nrows_x,
++        const uint32_t stride_row_x0, const uint32_t stride_channel_x0,
++        const uint32_t stride_row_x1, const uint32_t stride_channel_x1,
++        const uint32_t stride_row_x2, const uint32_t stride_channel_x2,
++        const uint32_t stride_col_y,  const uint32_t stride_channel_y,
++        const uint32_t stride_col_dst, const uint32_t stride_channel_dst,
++        const uint32_t ncols_dst,
++        const uint32_t ids0_stride, const uint32_t ids1_stride, const uint32_t ids2_stride) {
++    constexpr int warp_size = 32;
++    const uint32_t token_idx   = threadIdx.y;
++    const int      row0        = c_rows_per_block * (int) blockIdx.x;
++    const uint32_t channel_dst = blockIdx.y;
++
++    if (token_idx >= ncols_dst) {
++        return;
++    }
++
++    ggml_cuda_pdl_sync();
++    const int32_t id0 = ids0[channel_dst + token_idx * ids0_stride];
++    const int32_t id1 = ids1 ? ids1[channel_dst + token_idx * ids1_stride] : -1;
++    const int32_t id2 = ids2 ? ids2[channel_dst + token_idx * ids2_stride] : -1;
++    if (id0 < 0 && id1 < 0 && id2 < 0) {
++        if (threadIdx.x < c_rows_per_block && uint32_t(row0 + threadIdx.x) < nrows_x) {
++            dst[channel_dst * stride_channel_dst + token_idx * stride_col_dst + row0 + threadIdx.x] = 0.0f;
++        }
++        return;
++    }
++
++    const block_q8_1 * y = ((const block_q8_1 *) vy) + channel_dst * stride_channel_y + token_idx * stride_col_y;
++    float tmp[c_rows_per_block] = {0.0f};
++
++    if constexpr (hot_type == cold_type) {
++        const void * vx;
++        uint32_t ch_x, s_row, s_chan;
++        if (id0 >= 0) {
++            vx = vx0; ch_x = (uint32_t) id0; s_row = stride_row_x0; s_chan = stride_channel_x0;
++        } else if (id1 >= 0) {
++            vx = vx1; ch_x = (uint32_t) id1; s_row = stride_row_x1; s_chan = stride_channel_x1;
++        } else {
++            vx = vx2; ch_x = (uint32_t) id2; s_row = stride_row_x2; s_chan = stride_channel_x2;
++        }
++        moe_dn_multiband_eval<hot_type, c_rows_per_block>(vx, y, (int) (ch_x * s_chan) + row0 * (int) s_row, ncols_x, s_row, tmp);
++    } else {
++        if (id0 >= 0) {
++            moe_dn_multiband_eval<hot_type, c_rows_per_block>(vx0, y, (int) ((uint32_t) id0 * stride_channel_x0) + row0 * (int) stride_row_x0, ncols_x, stride_row_x0, tmp);
++        } else {
++            const void * vx_c = (id1 >= 0) ? vx1 : vx2;
++            const uint32_t ch_c = (uint32_t) ((id1 >= 0) ? id1 : id2);
++            const uint32_t sr_c = (id1 >= 0) ? stride_row_x1 : stride_row_x2;
++            const uint32_t sc_c = (id1 >= 0) ? stride_channel_x1 : stride_channel_x2;
++            moe_dn_multiband_eval<cold_type, c_rows_per_block>(vx_c, y, (int) (ch_c * sc_c) + row0 * (int) sr_c, ncols_x, sr_c, tmp);
++        }
++    }
++
++    ggml_cuda_pdl_lc();
++
++#pragma unroll
++    for (int i = 0; i < c_rows_per_block; ++i) {
++        tmp[i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[i]) : warp_reduce_sum<warp_size>(tmp[i]);
++    }
++
++    if (threadIdx.x < c_rows_per_block && uint32_t(row0 + threadIdx.x) < nrows_x) {
++        float result = tmp[0];
++        if constexpr (c_rows_per_block > 1) {
++#pragma unroll
++            for (int i = 1; i < c_rows_per_block; ++i) {
++                if (threadIdx.x == i) {
++                    result = tmp[i];
++                }
++            }
++        }
++        dst[channel_dst * stride_channel_dst + token_idx * stride_col_dst + row0 + threadIdx.x] = result;
++    }
++}
++
+ // Y1.2: Dedicated RDNA4 (warp_size==32==QK8_1) dense fused gate+up+SWIGLU + q8_1_cache seed (ffn_shexp).
+ // nwarps_k == 1 (ncols_dst 2..4): 16 warps/block x 2 rows/warp (single K-pass), exact K-reduction match with mul_mat_vec_q nwarps=1.
+ // nwarps_k == 2 (ncols_dst 5..8): 8 warp-pairs/block x 4 rows/pair (2 K-warps/row), exact K-reduction match with mul_mat_vec_q nwarps=2 (0 ULP drift).
+@@ -2515,6 +2754,250 @@ void ggml_cuda_mul_mat_vec_q_moe_glu(
+     }
+ }
+ 
++bool ggml_cuda_moe_multiband_supports_gu(ggml_type hot_type, ggml_type cold_type) {
++    if (hot_type == GGML_TYPE_IQ2_S   && cold_type == GGML_TYPE_IQ2_S)   return true;
++    if (hot_type == GGML_TYPE_IQ3_XXS && (cold_type == GGML_TYPE_IQ2_S || cold_type == GGML_TYPE_IQ3_S || cold_type == GGML_TYPE_IQ3_XXS)) return true;
++    if (hot_type == GGML_TYPE_IQ4_XS  && (cold_type == GGML_TYPE_IQ2_S || cold_type == GGML_TYPE_IQ3_S || cold_type == GGML_TYPE_IQ3_XXS || cold_type == GGML_TYPE_IQ4_XS)) return true;
++    return false;
++}
++
++bool ggml_cuda_moe_multiband_supports_dn(ggml_type hot_type, ggml_type cold_type) {
++    if (hot_type == GGML_TYPE_IQ4_NL && (cold_type == GGML_TYPE_IQ4_NL || cold_type == GGML_TYPE_Q2_0)) return true;
++    if (hot_type == GGML_TYPE_Q2_0   && cold_type == GGML_TYPE_Q2_0) return true;
++    if (hot_type == GGML_TYPE_Q5_0   && (cold_type == GGML_TYPE_IQ4_NL || cold_type == GGML_TYPE_Q2_0)) return true;
++    return false;
++}
++
++void ggml_cuda_mul_mat_vec_q_moe_multiband(
++        ggml_backend_cuda_context & ctx,
++        const ggml_tensor * const * gu_weights,
++        const ggml_tensor * const * dn_weights,
++        const ggml_tensor * const * ids,
++        const ggml_tensor * src1,
++        ggml_tensor * dst,
++        int n_bands) {
++    GGML_ASSERT(n_bands == 2 || n_bands == 3);
++    const ggml_tensor * gu0 = gu_weights[0];
++    const ggml_tensor * gu1 = gu_weights[1];
++    const ggml_tensor * gu2 = (n_bands == 3) ? gu_weights[2] : nullptr;
++    const ggml_tensor * dn0 = dn_weights[0];
++    const ggml_tensor * dn1 = dn_weights[1];
++    const ggml_tensor * dn2 = (n_bands == 3) ? dn_weights[2] : nullptr;
++    const ggml_tensor * id0 = ids[0];
++    const ggml_tensor * id1 = ids[1];
++    const ggml_tensor * id2 = (n_bands == 3) ? ids[2] : nullptr;
++
++    const int64_t n_embd        = gu0->ne[0];
++    const int64_t n_ff          = gu0->ne[1] / 2;
++    const int64_t nchannels_dst = dst->ne[1];
++    const int64_t ncols_dst     = dst->ne[2];
++    const int64_t ne10          = src1->ne[0];
++    const int64_t ne11          = src1->ne[1];
++    const int64_t ne12          = src1->ne[2];
++    const int64_t ne13          = src1->ne[3];
++
++    GGML_ASSERT(gu0->ne[1] == 2 * n_ff && n_ff > 0 && (n_ff % QK8_1 == 0));
++    GGML_ASSERT(dn0->ne[0] == n_ff && dn0->ne[1] == n_embd && (n_embd % 8 == 0));
++    GGML_ASSERT(ncols_dst >= 2 && ncols_dst <= MMVQ_MAX_BATCH_SIZE);
++    GGML_ASSERT(src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32);
++    GGML_ASSERT(!gu2 || gu2->type == gu1->type);
++    GGML_ASSERT(!dn2 || dn2->type == dn1->type);
++
++    cudaStream_t stream = ctx.stream();
++    const size_t ts_src1 = ggml_type_size(src1->type);
++    const size_t ts_dst  = ggml_type_size(dst->type);
++
++    // 1. Acquire src1 Q8_1 from cache (or quantize into cache/pool)
++    const int64_t ne10_padded = GGML_PAD(ne10, MATRIX_ROW_PADDING);
++    const size_t  q8_1_bytes  = (size_t) (ne13 * ne12 * ne11 * ne10_padded) * sizeof(block_q8_1) / QK8_1;
++    const int64_t s11_in = src1->nb[1] / ts_src1;
++    const int64_t s12_in = src1->nb[2] / ts_src1;
++    const int64_t s13_in = src1->nb[3] / ts_src1;
++
++    ggml_cuda_pool_alloc<char> src1_q8_1_pool;
++    char * src1_q8_1_ptr = nullptr;
++    int src1_cache_slot = -1;
++
++    if (ctx.curr_stream_no == 0 && ctx.q8_1_cache_buf != nullptr && q8_1_bytes <= ggml_backend_cuda_context::Q8_1_CACHE_SLOT_BYTES) {
++        const bool is_contig = ggml_is_contiguous(src1);
++        const int64_t total_rows = ne11 * ne12 * ne13;
++        int hit_slot = -1;
++        int lru_slot = 0;
++        uint64_t min_clock = UINT64_MAX;
++        for (int s = 0; s < ggml_backend_cuda_context::Q8_1_CACHE_SLOTS; ++s) {
++            const auto & e = ctx.q8_1_cache[s];
++            const bool flat_match = is_contig && e.contiguous &&
++                e.ne10 == e.ne10_padded && ne10 == ne10_padded &&
++                (e.ne10 * e.ne11 * e.ne12 * e.ne13 == ne10 * total_rows);
++            const bool shape_match =
++                e.ne10        == ne10 &&
++                e.ne10_padded == ne10_padded &&
++                e.contiguous  == is_contig &&
++                (is_contig
++                    ? (e.ne11 * e.ne12 * e.ne13 == total_rows)
++                    : (e.ne11 == ne11 && e.ne12 == ne12 && e.ne13 == ne13 && e.s11 == s11_in && e.s12 == s12_in && e.s13 == s13_in));
++            if (e.valid && e.src1_data == src1->data && e.src1_type == src1->type && (shape_match || flat_match)) {
++                hit_slot = s;
++                break;
++            }
++            if (s < ggml_backend_cuda_context::Q8_1_CROSS_SPLIT_SLOT) {
++                if (!e.valid) {
++                    lru_slot = s;
++                    min_clock = 0;
++                } else if (e.last_used < min_clock) {
++                    min_clock = e.last_used;
++                    lru_slot = s;
++                }
++            }
++        }
++        if (hit_slot >= 0) {
++            if (hit_slot == ggml_backend_cuda_context::Q8_1_CROSS_SPLIT_SLOT && ctx.q8_1_slot7_from_prev_split) {
++                ctx.q8_1_used_cross_split = true;
++            }
++            ctx.q8_1_cache[hit_slot].last_used = ++ctx.q8_1_cache_clock;
++            src1_q8_1_ptr = ctx.q8_1_cache_buf + (size_t) hit_slot * ggml_backend_cuda_context::Q8_1_CACHE_SLOT_BYTES;
++            src1_cache_slot = hit_slot;
++        } else {
++            src1_q8_1_ptr = ctx.q8_1_cache_buf + (size_t) lru_slot * ggml_backend_cuda_context::Q8_1_CACHE_SLOT_BYTES;
++            quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1_ptr, ne10, s11_in, s12_in, s13_in, ne10_padded, ne11, ne12, ne13, stream);
++            auto & e = ctx.q8_1_cache[lru_slot];
++            e.src1_data   = src1->data;
++            e.src1_nbytes = is_contig ? ggml_nbytes(src1) : std::max<size_t>(ggml_nbytes(src1), (size_t) src1->nb[3] * (size_t) src1->ne[3]);
++            e.src1_type   = src1->type;
++            e.ne10        = ne10;
++            e.ne10_padded = ne10_padded;
++            e.ne11        = ne11;
++            e.ne12        = ne12;
++            e.ne13        = ne13;
++            e.s11         = s11_in;
++            e.s12         = s12_in;
++            e.s13         = s13_in;
++            e.contiguous  = is_contig;
++            e.last_used   = ++ctx.q8_1_cache_clock;
++            e.valid       = true;
++            src1_cache_slot = lru_slot;
++        }
++    } else {
++        src1_q8_1_pool.alloc(ctx.pool(), q8_1_bytes);
++        src1_q8_1_ptr = src1_q8_1_pool.get();
++        quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1_ptr, ne10, s11_in, s12_in, s13_in, ne10_padded, ne11, ne12, ne13, stream);
++    }
++
++    // 2. Borrow an unused q8_1_cache slot (0 MiB extra VRAM) as ephemeral glu->down Q8_1 scratch
++    const int64_t glu_blocks_padded = n_ff / QK8_1;
++    const size_t  glu_q8_1_bytes    = (size_t) (nchannels_dst * ncols_dst * glu_blocks_padded) * sizeof(block_q8_1);
++    ggml_cuda_pool_alloc<block_q8_1> glu_q8_1_pool;
++    block_q8_1 * glu_q8_1_ptr = nullptr;
++    if (ctx.curr_stream_no == 0 && ctx.q8_1_cache_buf != nullptr && glu_q8_1_bytes <= ggml_backend_cuda_context::Q8_1_CACHE_SLOT_BYTES) {
++        int scratch_slot = -1;
++        uint64_t min_clock = UINT64_MAX;
++        for (int s = 0; s < ggml_backend_cuda_context::Q8_1_CROSS_SPLIT_SLOT; ++s) {
++            if (s == src1_cache_slot) {
++                continue;
++            }
++            const auto & e = ctx.q8_1_cache[s];
++            if (!e.valid) {
++                scratch_slot = s;
++                break;
++            }
++            if (e.last_used < min_clock) {
++                min_clock = e.last_used;
++                scratch_slot = s;
++            }
++        }
++        if (scratch_slot >= 0) {
++            ctx.q8_1_cache[scratch_slot].valid = false;
++            glu_q8_1_ptr = (block_q8_1 *) (ctx.q8_1_cache_buf + (size_t) scratch_slot * ggml_backend_cuda_context::Q8_1_CACHE_SLOT_BYTES);
++        }
++    }
++    if (glu_q8_1_ptr == nullptr) {
++        glu_q8_1_pool.alloc(ctx.pool(), glu_q8_1_bytes / sizeof(block_q8_1));
++        glu_q8_1_ptr = glu_q8_1_pool.get();
++    }
++
++    // 3. Launch unified multi-band gate_up + SWIGLU -> Q8_1 scratch (n=2..8: 3D-grid 1 (slot,token)/block,
++    //    so GDDR6 hot/warm blocks never stall behind PCIe 5.0 cold_gpu warps on the same CU!)
++    const uint32_t gu_s01_0 = (uint32_t) (gu0->nb[1] / ggml_type_size(gu0->type));
++    const uint32_t gu_s02_0 = (uint32_t) (gu0->nb[2] / ggml_type_size(gu0->type));
++    const uint32_t gu_s01_1 = (uint32_t) (gu1->nb[1] / ggml_type_size(gu1->type));
++    const uint32_t gu_s02_1 = (uint32_t) (gu1->nb[2] / ggml_type_size(gu1->type));
++    const uint32_t gu_s01_2 = gu2 ? (uint32_t) (gu2->nb[1] / ggml_type_size(gu2->type)) : 0;
++    const uint32_t gu_s02_2 = gu2 ? (uint32_t) (gu2->nb[2] / ggml_type_size(gu2->type)) : 0;
++
++    const uint32_t s11 = (uint32_t) (ne10_padded / QK8_1);
++    const uint32_t s12 = (uint32_t) (ne11 * s11);
++    const uint32_t id0_s = (uint32_t) (id0->nb[1] / ggml_type_size(id0->type));
++    const uint32_t id1_s = (uint32_t) (id1->nb[1] / ggml_type_size(id1->type));
++    const uint32_t id2_s = id2 ? (uint32_t) (id2->nb[1] / ggml_type_size(id2->type)) : 0;
++    const uint3 nchannels_y_fd = init_fastdiv_values((uint32_t) ne11);
++
++    const dim3 gu_grid((unsigned int) (n_ff / QK8_1), (unsigned int) nchannels_dst, (unsigned int) ncols_dst);
++    const dim3 gu_block(32, 16, 1);
++    const ggml_cuda_kernel_launch_params gu_lp(gu_grid, gu_block, 0, stream);
++
++    auto launch_gu = [&](auto ht_tag, auto ct_tag) {
++        constexpr ggml_type HT = decltype(ht_tag)::value;
++        constexpr ggml_type CT = decltype(ct_tag)::value;
++        ggml_cuda_kernel_launch(mul_mat_vec_q_moe_glu_multiband<HT, CT>, gu_lp,
++            gu0->data, gu1->data, gu2 ? gu2->data : nullptr,
++            src1_q8_1_ptr,
++            (const int32_t *) id0->data, (const int32_t *) id1->data, id2 ? (const int32_t *) id2->data : nullptr,
++            glu_q8_1_ptr, glu_blocks_padded,
++            (uint32_t) n_embd, nchannels_y_fd, (uint32_t) n_ff,
++            gu_s01_0, gu_s02_0, gu_s01_1, gu_s02_1, gu_s01_2, gu_s02_2,
++            s12, s11, id0_s, id1_s, id2_s);
++    };
++
++    if      (gu0->type == GGML_TYPE_IQ2_S   && gu1->type == GGML_TYPE_IQ2_S)   launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ2_S>{},   std::integral_constant<ggml_type, GGML_TYPE_IQ2_S>{});
++    else if (gu0->type == GGML_TYPE_IQ3_XXS && gu1->type == GGML_TYPE_IQ2_S)   launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ3_XXS>{}, std::integral_constant<ggml_type, GGML_TYPE_IQ2_S>{});
++    else if (gu0->type == GGML_TYPE_IQ3_XXS && gu1->type == GGML_TYPE_IQ3_S)   launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ3_XXS>{}, std::integral_constant<ggml_type, GGML_TYPE_IQ3_S>{});
++    else if (gu0->type == GGML_TYPE_IQ3_XXS && gu1->type == GGML_TYPE_IQ3_XXS) launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ3_XXS>{}, std::integral_constant<ggml_type, GGML_TYPE_IQ3_XXS>{});
++    else if (gu0->type == GGML_TYPE_IQ4_XS  && gu1->type == GGML_TYPE_IQ2_S)   launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ4_XS>{},  std::integral_constant<ggml_type, GGML_TYPE_IQ2_S>{});
++    else if (gu0->type == GGML_TYPE_IQ4_XS  && gu1->type == GGML_TYPE_IQ3_S)   launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ4_XS>{},  std::integral_constant<ggml_type, GGML_TYPE_IQ3_S>{});
++    else if (gu0->type == GGML_TYPE_IQ4_XS  && gu1->type == GGML_TYPE_IQ3_XXS) launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ4_XS>{},  std::integral_constant<ggml_type, GGML_TYPE_IQ3_XXS>{});
++    else if (gu0->type == GGML_TYPE_IQ4_XS  && gu1->type == GGML_TYPE_IQ4_XS)  launch_gu(std::integral_constant<ggml_type, GGML_TYPE_IQ4_XS>{},  std::integral_constant<ggml_type, GGML_TYPE_IQ4_XS>{});
++    else GGML_ABORT("unsupported gate_up pair for mul_mat_vec_q_moe_multiband: (%s, %s)", ggml_type_name(gu0->type), ggml_type_name(gu1->type));
++
++    // 4. Launch unified multi-band down projection reading Q8_1 scratch directly into dst
++    const uint32_t dn_s01_0 = (uint32_t) (dn0->nb[1] / ggml_type_size(dn0->type));
++    const uint32_t dn_s02_0 = (uint32_t) (dn0->nb[2] / ggml_type_size(dn0->type));
++    const uint32_t dn_s01_1 = (uint32_t) (dn1->nb[1] / ggml_type_size(dn1->type));
++    const uint32_t dn_s02_1 = (uint32_t) (dn1->nb[2] / ggml_type_size(dn1->type));
++    const uint32_t dn_s01_2 = dn2 ? (uint32_t) (dn2->nb[1] / ggml_type_size(dn2->type)) : 0;
++    const uint32_t dn_s02_2 = dn2 ? (uint32_t) (dn2->nb[2] / ggml_type_size(dn2->type)) : 0;
++
++    const uint32_t dn_s11 = (uint32_t) glu_blocks_padded;
++    const uint32_t dn_s12 = (uint32_t) (nchannels_dst * glu_blocks_padded);
++    const uint32_t dst_s1 = (uint32_t) (dst->nb[1] / ts_dst);
++    const uint32_t dst_s2 = (uint32_t) (dst->nb[2] / ts_dst);
++
++    constexpr int dn_rpb = 8;
++    const dim3 dn_grid((unsigned int) (n_embd / dn_rpb), (unsigned int) nchannels_dst);
++    const dim3 dn_block(32, (unsigned int) ncols_dst);
++    const ggml_cuda_kernel_launch_params dn_lp(dn_grid, dn_block, 0, stream);
++
++    auto launch_dn = [&](auto ht_tag, auto ct_tag) {
++        constexpr ggml_type HT = decltype(ht_tag)::value;
++        constexpr ggml_type CT = decltype(ct_tag)::value;
++        ggml_cuda_kernel_launch(mul_mat_vec_q_moe_multiband<HT, CT, dn_rpb, false>, dn_lp,
++            dn0->data, dn1->data, dn2 ? dn2->data : nullptr,
++            glu_q8_1_ptr,
++            (const int32_t *) id0->data, (const int32_t *) id1->data, id2 ? (const int32_t *) id2->data : nullptr,
++            (float *) dst->data,
++            (uint32_t) n_ff, (uint32_t) n_embd,
++            dn_s01_0, dn_s02_0, dn_s01_1, dn_s02_1, dn_s01_2, dn_s02_2,
++            dn_s12, dn_s11, dst_s2, dst_s1,
++            (uint32_t) ncols_dst, id0_s, id1_s, id2_s);
++    };
++
++    if      (dn0->type == GGML_TYPE_IQ4_NL && dn1->type == GGML_TYPE_IQ4_NL) launch_dn(std::integral_constant<ggml_type, GGML_TYPE_IQ4_NL>{}, std::integral_constant<ggml_type, GGML_TYPE_IQ4_NL>{});
++    else if (dn0->type == GGML_TYPE_IQ4_NL && dn1->type == GGML_TYPE_Q2_0)   launch_dn(std::integral_constant<ggml_type, GGML_TYPE_IQ4_NL>{}, std::integral_constant<ggml_type, GGML_TYPE_Q2_0>{});
++    else if (dn0->type == GGML_TYPE_Q2_0   && dn1->type == GGML_TYPE_Q2_0)   launch_dn(std::integral_constant<ggml_type, GGML_TYPE_Q2_0>{},   std::integral_constant<ggml_type, GGML_TYPE_Q2_0>{});
++    else if (dn0->type == GGML_TYPE_Q5_0   && dn1->type == GGML_TYPE_IQ4_NL) launch_dn(std::integral_constant<ggml_type, GGML_TYPE_Q5_0>{},   std::integral_constant<ggml_type, GGML_TYPE_IQ4_NL>{});
++    else if (dn0->type == GGML_TYPE_Q5_0   && dn1->type == GGML_TYPE_Q2_0)   launch_dn(std::integral_constant<ggml_type, GGML_TYPE_Q5_0>{},   std::integral_constant<ggml_type, GGML_TYPE_Q2_0>{});
++    else GGML_ABORT("unsupported down pair for mul_mat_vec_q_moe_multiband: (%s, %s)", ggml_type_name(dn0->type), ggml_type_name(dn1->type));
++}
++
+ void ggml_cuda_mul_mat_vec_q_multi(
+         ggml_backend_cuda_context & ctx,
+         const ggml_tensor * const * src0s, const ggml_tensor * src1, ggml_tensor * const * dsts, int n_proj) {
+diff --git a/ggml/src/ggml-cuda/mmvq.cuh b/ggml/src/ggml-cuda/mmvq.cuh
+index b5411e4..f429f89 100644
+--- a/ggml/src/ggml-cuda/mmvq.cuh
++++ b/ggml/src/ggml-cuda/mmvq.cuh
+@@ -18,6 +18,14 @@ void ggml_cuda_mul_mat_vec_q_moe_glu(ggml_backend_cuda_context & ctx,
+     const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+     ggml_glu_op glu_op, float glu_limit);
+ 
++bool ggml_cuda_moe_multiband_supports_gu(ggml_type hot_type, ggml_type cold_type);
++bool ggml_cuda_moe_multiband_supports_dn(ggml_type hot_type, ggml_type cold_type);
++
++void ggml_cuda_mul_mat_vec_q_moe_multiband(ggml_backend_cuda_context & ctx,
++    const ggml_tensor * const * gu_weights, const ggml_tensor * const * dn_weights,
++    const ggml_tensor * const * ids, const ggml_tensor * src1,
++    ggml_tensor * dst, int n_bands);
++
+ void ggml_cuda_op_mul_mat_vec_q(
+     ggml_backend_cuda_context & ctx,
+     const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 88a3713..6b82bbf 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2959,43 +2959,79 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+             experts = ggml_add(ctx0, hot_out, cold_out);
+             cb(experts, cache.cpu_ids != nullptr ? "ffn_moe_dual_band_hybrid_merged" : "ffn_moe_dual_band_hybrid_gpu", il);
+         } else {
++            const bool can_multiband_gpu =
++                n_tokens >= 2 && n_tokens <= 8 &&
++                gate_up_exps != nullptr &&
++                !has_bias &&
++                type_op == LLM_FFN_SILU &&
++                (use_static_warm || (cold_gpu_ids != nullptr && split_cold_gpu != nullptr));
++
+             ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+             ggml_build_forward_expand(gf, hot_out);
+ 
+             const bool defer_band_adds = (n_tokens <= 8);
+ 
+             ggml_tensor * warm_out = nullptr;
+-            if (use_static_warm) {
+-                warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
+-                if (defer_band_adds) {
++            ggml_tensor * cold_gpu_out = nullptr;
++            if (can_multiband_gpu) {
++                // Z1: Place hot + warm + cold_gpu consecutively and sum into one unified GPU tensor so
++                // fusion.cu dispatches all GPU MoE bands concurrently in 1 glu + 1 down launch, while
++                // keeping on_after_hot() (ffn_shexp) in the same GPU split overlapping CPU cold_out.
++                if (use_static_warm) {
++                    warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
+                     ggml_build_forward_expand(gf, warm_out);
+-                } else {
++                }
++                if (cold_gpu_ids != nullptr && split_cold_gpu != nullptr) {
++                    cold_gpu_out = build_experts_with(
++                        layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold,
++                        cur, selected_experts, cold_gpu_ids, false, split_cold_gpu);
++                    ggml_build_forward_expand(gf, cold_gpu_out);
++                }
++                if (warm_out != nullptr) {
+                     hot_out = ggml_add(ctx0, hot_out, warm_out);
+-                    ggml_build_forward_expand(gf, hot_out);
+                     warm_out = nullptr;
+                 }
+-            }
+-
+-            // During decode (small ubatch where cold_out runs on CPU), schedule independent GPU work
+-            // (e.g. dense shared expert) in the same GPU split as hot_out (+ warm_out) so it overlaps with CPU cold_out.
+-            if (on_after_hot && n_tokens <= 32) {
+-                on_after_hot();
+-            }
+-
+-            // W1.1: GPU zero-copy ROCm_Host cold experts run right after hot+warm+shexp in the SAME GPU split,
+-            // overlapping with CPU executing the remaining disjoint cold_cpu_ids!
+-            ggml_tensor * cold_gpu_out = nullptr;
+-            if (cold_gpu_ids != nullptr && split_cold_gpu != nullptr) {
+-                cold_gpu_out = build_experts_with(
+-                    layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold,
+-                    cur, selected_experts, cold_gpu_ids, false, split_cold_gpu);
+-                if (defer_band_adds) {
+-                    ggml_build_forward_expand(gf, cold_gpu_out);
+-                } else {
++                if (cold_gpu_out != nullptr) {
+                     hot_out = ggml_add(ctx0, hot_out, cold_gpu_out);
+-                    ggml_build_forward_expand(gf, hot_out);
+                     cold_gpu_out = nullptr;
+                 }
++                ggml_build_forward_expand(gf, hot_out);
++
++                if (on_after_hot && n_tokens <= 32) {
++                    on_after_hot();
++                }
++            } else {
++                if (use_static_warm) {
++                    warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
++                    if (defer_band_adds) {
++                        ggml_build_forward_expand(gf, warm_out);
++                    } else {
++                        hot_out = ggml_add(ctx0, hot_out, warm_out);
++                        ggml_build_forward_expand(gf, hot_out);
++                        warm_out = nullptr;
++                    }
++                }
++
++                // During decode (small ubatch where cold_out runs on CPU), schedule independent GPU work
++                // (e.g. dense shared expert) in the same GPU split as hot_out (+ warm_out) so it overlaps with CPU cold_out.
++                if (on_after_hot && n_tokens <= 32) {
++                    on_after_hot();
++                }
++
++                // W1.1: GPU zero-copy ROCm_Host cold experts run right after hot+warm+shexp in the SAME GPU split,
++                // overlapping with CPU executing the remaining disjoint cold_cpu_ids!
++                if (cold_gpu_ids != nullptr && split_cold_gpu != nullptr) {
++                    cold_gpu_out = build_experts_with(
++                        layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold,
++                        cur, selected_experts, cold_gpu_ids, false, split_cold_gpu);
++                    if (defer_band_adds) {
++                        ggml_build_forward_expand(gf, cold_gpu_out);
++                    } else {
++                        hot_out = ggml_add(ctx0, hot_out, cold_gpu_out);
++                        ggml_build_forward_expand(gf, hot_out);
++                        cold_gpu_out = nullptr;
++                    }
++                }
+             }
+ 
+             // X1.4: Defer disjoint band additions right before moe_weighted_reduction so all 1-3 F32 ADDs
+-- 
+2.53.0
+

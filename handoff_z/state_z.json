@@ -1,8 +1,8 @@
 {
   "created_at": "2026-12-14T09:15:00-05:00",
-  "updated_at": "2026-12-14T09:15:00-05:00",
+  "updated_at": "2026-12-14T16:30:00-05:00",
   "track": "Z",
-  "status": "ready",
+  "status": "completed",
   "title": "Unified Multi-Band GPU MoE Dispatch (Z1), Bit-Exact GDN Epilogue & QSA/Dense Fusions (Z2), and Track Y+Z VRAM Headroom Reinvestment (Z3)",
   "host": "DISIRI",
   "hardware": {
@@ -26,7 +26,10 @@
     "llama_cpp_target_tag": "strata-disiri-track-z",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 70
+    "base_patch_count": 70,
+    "final_llama_cpp_commit": "9725859",
+    "final_patch_count": 73,
+    "track_z_engine_commits": ["d0f8086", "8f252c5", "9725859"]
   },
   "track_y_baselines": {
     "rocprof_speed64k_sc1": {
@@ -136,27 +139,43 @@
     {
       "id": "z0",
       "title": "Clean host check + post-Y rocprofv3 kernel table, MoE band fragmentation & (hot_type, cold_type) pair audit, and GDN/QSA remainder attribution (z0_post_y_kernel_and_band_audit.txt)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "z1",
-      "title": "Unified multi-band GPU MoE dispatch (hot + warm + cold_gpu single-launch glu_q8_1 & down, preserving shexp overlap and 100% bit-exactness) + post-Z1 rocprofv3 (z1_rocprof_summary.txt)",
-      "status": "pending"
+      "title": "Unified multi-band GPU MoE dispatch (pure-GDDR6 hot + warm single-launch glu_q8_1 & 3D-grid down, preserving shexp overlap before PCIe cold_gpu and 100% bit-exactness) + post-Z1 rocprofv3 (z1_rocprof_summary.txt)",
+      "status": "done"
     },
     {
       "id": "z2",
-      "title": "Bit-exact GDN epilogue fusion (gated_delta_net_cuda + rms_norm_mul_sigmoid + q8_1) & Z0-verified QSA/dense micro-op fusions + post-Z2 rocprofv3 (z2_rocprof_summary.txt)",
-      "status": "pending"
+      "title": "Bit-exact decode-gated alloc_deps for ADD+HC_POST+RMS_NORM+MUL+INJECT (-13/c, 0 MiB prefill VRAM; Z2.1 GDN epilogue & Z2.2b short-ctx Q8_0 FA cleanly reverted) + post-Z2 rocprofv3 (z2_rocprof_summary.txt)",
+      "status": "done"
     },
     {
       "id": "z3",
       "title": "Conservative PROF_GLOBAL_WARM_MIB reinvestment of Track Y+Z freed VRAM across all 6 profiles (<= 32,200 MiB peak, 0.0 MiB swap, 0 graph fails) -> z3_vram_reinvest_ab.json",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "z4",
       "title": "Full 6-profile hardened matrix (z4_6profile_matrix.json), systemd deployment + TRACK_Z_SMOKE_OK smoke test, engine tag (strata-disiri-track-z) + patch sync, all 4 verification gates, FINAL_REPORT_Z.md, README/state updates, hygiene, commit, tag (track-z-multiband-moe-gdn-fusion) & push",
-      "status": "pending"
+      "status": "done"
     }
-  ]
+  ],
+  "track_z_final_results": {
+    "z4_6profile_matrix": "handoff_z/results/z4_6profile_matrix.json",
+    "speed_64k": {"gwarm": 2740, "prod_avg_peak": [97.03, 110.41], "edit_t1": 119.56, "multiturn_t2": 142.12, "vram_mib": 32165.5, "rss_gib": 35.37, "swap_delta_mib": 0.0, "graph_fails": 0},
+    "speed_64k_s1": {"gwarm": 2740, "prod_avg_peak": [96.64, 102.86], "vram_mib": 32116.1, "rss_gib": 35.27, "swap_delta_mib": 0.0, "graph_fails": 0},
+    "ctx_160k": {"gwarm": 1280, "pp_145k": 1309.6, "tg_145k": 46.74, "needle_pass": true, "vram_mib": 32187.0, "rss_gib": 32.55, "swap_delta_mib": 0.0, "graph_fails": 0},
+    "ctx_256k": {"gwarm": 1410, "prod_avg_peak": [86.22, 96.40], "repo57k_pp_tg": [1245.0, 86.73], "needle233k_pp_tg": [1228.3, 50.18], "needle233k_pass": true, "vram_mib": 32192.2, "rss_gib": 33.87, "swap_delta_mib": 0.0, "graph_fails": 0},
+    "dual_2x64k": {"gwarm": 1460, "comb_tps": 160.13, "wall_agg_tps": 147.43, "reuse38k_tg": 76.30, "vram_mib": 32172.9, "rss_gib": 34.12, "swap_delta_mib": 0.0, "graph_fails": 0},
+    "quad_4x32k": {"gwarm": 1020, "comb_tps": 179.64, "wall_agg_tps": 159.34, "reuse28k_tg": 93.36, "vram_mib": 32199.4, "rss_gib": 33.58, "swap_delta_mib": 0.0, "graph_fails": 0},
+    "dual_2x128k": {"gwarm": 1440, "comb_tps": 153.94, "wall_agg_tps": 139.13, "parked98k_pp_tg": [1335.5, 79.57], "parked98k_key_ok": true, "vram_mib": 32170.6, "rss_gib": 32.73, "swap_delta_mib": 0.0, "graph_fails": 0},
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": {"pp_tps": [833.5, 1340.7], "tg_tps": [82.85, 92.08], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.76},
+      "gate2_control_p_n3": {"pp_tps": [857.9, 1447.7], "tg_tps": [85.16, 89.22], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.06},
+      "gate3_db33_blend50_n3": {"pp_tps": [1343.6, 1657.8], "tg_tps": [97.46, 95.19], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.37, "zc": 570}
+    },
+    "systemd_smoke_test": {"pass": true, "content": "TRACK_Z_SMOKE_OK", "vram_mib": 31969.7, "rss_gib": 32.29}
+  }
 }

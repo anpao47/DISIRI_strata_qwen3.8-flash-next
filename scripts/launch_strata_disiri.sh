@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track Y Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s4/s3/s2/s1/r1/dflash, Track Y bit-exact GDN/QSA/MoE megafusion [-304 dispatches/c: MoE/shexp GLU+q8_1, HC-post+norm+inject, QSA concat+set_rows & Q/K/attn_out FWHT], X1 non-cold-tail host-bubble trim, W1.1 0-VRAM Dual-Bus Split-Cold ROCm_Host, W1.2 bit-exact CPU trim + GOMP_SPINCOUNT=5M, opt-in ADAPTIVE_WARM=1):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (96.65 avg / 107.85 peak; 96.88 w/ MTP_DISTILL=s1), 127.29/143.08 t/s edit/multi-turn cache-ram, 32,072 MiB VRAM, 35.37 GiB RSS
+# Track Z Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s4/s3/s2/s1/r1/dflash, Track Z bit-exact pure-GDDR6 hot+warm 2-band MoE dispatch + decode-gated ADD+HC_POST+RMS_NORM+MUL+INJECT fusion [-37 dispatches/c vs Y; -341/c vs X] + safe Z3 VRAM reinvestment, Track Y GDN/QSA/MoE megafusion, X1 host-bubble trim, W1.1 Dual-Bus Split-Cold ROCm_Host, W1.2 CPU trim + GOMP_SPINCOUNT=5M, opt-in ADAPTIVE_WARM=1):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=2740+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (97.03 avg / 110.41 peak; 96.64 w/ MTP_DISTILL=s1), 119.56/142.12 t/s edit/multi-turn cache-ram, 32,166 MiB VRAM, 35.37 GiB RSS
 #   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1830+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
 #   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1310+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,266.7 t/s pp & needle PASS @ 145K (47.07 tg), 32,103 MiB VRAM, 32.55 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (85.22 avg / 93.29 peak), 91.52 t/s 57K repo-edit, 233K needle PASS (1,257.2 t/s pp, 50.61 tg) @ 32,125 MiB VRAM, 33.88 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1380+epf1, dmax=3, spread, dwin=4096, gargmax=1, 153.96 t/s combined 2-slot decode (137.46 wall agg), 74.93 t/s parked 37.8K reuse, 32,095 MiB VRAM, 34.12 GiB RSS
-#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g6], q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 179.17 t/s combined 4-slot decode (157.57 wall agg), 85.38 t/s 28.4K reuse, 32,059 MiB VRAM, 33.59 GiB RSS
-#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 150.59 t/s combined 2-slot decode (134.82 wall agg), 1,335.4 t/s pp & key PASS @ 97.8K parked reuse (78.27 tg), 32,075 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1280+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,309.6 t/s pp & needle PASS @ 145K (46.74 tg), 32,187 MiB VRAM, 32.55 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1410+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (86.22 avg / 96.40 peak), 86.73 t/s 57K repo-edit, 233K needle PASS (1,228.3 t/s pp, 50.18 tg) @ 32,192 MiB VRAM, 33.87 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1460+epf1, dmax=3, spread, dwin=4096, gargmax=1, 160.13 t/s combined 2-slot decode (147.43 wall agg), 76.30 t/s parked 37.8K reuse, 32,173 MiB VRAM, 34.12 GiB RSS
+#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g6], q8_0/q8_0, gwarm=1020+epf1 (L0:72,L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 179.64 t/s combined 4-slot decode (159.34 wall agg), 93.36 t/s 28.4K reuse, 32,199 MiB VRAM, 33.58 GiB RSS
+#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], q4_0/q4_0, gwarm=1440+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 153.94 t/s combined 2-slot decode (139.13 wall agg), 1,335.5 t/s pp & key PASS @ 97.8K parked reuse (79.57 tg), 32,171 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -159,21 +159,21 @@ PROF_SPLIT_COLD_MIN=10
 PROF_SPLIT_COLD_MAX_GPU=5
 case "$PROFILE" in
   speed-64k)
-    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_GLOBAL_WARM_MIB=2640; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_GLOBAL_WARM_MIB=2740; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-96k)
     PROF_CTX=98304;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1830; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-128k)
     PROF_CTX=131072; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1310; PROF_DRAFT_MAX=4; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-160k)
-    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1200; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=163840; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1280; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   ctx-256k)
-    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1350; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
+    PROF_CTX=262144; PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1410; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
   dual-2x64k)
-    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1380; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4=""; PROF_OMP_PROC_BIND="spread" ;;
+    PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1460; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4=""; PROF_OMP_PROC_BIND="spread" ;;
   quad-4x32k)
-    PROF_CTX=131072; PROF_PARALLEL=4; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=900; PROF_DRAFT_MAX=2; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread"; PROF_SPLIT_COLD_MAX_GPU=6 ;;
+    PROF_CTX=131072; PROF_PARALLEL=4; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1020; PROF_DRAFT_MAX=2; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread"; PROF_SPLIT_COLD_MAX_GPU=6 ;;
   dual-2x128k)
-    PROF_CTX=262144; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1350; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
+    PROF_CTX=262144; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1440; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
   *)
     echo "ERROR: unknown PROFILE='$PROFILE' (expected speed-64k, ctx-96k, ctx-128k, ctx-160k, ctx-256k, dual-2x64k, quad-4x32k, or dual-2x128k)" >&2
     exit 1 ;;

@@ -1,7 +1,7 @@
 From e3db559dfd0aed11f525464167617a74771cc9ed Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Mon, 14 Dec 2026 08:12:34 -0500
-Subject: [PATCH 69/70] hip(rdna4): Track Y2 bit-exact QSA indexer
+Subject: [PATCH 69/73] hip(rdna4): Track Y2 bit-exact QSA indexer
  concat+set_rows and Q/K/attn_out FWHT fusions (-60 dispatches/c)
 
 ---
