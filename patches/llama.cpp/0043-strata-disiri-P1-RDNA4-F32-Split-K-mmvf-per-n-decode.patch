@@ -1,7 +1,7 @@
 From 83d305e2a9fe46790ea3990485f401374a49c67e Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 18:43:44 -0500
-Subject: [PATCH 43/66] strata-disiri: P1 RDNA4 F32 Split-K mmvf, per-n decode
+Subject: [PATCH 43/67] strata-disiri: P1 RDNA4 F32 Split-K mmvf, per-n decode
  graph arenas, fast sampling & MTP host trim
 
 ---

@@ -1,7 +1,7 @@
 From 7cb01394230e4c41ce077dafad3382c582dd8fad Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Sat, 12 Dec 2026 19:58:22 -0500
-Subject: [PATCH 60/66] ggml-hip: T1.3 unlock RDNA4 MMVQ n<=12 and tune
+Subject: [PATCH 60/67] ggml-hip: T1.3 unlock RDNA4 MMVQ n<=12 and tune
  mul_mat_vec_q_moe rpb=4/8
 
 ---

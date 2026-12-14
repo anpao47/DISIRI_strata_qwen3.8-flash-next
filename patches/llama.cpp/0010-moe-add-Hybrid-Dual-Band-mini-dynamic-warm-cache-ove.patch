@@ -1,7 +1,7 @@
 From 70353cb100ef3e0200a572e07d9da9377dc1df4d Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 08:02:34 -0500
-Subject: [PATCH 10/66] moe: add Hybrid Dual-Band mini dynamic warm cache over
+Subject: [PATCH 10/67] moe: add Hybrid Dual-Band mini dynamic warm cache over
  *_exps_cold with contiguous prefill DMA bypass
 
 ---

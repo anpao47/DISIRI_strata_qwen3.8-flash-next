@@ -1,7 +1,7 @@
 From a3d06b608c4f1a62ebf3134f2a62df28c6c212f3 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 02:58:49 -0500
-Subject: [PATCH 29/66] llama: optional quantized contiguous shortlist lm_head
+Subject: [PATCH 29/67] llama: optional quantized contiguous shortlist lm_head
  for MTP draft
 
 ---

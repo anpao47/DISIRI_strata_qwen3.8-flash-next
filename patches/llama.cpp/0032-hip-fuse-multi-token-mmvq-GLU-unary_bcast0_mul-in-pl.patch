@@ -1,7 +1,7 @@
 From 8f327314088a8b38e3223bca52bbef8a997c4adc Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 09:02:07 -0500
-Subject: [PATCH 32/66] hip: fuse multi-token mmvq GLU, unary_bcast0_mul
+Subject: [PATCH 32/67] hip: fuse multi-token mmvq GLU, unary_bcast0_mul
  in-place, post-MoE add+reduce+shexp, and sibling F32 mmvf pairs
 
 ---

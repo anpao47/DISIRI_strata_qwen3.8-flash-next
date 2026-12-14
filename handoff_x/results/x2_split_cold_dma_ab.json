@@ -1,0 +1,275 @@
+{
+  "x2_1_speed64k_warm_offset": {
+    "off0_m10_g5": {
+      "pass_6_of_6": true,
+      "prod_avg_tps": 95.54,
+      "prod_peak_tps": 106.84,
+      "per_task_tps": [
+        95.23,
+        97.65,
+        87.94,
+        106.84,
+        90.62,
+        94.94
+      ],
+      "peak_vram_mib": 32148.6,
+      "peak_rss_gib": 35.26,
+      "graph_fails": 0
+    },
+    "off2_m10_g5": {
+      "pass_6_of_6": true,
+      "prod_avg_tps": 95.52,
+      "prod_peak_tps": 106.41,
+      "per_task_tps": [
+        95.18,
+        97.13,
+        92.65,
+        106.41,
+        93.06,
+        88.66
+      ],
+      "peak_vram_mib": 32147.2,
+      "peak_rss_gib": 35.26,
+      "graph_fails": 0
+    },
+    "off3_m10_g5": {
+      "pass_6_of_6": true,
+      "prod_avg_tps": 92.54,
+      "prod_peak_tps": 100.6,
+      "per_task_tps": [
+        94.34,
+        92.76,
+        90.08,
+        100.6,
+        93.2,
+        84.24
+      ],
+      "peak_vram_mib": 32145.9,
+      "peak_rss_gib": 35.26,
+      "graph_fails": 0
+    },
+    "off3_m11_g5": {
+      "pass_6_of_6": true,
+      "prod_avg_tps": 94.8,
+      "prod_peak_tps": 102.95,
+      "per_task_tps": [
+        94.79,
+        96.6,
+        94.3,
+        102.95,
+        92.35,
+        87.78
+      ],
+      "peak_vram_mib": 32145.5,
+      "peak_rss_gib": 35.25,
+      "graph_fails": 0
+    }
+  },
+  "x2_2_quad4x32k_dma_ring": {
+    "zc_p35_m10_g6": {
+      "combined_tps": 177.87,
+      "wall_agg_tps": 156.22,
+      "per_slot_tps": [
+        42.63,
+        45.92,
+        45.72,
+        43.6
+      ],
+      "wall_s": 8.19,
+      "peak_vram_mib": 31914.3,
+      "peak_rss_gib": 32.85,
+      "graph_fails": 0
+    },
+    "dma8_p35_m10_g8": {
+      "combined_tps": 181.47,
+      "wall_agg_tps": 158.74,
+      "per_slot_tps": [
+        43.39,
+        46.83,
+        45.49,
+        45.76
+      ],
+      "wall_s": 8.06,
+      "peak_vram_mib": 31945.9,
+      "peak_rss_gib": 32.86,
+      "graph_fails": 0,
+      "dma_log": "0.26.871.290 I init_dual_band_split_cold_dma: allocated 8-slot sequential PCIe 5.0 Split-Cold DMA scratch = 16.60 MiB on ROCm0 (shared across layers)"
+    },
+    "dma10_p35_m10_g10": {
+      "combined_tps": 181.87,
+      "wall_agg_tps": 159.88,
+      "per_slot_tps": [
+        44.06,
+        46.44,
+        46.91,
+        44.46
+      ],
+      "wall_s": 8.01,
+      "peak_vram_mib": 31947.9,
+      "peak_rss_gib": 32.86,
+      "graph_fails": 0,
+      "dma_log": "0.27.254.719 I init_dual_band_split_cold_dma: allocated 10-slot sequential PCIe 5.0 Split-Cold DMA scratch = 20.75 MiB on ROCm0 (shared across layers)"
+    },
+    "dma10_p40_m8_g10": {
+      "combined_tps": 172.56,
+      "wall_agg_tps": 146.09,
+      "per_slot_tps": [
+        40.31,
+        44.0,
+        46.37,
+        41.88
+      ],
+      "wall_s": 8.76,
+      "peak_vram_mib": 31948.3,
+      "peak_rss_gib": 32.86,
+      "graph_fails": 0,
+      "dma_log": "0.27.316.249 I init_dual_band_split_cold_dma: allocated 10-slot sequential PCIe 5.0 Split-Cold DMA scratch = 20.75 MiB on ROCm0 (shared across layers)"
+    },
+    "dma12_p40_m8_g12": {
+      "combined_tps": 176.1,
+      "wall_agg_tps": 150.67,
+      "per_slot_tps": [
+        41.02,
+        45.36,
+        45.03,
+        44.69
+      ],
+      "wall_s": 8.5,
+      "peak_vram_mib": 31953.1,
+      "peak_rss_gib": 32.86,
+      "graph_fails": 0,
+      "dma_log": "0.27.454.516 I init_dual_band_split_cold_dma: allocated 12-slot sequential PCIe 5.0 Split-Cold DMA scratch = 24.90 MiB on ROCm0 (shared across layers)"
+    },
+    "dma12_p35_m10_g12": {
+      "combined_tps": 178.47,
+      "wall_agg_tps": 152.43,
+      "per_slot_tps": [
+        41.89,
+        46.01,
+        45.46,
+        45.11
+      ],
+      "peak_vram_mib": 31952.7,
+      "graph_fails": 0
+    },
+    "dma10_p35_m12_g10": {
+      "combined_tps": 180.1,
+      "wall_agg_tps": 156.42,
+      "per_slot_tps": [
+        43.12,
+        46.04,
+        47.69,
+        43.25
+      ],
+      "peak_vram_mib": 31951.3,
+      "graph_fails": 0
+    }
+  },
+  "x2_parity_ppl": {
+    "ref_sc0": {
+      "gen_text": "*   **DMA Staging**: Data is transferred from the PCIe device to a host memory buffer (staging area) via DMA, requiring a subsequent CPU or GPU copy operation to move data into the final application buffer, incurring extra latency and memory bandwidth overhead.\n*   **Zero-Copy Reads**: The PCIe device writes data directly into the application\u2019s target memory buffer using peer-to-peer (P2P) DMA or direct memory access, eliminating intermediate copies and reducing CPU load and latency.\n*   **PCIe 5.0 Impact**: With 32 GT/s per lane, PCIe 5.0 significantly ampl",
+      "cont_tokens": [
+        248046
+      ],
+      "cont_n_tok": 1,
+      "cont_ppl": 2.073378,
+      "cont_mean_nll": 0.729179,
+      "peak_vram_mib": 32061.4,
+      "peak_rss_gib": 32.63,
+      "graph_fails": 0
+    },
+    "x21_zc_off2": {
+      "gen_text": "*   **DMA Staging**: Data is transferred from the PCIe device to a host memory buffer (staging area) via DMA, requiring a subsequent CPU or GPU copy operation to move data into the final application buffer, incurring extra latency and memory bandwidth overhead.\n*   **Zero-Copy Reads**: The PCIe device writes data directly into the application\u2019s target memory buffer using peer-to-peer (P2P) DMA or direct memory access, eliminating intermediate copies and reducing CPU load, latency, and memory traffic.\n*   **PCIe 5.0 Impact**: With PCIe 5.0\u2019s 32 GT/s",
+      "cont_tokens": [
+        248046
+      ],
+      "cont_n_tok": 1,
+      "cont_ppl": 2.34345,
+      "cont_mean_nll": 0.851624,
+      "peak_vram_mib": 32062.2,
+      "peak_rss_gib": 32.65,
+      "graph_fails": 0,
+      "greedy_text_exact_match": false,
+      "cont_tokens_exact_match": true,
+      "delta_ppl": 0.270072,
+      "delta_mean_nll": 0.122445
+    },
+    "x22_dma10": {
+      "gen_text": "*   **DMA Staging**: Data is transferred from the PCIe device to a host memory buffer (staging area) via DMA, requiring a subsequent CPU or GPU copy operation to move data into the final application buffer, incurring extra latency and memory bandwidth overhead.\n*   **Zero-Copy Reads**: The PCIe device writes data directly into the application\u2019s target memory buffer using peer-to-peer (P2P) DMA or direct memory access, eliminating intermediate copies and reducing CPU load, latency, and memory traffic.\n*   **Performance Trade-off**: Zero-copy offers superior throughput and lower latency for large data transfers but requires strict memory",
+      "cont_tokens": [
+        248046
+      ],
+      "cont_n_tok": 1,
+      "cont_ppl": 2.18138,
+      "cont_mean_nll": 0.779958,
+      "peak_vram_mib": 32083.8,
+      "peak_rss_gib": 32.64,
+      "graph_fails": 0,
+      "dma_log": "0.26.900.945 I init_dual_band_split_cold_dma: allocated 10-slot sequential PCIe 5.0 Split-Cold DMA scratch = 20.75 MiB on ROCm0 (shared across layers)",
+      "greedy_text_exact_match": false,
+      "cont_tokens_exact_match": true,
+      "delta_ppl": 0.108002,
+      "delta_mean_nll": 0.050779
+    }
+  },
+  "x2_2_dual2x64k_dma_check": {
+    "zc_p35_m10_g5": {
+      "combined_tps": 156.55,
+      "wall_agg_tps": 136.89,
+      "per_slot_tps": [
+        74.7,
+        81.85
+      ],
+      "peak_vram_mib": 32027.9,
+      "graph_fails": 0
+    },
+    "dma8_p35_m10_g8": {
+      "combined_tps": 155.49,
+      "wall_agg_tps": 114.12,
+      "per_slot_tps": [
+        74.0,
+        81.49
+      ],
+      "peak_vram_mib": 32055.5,
+      "graph_fails": 0
+    }
+  },
+  "x2_2_bit_exact_dma_vs_zc_proof": {
+    "config_a": "SPLIT_COLD=1 PCT=35 MIN=6 MAX_GPU=6 DMA_SLOTS=0 (Direct Zero-Copy ROCm_Host)",
+    "config_b": "SPLIT_COLD=1 PCT=35 MIN=6 MAX_GPU=6 DMA_SLOTS=10 DMA_MIN_TOKENS=1 (Staged PCIe 5.0 DMA VRAM Scratch)",
+    "gen_128tok_exact_match": true,
+    "cont_64tok_tokens_exact_match": true,
+    "cont_64tok_logprobs_exact_match": true,
+    "cont_64tok_ppl_a": 3.16298,
+    "cont_64tok_ppl_b": 3.16298,
+    "delta_ppl_dma_vs_zc": 0.0,
+    "graph_fails_a": 0,
+    "graph_fails_b": 0,
+    "verdict": "100% BIT-FOR-BIT IDENTICAL (0.000000 KLD / 0.000000 delta_ppl between Staged DMA and Zero-Copy Split-Cold)"
+  },
+  "x2_final_verdict": {
+    "x2_1_warm_offset": {
+      "verdict": "REVERTED (flat/negative)",
+      "reason": "speed-64k default off0_m10_g5 (95.54 avg / 106.84 peak) beat off2 (95.52), off3 (92.54), and off3_m11 (94.80). Lowering min_experts on gwarm==0 layers added GPU cold latency on medium-k layers where CPU was not the bottleneck."
+    },
+    "x2_2_staged_dma_ring": {
+      "verdict": "REVERTED (negative vs refined ZC6 on quad-4x32k and ZC5 on dual-2x64k)",
+      "bit_exact_parity_verified": true,
+      "refined_head_to_head_quad4x32k": {
+        "zc6_p35_m10_g6": {
+          "combined_tps": 181.19,
+          "wall_agg_tps": 159.68,
+          "wall_s": 8.02,
+          "extra_vram_mib": 0.0
+        },
+        "dma10_p35_m10_g10": {
+          "combined_tps": 178.92,
+          "wall_agg_tps": 153.44,
+          "wall_s": 8.34,
+          "extra_vram_mib": 20.75
+        }
+      },
+      "reason": "Although Staged PCIe 5.0 DMA (DMA_SLOTS=10, 20.75 MiB VRAM) proved 100% bit-for-bit identical to Direct Zero-Copy (0.000000 delta_ppl, 0 HIP-Graph failures), once X1.4 deferred adds were restricted to n_tokens <= 8, Direct Zero-Copy ZC6 (181.19 comb / 159.68 wall_agg, 0 MiB extra VRAM) cleanly beat DMA10 (178.92 comb / 153.44 wall_agg, +20.75 MiB VRAM), and dual-2x64k ZC5 (156.55 / 136.89) beat DMA8 (155.49 / 114.12). Staging k_gpu=8..12 over PCIe 5.0 adds cache_fill_multi latency and competes for DDR5 IMC bandwidth with Zen 5 AVX-512 threads; cleanly reverted before X4 per zero-regression discipline."
+    }
+  }
+}

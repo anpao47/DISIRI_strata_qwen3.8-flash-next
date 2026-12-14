@@ -1,8 +1,8 @@
 {
   "created_at": "2026-12-13T23:16:00-05:00",
-  "updated_at": "2026-12-13T23:16:00-05:00",
+  "updated_at": "2026-12-14T02:20:00-05:00",
   "track": "X",
-  "status": "ready",
+  "status": "done",
   "title": "Non-Cold-Tail Host-Bubble Elimination (X1), Per-Layer n_warm Split-Cold & Staged-DMA Multi-Slot Ring (X2), and Margin-Gated Compact Speculative Tree (X3)",
   "host": "DISIRI",
   "hardware": {
@@ -23,10 +23,12 @@
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "c441768",
     "llama_cpp_base_tag": "strata-disiri-track-w",
+    "llama_cpp_final_commit": "15d1474",
     "llama_cpp_target_tag": "strata-disiri-track-x",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 66
+    "base_patch_count": 66,
+    "final_patch_count": 67
   },
   "track_w_baselines": {
     "rocprof_speed64k_w12_bitexact": {
@@ -36,7 +38,7 @@
       "gpu_duty_pct": 74.3,
       "host_bubble_ms_per_cycle": 7.84,
       "cold_tail_gap_ms_per_cycle": 2.44,
-      "non_cold_tail_bubble_ms_per_cycle": 5.40,
+      "non_cold_tail_bubble_ms_per_cycle": 5.4,
       "dispatches_per_cycle": 1605.9,
       "rocblas_cijk_per_cycle": 0.0,
       "mul_mat_q_per_cycle": 1.0,
@@ -45,7 +47,7 @@
     "rocprof_quad4x32k_split_cold": {
       "artifact": "handoff_w/results/w1_rocprof_summary.txt",
       "wall_ms_per_cycle": 46.81,
-      "gpu_busy_ms_per_cycle": 32.90,
+      "gpu_busy_ms_per_cycle": 32.9,
       "gpu_duty_pct": 70.3,
       "host_bubble_ms_per_cycle": 13.91,
       "cold_tail_gap_ms_per_cycle": 6.78,
@@ -61,40 +63,78 @@
       "ctx_160k": {"gwarm": 1200, "pp_145k": 1288.7, "tg_145k": 49.33, "needle_pass": true, "vram_mib": 32137.4, "rss_gib": 32.54},
       "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [83.96, 92.75], "repo57k_tg": 97.58, "needle233k_pp_tg": [1248.5, 54.21], "vram_mib": 32149.6, "rss_gib": 33.87},
       "dual_2x64k": {"gwarm": 1380, "comb_tps": 152.06, "wall_agg_tps": 135.18, "reuse38k_tg": 76.56, "vram_mib": 32162.7, "rss_gib": 34.12},
-      "quad_4x32k": {"gwarm": 900, "comb_tps": 184.80, "wall_agg_tps": 162.50, "reuse28k_tg": 95.80, "vram_mib": 32124.0, "rss_gib": 33.58},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 184.8, "wall_agg_tps": 162.5, "reuse28k_tg": 95.8, "vram_mib": 32124.0, "rss_gib": 33.58},
       "dual_2x128k": {"gwarm": 1350, "comb_tps": 146.36, "wall_agg_tps": 130.96, "parked98k_pp_tg": [1314.7, 83.18], "vram_mib": 32106.7, "rss_gib": 32.73}
+    }
+  },
+  "track_x_results": {
+    "engine_commit": "15d1474",
+    "engine_tag": "strata-disiri-track-x",
+    "patch_count": 67,
+    "verdicts": {
+      "x1_host_bubble_trim": "KEPT (100% bit-exact: lazy flat seq_pos_vec + is_rep_gen, mapped host ARGMAX D2H mirror w/ multi-ubatch clear/resync, templated small-batch n<=8 multi-add moe_weighted_reduction_f32)",
+      "x2_1_warm_offset": "REVERTED (flat/negative vs off0_m10_g5 on speed-64k)",
+      "x2_2_staged_dma_ring": "REVERTED (100% bit-exact parity verified, but refined ZC6 181.19/159.68 beat DMA10 178.92/153.44 on quad-4x32k and ZC5 beat DMA8 on dual-2x64k)",
+      "x3_1_compact_tree": "EMPIRICAL_NO_GO (-0.03% to +0.35% ceiling vs +2.0% GO gate due to sparse MoE +11.9..30.0% verify cliff)",
+      "x3_2_pretrained_dflash": "skipped (no external checkpoint; zero DistillS5 run)"
+    },
+    "x4_6profile_matrix": {
+      "artifact": "handoff_x/results/x4_6profile_matrix.json",
+      "validation_passed": true,
+      "speed_64k": {"gwarm": 2640, "prod_avg_peak": [95.64, 106.7], "edit_t1": 126.22, "multiturn_t2": 142.27, "vram_mib": 32211.4, "rss_gib": 35.37, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "speed_64k_s1": {"gwarm": 2640, "prod_avg_peak": [95.87, 100.17], "vram_mib": 32155.9, "rss_gib": 35.26, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "ctx_160k": {"gwarm": 1200, "pp_145k": 1259.4, "tg_145k": 46.52, "needle_pass": true, "vram_mib": 32138.1, "rss_gib": 32.55, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [84.65, 92.97], "repo57k_tg": 96.13, "needle233k_pp_tg": [1221.4, 49.89], "needle233k_pass": true, "vram_mib": 32158.8, "rss_gib": 33.87, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "dual_2x64k": {"gwarm": 1380, "comb_tps": 152.69, "wall_agg_tps": 116.51, "reuse38k_tg": 69.86, "vram_mib": 32167.0, "rss_gib": 34.14, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 179.06, "wall_agg_tps": 157.72, "reuse28k_tg": 94.49, "vram_mib": 32121.9, "rss_gib": 33.58, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "dual_2x128k": {"gwarm": 1350, "comb_tps": 150.09, "wall_agg_tps": 133.71, "parked98k_pp_tg": [1284.2, 78.23], "parked98k_key_ok": true, "vram_mib": 32107.7, "rss_gib": 32.73, "swap_delta_mib": 0.0, "graph_fails": 0}
     },
     "verify_3gate_golden_shas": {
-      "gate1_control_d_n3": {"pp_tps": [810.7, 1319.7], "tg_tps": [81.89, 88.05], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.67},
-      "gate2_control_p_n3": {"pp_tps": [864.5, 1442.4], "tg_tps": [80.92, 82.66], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.08},
-      "gate3_db33_blend50_n3": {"pp_tps": [1354.6, 1666.9], "tg_tps": [95.87, 94.21], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.29, "zc": 570}
-    }
+      "gate1_control_d_n3": {"pp_tps": [824.9, 1282.7], "tg_tps": [81.72, 88.71], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.39},
+      "gate2_control_p_n3": {"pp_tps": [863.7, 1441.8], "tg_tps": [82.83, 88.29], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.06},
+      "gate3_db33_blend50_n3": {"pp_tps": [1359.3, 1685.5], "tg_tps": [95.09, 92.8], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.36, "zc": 570}
+    },
+    "verification_gates": {
+      "offline_gate": "PASS (13/13 Python + 4096 C++ argmax)",
+      "test_moe_cache_ops": "PASS (14/14 ROCm0)",
+      "test_backend_ops": "PASS (CPU MUL_MAT_ID/ARGMAX/SWIGLU; ROCm0 TOP_K/MUL_MAT/MUL_MAT_ID/SSM_CONV/GET_ROWS/ROPE/ARGMAX/FLASH_ATTN_EXT 4516/4516)",
+      "verify_strata_disiri_3gate": "PASS (100% bit-exact golden SHAs across Gates 1-3)",
+      "systemd_smoke_test": "PASS (TRACK_X_SMOKE_OK, 32016.6 MiB VRAM, 32.28 GiB RSS, stopped cleanly to inactive)"
+    },
+    "artifacts": [
+      "handoff_x/results/x0_bubble_and_roofline_audit.txt",
+      "handoff_x/results/x1_rocprof_summary.txt",
+      "handoff_x/results/x2_split_cold_dma_ab.json",
+      "handoff_x/results/x3_compact_tree_study.json",
+      "handoff_x/results/x4_6profile_matrix.json",
+      "handoff_x/results/FINAL_REPORT_X.md"
+    ]
   },
   "ordered_tasks": [
     {
       "id": "x0",
       "title": "Clean host check + fine-grained rocprofv3 attribution of 5.40/7.13 ms/c non-cold-tail host bubble, per-layer n_warm vs cold_tail profile, and n=5..8 compact tree verify roofline",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "x1",
       "title": "100% bit-exact non-cold-tail host-bubble elimination (draft-mtp step round-trips, mapped argmax/split overhead, target-to-draft transitions) + post-X1 rocprofv3",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "x2",
       "title": "Per-layer n_warm-calibrated Split-Cold offset (X2.1) + opt-in 16-24 MiB sequential PCIe 5.0 DMA scratch ring for quad-4x32k k_gpu=7..10 (X2.2) + A/B & PPL parity",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "x3",
       "title": "Margin-gated compact speculative tree (n<=8, X0.3 GO-gated) study + opportunistic pretrained DFlash check (keep only verified >=+2.0% wins, revert otherwise)",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "x4",
       "title": "Full 6-profile hardened matrix (x4_6profile_matrix.json), systemd deployment + TRACK_X_SMOKE_OK smoke test, engine tag (strata-disiri-track-x) + patch sync, all 4 verification gates, FINAL_REPORT_X.md, tag & push",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }

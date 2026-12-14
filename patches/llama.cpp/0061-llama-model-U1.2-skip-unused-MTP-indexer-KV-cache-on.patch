@@ -1,7 +1,7 @@
 From c239b66a460795397549e3f1b749b619695148ec Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Sun, 13 Dec 2026 02:44:03 -0500
-Subject: [PATCH 61/66] llama-model: U1.2 skip unused MTP indexer KV cache on
+Subject: [PATCH 61/67] llama-model: U1.2 skip unused MTP indexer KV cache on
  qwen4exp when compress_ratio==0
 
 ---

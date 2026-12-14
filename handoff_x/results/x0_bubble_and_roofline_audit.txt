@@ -1,0 +1,150 @@
+=== STRATA-DISIRI TRACK X STEP X0: NON-COLD-TAIL HOST-BUBBLE, PER-LAYER n_warm, & COMPACT-TREE ROOFLINE AUDIT ===
+Date: 2026-12-13
+Host: DISIRI — AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512, dual-CCD 2x32 MiB L3, DDR5-6000 EXPO I 74.66 GB/s CPU / 80.81 GB/s dual-bus IMC)
+GPU : AMD Radeon AI PRO R9700 (gfx1201, 32,624 MiB GDDR6 640 GB/s, 64 MiB Infinity Cache, PCIe 5.0 x16 55.26 GB/s)
+Engine Baseline: llama.cpp strata-disiri @ c441768 (strata-disiri-track-w, 66 patches over 5e01c72)
+Clean Host Check: ROCm0 exclusive (59.9 MiB idle / 32,624 MiB total), 0 llama-* processes, both systemd services inactive, 73 GiB free on /.
+
+--------------------------------------------------------------------------------
+1. X0.1 — EXACT 5-BUCKET DECOMPOSITION OF NON-COLD-TAIL HOST BUBBLE
+--------------------------------------------------------------------------------
+A. Steady-State rocprofv3 (--hip-runtime-trace --kernel-trace, 25-30 cycles, raw CSVs deleted):
+
+Metric (ms/cycle)                     | speed-64k SC=0 | speed-64k SC=1 | quad-4x32k SC=1
+--------------------------------------+----------------+----------------+-----------------
+Wall time / cycle                     |    40.754 ms/c |    39.371 ms/c |     47.594 ms/c
+GPU busy / cycle                      |    22.117 ms/c |    27.051 ms/c |     35.959 ms/c
+  - Target verify GPU busy            |    19.804 ms/c |    24.778 ms/c |     34.407 ms/c
+  - Draft-MTP (process + draft) busy  |     2.312 ms/c |     2.273 ms/c |      1.552 ms/c
+GPU duty cycle                        |      54.27%    |      68.71%    |       75.56%
+Total host/bubble gap (Wall - Busy)   |    18.638 ms/c |    12.320 ms/c |     11.634 ms/c
+  1) B_cold_tail (-> red/scatter)     |    12.287 ms/c |     5.191 ms/c |      3.291 ms/c
+  Non-cold-tail bubble (sum of 2..5)  |     6.351 ms/c |     7.130 ms/c |      8.343 ms/c
+  2) B_kernel_launch_intergap (<5us)  |     4.891 ms/c |     5.183 ms/c |      5.325 ms/c
+     (count x avg gap)                |  1497 x 3.27us |  1632 x 3.18us |   1691 x 3.15us
+  3) B_intra_verify_split (>=5us)     |     0.560 ms/c |     1.109 ms/c |      1.093 ms/c
+     - to mul_mat_vec_q_moe< (48L)    |     0.551 ms/c |     0.560 ms/c |      0.193 ms/c
+     - to unary_gated_op_kernel< (SC) |     0.000 ms/c |     0.270 ms/c |      0.136 ms/c
+     - to k_bin_bcast< (SC cold add)  |     0.000 ms/c |     0.267 ms/c |      0.156 ms/c
+     - to mul_mat_f / quantize (quad) |     0.000 ms/c |     0.000 ms/c |      0.571 ms/c
+  4+5) B_mtp_step_loop +              |     0.900 ms/c |     0.838 ms/c |      1.925 ms/c
+       B_verify_to_draft_transition   |                |                |
+Dispatches / cycle                    |      1,606.7   |      1,794.7   |       1,814.4
+rocBLAS (Cijk_) / cycle               |        0.00    |        0.00    |         0.00
+
+B. Unfiltered Transition Timeline & C++ Phase Wall Timers (coding prompts, temporary probe reverted):
+  speed-64k (SC=1, dmax=4, 125.33 t/s coding):
+    - C++ X0_SRV_AUDIT (us/c): tgt_proc=33,575 | tgt_sync=1,562 | spec_proc=211 | post_dec=18 | pre_dft=5.6 | spec_dft=2,611 | post_dft=6.5
+    - C++ X0_DRAFT_AUDIT (per step / per 4-step call): llama_process(ctx_dft)=49.7us (198us/c) | ple_prefetch=29.6us (118us/c, overlapped) | tok_sync=594.7us (2,370us/c)
+    - Unfiltered GPU idle gaps around verify <-> draft:
+        * T_verify_to_process (k_set_rows -> process k_scatter_h2d_batch) : 261.5 us (CPU blocked 1,562 us in llama_synchronize(ctx_tgt) BEFORE submitting common_speculative_process!)
+        * T_process_to_draft0 (process copyBuffer -> draft[0] start)      : 192.6 us (163.2 us + 29.4 us)
+        * B_mtp_inter_step (3 x [10.6us argmax->copyBuffer + 3.0us D2D + 35us llama_process(ctx_dft) + 11.4us k_scatter_h2d_batch]) : ~180 us/c
+        * T_draft_to_verify (draft[3] -> next verify k_scatter_h2d_batch) : 303.2 us (inside llama_process(ctx_tgt) before first GPU kernel!)
+    - Unfiltered single target MoE layer (L10, gwarm=0, SC=1):
+        * topk_moe_cuda (22.7us) -> 11.2-11.4us gap (ROCm_Host system fence!) -> mul_mat_vec_q_moe (66.8us)
+        * cold_gpu_down (29.8us) -> 10.8us gap -> k_bin_bcast (2.7us, cold_gpu add!) -> cold_tail -> moe_weighted_reduction (12.2us)
+        * Note: Eliminating cold_gpu k_bin_bcast by accumulating cold_gpu inside moe_weighted_reduction_f32 saves ~47 x (10.8+2.7) = ~0.63 ms/c on SC=1!
+
+  quad-4x32k (SC=1, dmax=2, 4 diverse coding prompts):
+    - C++ X0_SRV_AUDIT (us/c): tgt_proc=70,058 | tgt_sync=2,068 | spec_proc=278 | post_dec=36 | pre_dft=7.4 | spec_dft=1,954 | post_dft=292
+    - C++ X0_DRAFT_AUDIT: llama_process(ctx_dft)=135.0us/step | ple_prefetch=139.6us/step | tok_sync=711.1us/step
+    - Unfiltered GPU idle gaps: T_verify_to_process=431.6us, T_process_to_draft0=1,033+924+55 = 2,012us, B_mtp_inter_step=91us -> ~2.53 ms/c!
+
+  ctx-256k @ 56.4K prompt (SC=1, dmax=4):
+    - C++ X0_DRAFT_AUDIT: llama_process(ctx_dft)=120.5us/step (482us/c — 2.4x slower than short ctx due to KV mask/cell scan!)
+
+X1 GO GATE VERDICT: **FULL GO**
+  - B_intra_verify_split = 1.11 ms/c on speed-64k SC=1 (>= 1.0 ms/c gate) and 0.56 ms/c bit-exact SC=0.
+  - B_verify_to_draft_transition + B_mtp_step_loop = ~0.94-1.20 ms/c on speed-64k/ctx-256k and ~2.53 ms/c on quad-4x32k (>= 1.5 ms/c gate).
+  - Top high-ROI 100% bit-exact X1 levers:
+    1) Pipeline common_speculative_process() BEFORE llama_synchronize(ctx_tgt) when dev_rows=true (strict GPU serialization via ev_h_nextn_written, zero cross-stream AQL contention -> hides 211-432 us T_verify_to_process AND overlaps post_decode with draft-mtp::process()!).
+    2) Mapped Zero-Copy Host argmax readback + atomic release signal for ctx_dft (eliminates 10.6us D2H copyBuffer + hipStreamSynchronize wakeup on every draft step).
+    3) Trim ctx_dft & ctx_tgt per-step llama_process / KV-mask / set_inputs / k_scatter_h2d_batch host prep (~50-135 us/step on ctx_dft, ~303 us/c on ctx_tgt, ~292 us/c post_dft on quad).
+
+--------------------------------------------------------------------------------
+2. X0.2 — PER-LAYER n_warm vs cold_tail & k_cold_unique PROFILE
+--------------------------------------------------------------------------------
+A. speed-64k Per-Layer n_warm Spread (gwarm=2640: 12 layers with n_warm=56..88, 35 layers with n_warm=0, L47=341 full-warm):
+  - SC=0: gwarm==0  (35 layers): avg GPU hot_warm = 167.5 us | avg_k_cpu = 7.17 | avg CPU cold = 184.3 us
+          gwarm>=56 (12 layers): avg GPU hot_warm = 214.4 us | avg_k_cpu = 6.40 | avg CPU cold = 192.7 us
+          -> GPU hot_warm spread = +46.9 us (>= 25 us X2.1 GO GATE CLEARED BY 1.88x!)
+  - SC=1: gwarm==0  (35 layers): avg GPU hot_warm = 186.0 us | cold_gpu = 105.1 us | cold_tail = 104.9 us
+          gwarm>=56 (12 layers): avg GPU hot_warm = 229.7 us | cold_gpu = 102.0 us | cold_tail =  99.7 us
+          -> GPU hot_warm spread = +43.7 us (CONFIRMED GO!)
+  - Top slowest CPU layers on speed-64k SC=1 (global MIN=10):
+      L0 (gwarm=88): avg_k=12.17, 423.4us | L1 (gwarm=0): avg_k=14.31, 334.7us | L34 (gwarm=0): avg_k=10.28, 292.9us
+      L6 (gwarm=0): avg_k=9.91, 282.5us   | L5 (gwarm=0): avg_k=9.62, 274.2us  | L37 (gwarm=0): avg_k=8.52, 263.4us
+    -> Lowering min_experts on gwarm==0 layers (where GPU finishes 47 us earlier!) vs gwarm>=56 directly attacks L1/L34/L6/L5/L37 stalls.
+
+B. ctx-256k @ 56.4K (gwarm=1350, SC=1):
+  - avg_k_cpu = 5.93, pct_k>=14 = 2.3%, sum CPU MMID = 8.01 ms/c. Top layers: L0 (313us), L22 (285us), L34 (262us), L2 (261us), L38 (259us).
+
+C. quad-4x32k (gwarm=900, L47:341, SC=1 PCT=35 MIN=10 MAX_GPU=6, 4 diverse coding prompts):
+  - Remaining CPU cold work AFTER MAX_GPU=6: avg_k_cpu = 15.43 (total k_cold_unique ~21!), 48.7% of all 47 layers STILL have k_cpu >= 14!
+  - Total CPU MMID = 21.22 ms/c, remaining B_cold_tail = 3.29 ms/c (shared prefix) to 6.78 ms/c (Track W coding trace, >= 3.0 ms/c gate!).
+  - Top slowest CPU layers AFTER MAX_GPU=6:
+      L0:  avg_k_cpu=43.64 (96.0% >=14), 1,439.0 us CPU (vs 320 us GPU hot_warm -> >1.1 ms stall on L0 alone!)
+      L2:  avg_k_cpu=27.84 (91.3% >=14),   827.8 us CPU
+      L1:  avg_k_cpu=33.29 (92.1% >=14),   775.4 us CPU
+      L7:  avg_k_cpu=23.61 (81.7% >=14),   758.4 us CPU
+      L22: avg_k_cpu=22.95 (85.7% >=14),   728.2 us CPU
+      L38/L18/L29: avg_k_cpu=19-20 (80-83% >=14), 636-654 us CPU
+  - Peak VRAM headroom on quad-4x32k: 32,124 MiB < 32,300 MiB -> 176 MiB free (>= 32 MiB gate; 10-slot sequential PCIe 5.0 DMA scratch ring = ~21 MiB!).
+
+X2.1 GO GATE VERDICT: **FULL GO** (+46.9 us spread >= 25 us)
+X2.2 GO GATE VERDICT: **FULL GO** (48.7% layers k_cpu >= 14, 3.29-6.78 ms/c cold-tail >= 3.0 ms/c, 176 MiB VRAM free >= 32 MiB)
+
+--------------------------------------------------------------------------------
+3. X0.3 — COMPACT SPECULATIVE TREE (n = 5, 6, 7, 8) VERIFY COST vs RESCUE CEILING
+--------------------------------------------------------------------------------
+A. Measured Target Verify Wall Time on speed-64k (SC=1, coding prompts, adaptive_dmax=0, hybrid_ngram=0):
+  n_tokens | dmax | tgt_proc + tgt_sync | spec_dft | Cycle Total | Verify Delta vs n=5 | Measured t/s (mean_len)
+  ---------+------+---------------------+----------+-------------+---------------------+------------------------
+     n = 5 |   4  |   33.58 + 1.56 = 35.14 ms | 2.61 ms |  37.99 ms/c |        +0.0%        | 125.33 t/s (3.99)
+     n = 6 |   5  |   37.69 + 1.65 = 39.34 ms | 3.22 ms |  42.84 ms/c |  +11.9% (+4.20 ms)  | 120.82 t/s (4.21)
+     n = 7 |   6  |   39.50 + 1.70 = 41.20 ms | 3.82 ms |  45.32 ms/c |  +17.2% (+6.06 ms)  | 120.78 t/s (4.55)
+     n = 8 |   7  |   43.92 + 1.75 = 45.68 ms | 4.46 ms |  50.45 ms/c |  +30.0% (+10.54 ms) | 110.20 t/s (4.61)
+
+  Physics: On 125B sparse MoE (8/512 active, 341 cold on DDR5), each +1 verify token activates ~1.2 new unique
+  cold experts per layer across 47 layers (~120 MB extra DDR5/PCIe traffic -> +3.5 to +4.5 ms/c verify penalty!).
+
+B. Measured Top-2 Rescue Rate vs argmax_margin (400 verify cycles, 1,235 draft positions, 1,021 acc, 214 rej,
+   baseline mean_len = 3.553, 6 coding prompts greedy + temp=0.6):
+  Margin Bucket | All Pos |  Rej | Rej Rate | Top-2 Rescues | Rescue|Rej | Uncond Rescue/Trig
+  --------------+---------+------+----------+---------------+------------+-------------------
+  < 0.2         |      32 |   21 |   65.6%  |            11 |     52.4%  |            34.4%
+  [0.2, 0.5)    |      58 |   33 |   56.9%  |            24 |     72.7%  |            41.4%
+  [0.5, 1.0)    |      95 |   54 |   56.8%  |            27 |     50.0%  |            28.4%
+  [1.0, 1.5)    |      75 |   29 |   38.7%  |            14 |     48.3%  |            18.7%
+  >= 1.5        |     975 |   77 |    7.9%  |            36 |     46.8%  |             3.7%
+  Pos 0..3 rej  |  60, 61, 57, 36  |  Pos 0..3 top-2 rescues: 31 (51.7%), 34 (55.7%), 31 (54.4%), 16 (44.4%)
+
+C. Exact Break-Even Net Throughput Math (400 cycles = 1,421 baseline tokens in 15,196 ms = 93.51 t/s):
+  1) Margin < 0.5, 1-token top-2 leaf fork (n=5 -> 6, +4.20 ms verify on 90 triggered cycles, 0 extra draft):
+     - Token gain: +35 / 1,421 = +2.46%
+     - Time cost : (90 * 4.20) / 15,196 = +2.49%
+     - Net delta : **-0.03% (NEGATIVE!)**
+  2) Margin < 1.0, 1-token top-2 leaf fork (n=5 -> 6, +4.20 ms on 185 cycles):
+     - Token gain: +62 / 1,421 = +4.36% | Time cost: +5.11% -> **-0.71% (NEGATIVE!)**
+  3) Margin < 0.5, 2-token top-2 continuation (n=5 -> 7, +6.06 ms verify + 0.60 ms draft = +6.66 ms on 90 cycles):
+     - Optimistic upper bound (+1.75 tok/rescue = +61.25 tokens = +4.31%) vs +3.94% cost = **+0.35% ceiling**
+       (and even an unreachable +2.0 tok/rescue ceiling = +0.95%, BEFORE tree-mask/GDN-rollback/HIP-Graph overhead!).
+  4) Fixed-n=5 budget swap (replace pos 3 with top2 at pos 0 when margin[0] < 0.5, 23 cycles):
+     - Net delta : **+0.22% ceiling** (well below +2.0% gate!).
+
+X3.1 GO GATE VERDICT: **EMPIRICAL NO-GO**
+  - Maximum theoretical ceiling (+0.35% to +0.95%, -0.03% for 1-token fork) fails the mandatory
+    `(measured top-2 rescue gain) > (measured n=5->7/8 verify cost penalty) + 2% margin` gate.
+  - Cleanly skipping experimental tree-verify code per Track X zero-regression discipline; full findings
+    will also be recorded in handoff_x/results/x3_compact_tree_study.json alongside X3.2 DFlash check.
+
+--------------------------------------------------------------------------------
+4. X0 EXECUTION PLAN SUMMARY
+--------------------------------------------------------------------------------
+  - X1  (100% Bit-Exact Host-Bubble Elimination)        : GO -> Implement X1.1 + X1.2 + X1.3, verify bit-exact Gate 3 SHAs & post-X1 rocprofv3.
+  - X2.1 (Per-Layer n_warm Split-Cold Calibration)      : GO -> Implement & sweep per-layer n_warm offset across all profiles.
+  - X2.2 (quad-4x32k 16-24 MiB Sequential DMA Ring)     : GO -> Implement opt-in LLAMA_DUAL_BAND_SPLIT_COLD_DMA_SLOTS, verify VRAM/PPL/throughput.
+  - X3.1 (Margin-Gated Compact Tree n<=8)               : NO-GO (empirically disproven by sparse MoE verify cliff vs top-2 rescue ceiling).
+  - X3.2 (Pretrained DFlash Check)                      : Check local assets; skip cleanly if no new external checkpoint.
+  - X4  (6-Profile Hardened Matrix, Deploy, 4 Gates)    : Full validation, systemd smoke test, tag & push.

@@ -1,0 +1,61 @@
+=== STRATA-DISIRI POST-X1 STEADY-STATE DECODE ROCPROFV3 SUMMARY (100% BIT-EXACT HOST-BUBBLE & FUSION TRIM) ===
+Date: 2026-12-13
+Host: DISIRI — AMD Ryzen 9 9950X (16c/32t, GOMP_SPINCOUNT=5000000) + Radeon AI PRO R9700 (gfx1201, ROCm0 exclusive)
+Bit-Exact Gate 3 Check (verify_strata_disiri.sh --quick):
+  PASS: pp=1336.0/1653.0 t/s | tg=96.80/94.44 t/s (vs Track W 95.87/94.21 t/s -> +0.93/+0.23 t/s!)
+  Exact Golden SHAs: 96602c52ea0bdc2e / ed16f9891ef8a678 | zc=570 | 0 HIP-Graph failures.
+
+Verified 100% Bit-Exact X1 Optimizations Kept:
+  1. X1.2 (src/llama-kv-cells.h, src/llama-kv-cache.cpp, src/llama-memory-hybrid-idx.cpp):
+     - O(1)-maintained contiguous seq_pos_vec cache replacing O(4096) std::set RB-tree walk in
+       set_input_attn_mask_window() on every ctx_dft step (eliminates L2/L3 cache-miss storm on
+       ctx-256k and quad-4x32k).
+     - Generation-stamped reusable is_rep_gen buffer in set_input_kpool() eliminating per-step
+       64-262 KiB malloc/memset/free on every target verify pass.
+  2. X1.3 (ggml/src/ggml-cuda/{common.cuh,ggml-cuda.cu,argmax.cu}, src/llama-context.{h,cpp}):
+     - Zero-copy mapped host ARGMAX mirror + atomic release signal for single-ubatch ctx_dft steps
+       (0 MiB VRAM, 100% HIP-Graph static): eliminates 4 __amd_rocclr_copyBuffer 4B D2H dispatches/c
+       and hipStreamSynchronize driver wakeup on every draft step.
+  3. X1.4 (ggml/src/ggml-cuda/{moe-weighted-reduction.cuh,moe-weighted-reduction.cu,fusion.cu}, src/llama-graph.cpp):
+     - Multi-add moe_weighted_reduction_f32 fusion absorbing up to 3 chained disjoint F32 band adds
+       ((((hot + cold_cpu) + warm) + cold_gpu)) directly into the reduction kernel (100% bit-exact
+       since band slots are mutually disjoint with +0.0f inactive entries): eliminates 12 k_bin_bcast
+       kernels/c on SC=0 (gwarm=2640) and 59 k_bin_bcast kernels/c on SC=1 (47 cold_gpu + 12 gwarm).
+  * Reverted Experiment (Zero-Regression Discipline):
+     - X1.1 (pipelining common_speculative_process() before llama_synchronize(ctx_tgt)) triggered
+       RDNA 4 cross-queue AQL stalls on quad-4x32k (156.76 -> 150.44 t/s) and was cleanly reverted.
+
+--------------------------------------------------------------------------------
+STEADY-STATE ROCPROFV3 A/B: TRACK W (X0 BASELINE) vs POST-X1 (raw CSVs deleted)
+--------------------------------------------------------------------------------
+1. speed-64k (SC=0, dmax=4, gwarm=2640, q4_0, 30 cycles, 100% bit-exact):
+   Metric                         | Track W (X0) | Post-X1     | Delta
+   -------------------------------+--------------+-------------+-------------------
+   Dispatches / cycle             |    1,606.7   |   1,590.7   | -16.0/c (-12 warm add -4 argmax D2H)
+   B_kernel_launch_intergap       |    4.891 ms  |   4.827 ms  | -0.064 ms/c
+   B_intra_verify_split           |    0.560 ms  |   0.556 ms  | -0.004 ms/c
+   Decode t/s (under rocprof)     |    77.73 t/s |   78.21 t/s | +0.48 t/s (+0.62%)
+   Gate 3 unprofiled tg (n=3)     |  95.87/94.21 | 96.80/94.44 | +0.93/+0.23 t/s (exact SHAs)
+
+2. speed-64k (SC=1 P=35 M=10 G=5, dmax=4, gwarm=2640, q4_0, 30 cycles):
+   Metric                         | Track W (X0) | Post-X1     | Delta
+   -------------------------------+--------------+-------------+-------------------
+   Dispatches / cycle             |    1,794.7   |   1,731.7   | -63.0/c (-47 cold_gpu -12 warm -4 D2H!)
+   B_kernel_launch_intergap       |    5.183 ms  |   5.043 ms  | -0.140 ms/c
+   B_intra_verify_split           |    1.109 ms  |   0.822 ms  | -0.287 ms/c (-25.9%!)
+     - intra_to:k_bin_bcast<      |    0.267 ms  |   0.000 ms  | -0.267 ms/c (-100%!)
+   Non-cold-tail bubble (a2a*)    |    7.408 ms  |   6.985 ms  | -0.423 ms/c (-5.7%!)
+   Decode t/s (under rocprof)     |    76.68 t/s |   77.02 t/s | +0.34 t/s (+0.44%)
+   (*a2a: X0 counted 0.278 ms T_draft_to_verify inside B_cold_tail before 4B D2H removal.)
+
+3. quad-4x32k (SC=1 P=35 M=10 G=6, dmax=2, gwarm=900, q4_0, 4 concurrent slots):
+   Metric                         | Track W (X0) | Post-X1     | Delta
+   -------------------------------+--------------+-------------+-------------------
+   Dispatches / cycle             |    1,814.4   |   1,689.9   | -124.5/c
+   Non-cold-tail bubble           |    8.343 ms  |   7.319 ms  | -1.024 ms/c (-12.3%!)
+     - B_kernel_launch_intergap   |    5.325 ms  |   4.983 ms  | -0.342 ms/c
+     - B_intra_verify_split       |    1.093 ms  |   0.970 ms  | -0.123 ms/c (k_bin_bcast 0.156->0.006ms)
+     - B_mtp_step_loop + trans    |    1.925 ms  |   1.367 ms  | -0.558 ms/c (-29.0%!)
+   Decode t/s (under rocprof)     |   156.76 t/s |  160.01 t/s | +3.25 t/s (+2.07%!)
+   rocBLAS / cycle                |     0.00     |    0.00     |  0.00
+   HIP-Graph failures             |       0      |      0      |    0

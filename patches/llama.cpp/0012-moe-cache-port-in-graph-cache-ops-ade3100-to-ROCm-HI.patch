@@ -1,7 +1,7 @@
 From 8bc6a1b235259f66d87416ea15d7ce8f3dd41b5e Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 14:47:58 -0500
-Subject: [PATCH 12/66] moe-cache: port in-graph cache ops (ade3100) to ROCm
+Subject: [PATCH 12/67] moe-cache: port in-graph cache ops (ade3100) to ROCm
  HIP and wire Hybrid Dual-Band
 
 ---

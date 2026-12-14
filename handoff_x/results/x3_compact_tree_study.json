@@ -1,0 +1,143 @@
+{
+  "track": "X",
+  "phase": "X3",
+  "date": "2026-12-14",
+  "engine_base_commit": "c441768",
+  "x3_1_compact_speculative_tree": {
+    "verdict": "EMPIRICAL_NO_GO",
+    "code_kept": false,
+    "go_gate_requirement": "(measured top-2 rescue gain) > (measured n=5->7/8 verify cost penalty) + 2.0% net margin on both eval_prod_suite and d2_coding_audit, with 0.0000 target KLD, 0 HIP-Graph failures, and VRAM < 32,300 MiB",
+    "reason": "On 125B sparse MoE (8/512 active, 341 cold experts on DDR5), each +1 verify token activates ~1.2 new unique cold experts per layer across 47 layers (~120 MB extra DDR5/PCIe traffic -> +3.5 to +4.5 ms/c verify wall penalty). Even under optimistic upper-bound assumptions (0 tree-mask / GDN-rollback / HIP-Graph overhead), margin-gated top-2 branching yields -0.03% to -0.71% net for 1-token forks and at most +0.35% (+0.95% unreachable ceiling) for 2-token continuations, failing the mandatory +2.0% GO gate.",
+    "verify_wall_cost_speed64k_sc1": [
+      {
+        "n_tokens": 5,
+        "dmax": 4,
+        "tgt_proc_ms": 33.58,
+        "tgt_sync_ms": 1.56,
+        "verify_total_ms": 35.14,
+        "spec_dft_ms": 2.61,
+        "cycle_total_ms": 37.99,
+        "verify_delta_ms_vs_n5": 0.0,
+        "verify_delta_pct_vs_n5": 0.0,
+        "measured_tps": 125.33,
+        "mean_len": 3.99
+      },
+      {
+        "n_tokens": 6,
+        "dmax": 5,
+        "tgt_proc_ms": 37.69,
+        "tgt_sync_ms": 1.65,
+        "verify_total_ms": 39.34,
+        "spec_dft_ms": 3.22,
+        "cycle_total_ms": 42.84,
+        "verify_delta_ms_vs_n5": 4.2,
+        "verify_delta_pct_vs_n5": 11.95,
+        "measured_tps": 120.82,
+        "mean_len": 4.21
+      },
+      {
+        "n_tokens": 7,
+        "dmax": 6,
+        "tgt_proc_ms": 39.5,
+        "tgt_sync_ms": 1.7,
+        "verify_total_ms": 41.2,
+        "spec_dft_ms": 3.82,
+        "cycle_total_ms": 45.32,
+        "verify_delta_ms_vs_n5": 6.06,
+        "verify_delta_pct_vs_n5": 17.25,
+        "measured_tps": 120.78,
+        "mean_len": 4.55
+      },
+      {
+        "n_tokens": 8,
+        "dmax": 7,
+        "tgt_proc_ms": 43.92,
+        "tgt_sync_ms": 1.75,
+        "verify_total_ms": 45.68,
+        "spec_dft_ms": 4.46,
+        "cycle_total_ms": 50.45,
+        "verify_delta_ms_vs_n5": 10.54,
+        "verify_delta_pct_vs_n5": 29.99,
+        "measured_tps": 110.2,
+        "mean_len": 4.61
+      }
+    ],
+    "top2_rescue_audit": {
+      "cycles": 400,
+      "draft_positions": 1235,
+      "accepted": 1021,
+      "rejected": 214,
+      "baseline_tokens": 1421,
+      "baseline_mean_len": 3.553,
+      "baseline_total_ms": 15196.0,
+      "baseline_tps": 93.51,
+      "prompts": "6 coding prompts (greedy + temp=0.6)",
+      "by_margin_bucket": [
+        {"bucket": "< 0.2", "positions": 32, "rejected": 21, "rej_rate_pct": 65.6, "top2_rescues": 11, "rescue_given_rej_pct": 52.4, "uncond_rescue_pct": 34.4},
+        {"bucket": "[0.2, 0.5)", "positions": 58, "rejected": 33, "rej_rate_pct": 56.9, "top2_rescues": 24, "rescue_given_rej_pct": 72.7, "uncond_rescue_pct": 41.4},
+        {"bucket": "[0.5, 1.0)", "positions": 95, "rejected": 54, "rej_rate_pct": 56.8, "top2_rescues": 27, "rescue_given_rej_pct": 50.0, "uncond_rescue_pct": 28.4},
+        {"bucket": "[1.0, 1.5)", "positions": 75, "rejected": 29, "rej_rate_pct": 38.7, "top2_rescues": 14, "rescue_given_rej_pct": 48.3, "uncond_rescue_pct": 18.7},
+        {"bucket": ">= 1.5", "positions": 975, "rejected": 77, "rej_rate_pct": 7.9, "top2_rescues": 36, "rescue_given_rej_pct": 46.8, "uncond_rescue_pct": 3.7}
+      ],
+      "by_draft_position": [
+        {"pos": 0, "rejected": 60, "top2_rescues": 31, "rescue_given_rej_pct": 51.7},
+        {"pos": 1, "rejected": 61, "top2_rescues": 34, "rescue_given_rej_pct": 55.7},
+        {"pos": 2, "rejected": 57, "top2_rescues": 31, "rescue_given_rej_pct": 54.4},
+        {"pos": 3, "rejected": 36, "top2_rescues": 16, "rescue_given_rej_pct": 44.4}
+      ]
+    },
+    "breakeven_scenarios": [
+      {
+        "scenario": "margin < 0.5, 1-token top-2 leaf fork (n=5 -> 6)",
+        "triggered_cycles": 90,
+        "extra_ms_per_trigger": 4.2,
+        "token_gain_pct": 2.46,
+        "time_cost_pct": 2.49,
+        "net_tps_delta_pct": -0.03,
+        "passes_2pct_gate": false
+      },
+      {
+        "scenario": "margin < 1.0, 1-token top-2 leaf fork (n=5 -> 6)",
+        "triggered_cycles": 185,
+        "extra_ms_per_trigger": 4.2,
+        "token_gain_pct": 4.36,
+        "time_cost_pct": 5.11,
+        "net_tps_delta_pct": -0.71,
+        "passes_2pct_gate": false
+      },
+      {
+        "scenario": "margin < 0.5, 2-token top-2 continuation (n=5 -> 7, optimistic +1.75 tok/rescue)",
+        "triggered_cycles": 90,
+        "extra_ms_per_trigger": 6.66,
+        "token_gain_pct": 4.31,
+        "time_cost_pct": 3.94,
+        "net_tps_delta_pct": 0.35,
+        "unreachable_ceiling_2tok_pct": 0.95,
+        "passes_2pct_gate": false
+      },
+      {
+        "scenario": "fixed n=5 budget swap (replace pos 3 with top-2 at pos 0 when margin[0] < 0.5)",
+        "triggered_cycles": 23,
+        "extra_ms_per_trigger": 0.0,
+        "net_tps_delta_pct": 0.22,
+        "passes_2pct_gate": false
+      }
+    ]
+  },
+  "x3_2_pretrained_dflash_check": {
+    "status": "skipped (no external checkpoint)",
+    "mtp_dir_checked": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/",
+    "existing_assets": [
+      "dflash-Qwen3.8-Flash-Next-5L-Q8_0.gguf (Track V baseline, 338,345,056 bytes, Dec 13 04:38)",
+      "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused.gguf",
+      "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillR1.gguf",
+      "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS1.gguf",
+      "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS2.gguf",
+      "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS3.gguf",
+      "mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS4.gguf",
+      "mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
+    ],
+    "distill_s5_run": false,
+    "note": "No newly provided external pretrained DFlash checkpoint for Qwen3.8-Flash-Next was found locally. Per HANDOFF_X.md guardrail, no low-ROI DistillS5 single-layer MTP SFT was executed."
+  }
+}

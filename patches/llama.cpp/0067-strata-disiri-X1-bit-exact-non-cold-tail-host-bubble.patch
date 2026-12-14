@@ -1,0 +1,927 @@
+From 15d147497782ae715cda1644319cf7e3b8e9eaf2 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Mon, 14 Dec 2026 00:31:54 -0500
+Subject: [PATCH 67/67] strata-disiri(X1): bit-exact non-cold-tail host-bubble
+ trim (mapped argmax D2H, lazy flat seq_pos_vec, templated small-batch
+ multi-add moe_weighted_reduction fusion)
+
+---
+ ggml/src/ggml-cuda/argmax.cu                  |  53 ++++-
+ ggml/src/ggml-cuda/common.cuh                 |   5 +
+ ggml/src/ggml-cuda/fusion.cu                  |  42 ++--
+ ggml/src/ggml-cuda/ggml-cuda.cu               |  23 +++
+ ggml/src/ggml-cuda/moe-weighted-reduction.cu  |  46 ++++-
+ ggml/src/ggml-cuda/moe-weighted-reduction.cuh |   6 +-
+ src/llama-context.cpp                         | 191 ++++++++++++++++--
+ src/llama-context.h                           |  18 ++
+ src/llama-graph.cpp                           |  48 ++++-
+ src/llama-kv-cache.cpp                        |   5 +-
+ src/llama-kv-cells.h                          |  48 ++++-
+ src/llama-memory-hybrid-idx.cpp               |  22 +-
+ 12 files changed, 450 insertions(+), 57 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/argmax.cu b/ggml/src/ggml-cuda/argmax.cu
+index d5ade28..1d8f8ed 100644
+--- a/ggml/src/ggml-cuda/argmax.cu
++++ b/ggml/src/ggml-cuda/argmax.cu
+@@ -5,7 +5,12 @@
+ #include "common.cuh"
+ #include "sum.cuh"
+ 
+-static __global__ void argmax_f32(const float * __restrict__ x, int32_t * __restrict__ dst, const int64_t ncols) {
++static __global__ void argmax_f32(
++        const float * __restrict__ x,
++        int32_t * __restrict__     dst,
++        const int64_t              ncols,
++        int32_t * __restrict__     mapped_dst,
++        uint32_t * __restrict__    sig_ptr) {
+     const int64_t row = blockIdx.x;
+ 
+     float maxval = -INFINITY;
+@@ -86,10 +91,27 @@ static __global__ void argmax_f32(const float * __restrict__ x, int32_t * __rest
+ 
+     if (warp_id == 0 && lane_id == 0) {
+         dst[row] = argmax;
++#ifdef GGML_USE_HIP
++        if (mapped_dst != nullptr) {
++            mapped_dst[row] = argmax;
++            __threadfence_system();
++            if (sig_ptr != nullptr) {
++                __hip_atomic_fetch_add(sig_ptr, 1u, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
++            }
++        }
++#else
++        (void) mapped_dst;
++        (void) sig_ptr;
++#endif
+     }
+ }
+ 
+-static __global__ void argmax_margin_f32(const float * __restrict__ x, int32_t * __restrict__ dst, const int64_t ncols) {
++static __global__ void argmax_margin_f32(
++        const float * __restrict__ x,
++        int32_t * __restrict__     dst,
++        const int64_t              ncols,
++        int32_t * __restrict__     mapped_dst,
++        uint32_t * __restrict__    sig_ptr) {
+     const int64_t row = blockIdx.x;
+ 
+     float max1   = -INFINITY;
+@@ -190,8 +212,22 @@ static __global__ void argmax_margin_f32(const float * __restrict__ x, int32_t *
+ 
+     if (warp_id == 0 && lane_id == 0) {
+         const float margin = (max2 > -INFINITY) ? (max1 - max2) : INFINITY;
++        const int32_t mbits = __float_as_int(margin);
+         dst[2 * row + 0] = argmax;
+-        dst[2 * row + 1] = __float_as_int(margin);
++        dst[2 * row + 1] = mbits;
++#ifdef GGML_USE_HIP
++        if (mapped_dst != nullptr) {
++            mapped_dst[2 * row + 0] = argmax;
++            mapped_dst[2 * row + 1] = mbits;
++            __threadfence_system();
++            if (sig_ptr != nullptr) {
++                __hip_atomic_fetch_add(sig_ptr, 1u, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
++            }
++        }
++#else
++        (void) mapped_dst;
++        (void) sig_ptr;
++#endif
+     }
+ }
+ 
+@@ -216,10 +252,17 @@ void ggml_cuda_argmax(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const dim3 blocks_dim(num_threads, 1, 1);
+     const dim3 blocks_num(num_blocks, 1, 1);
+ 
++    int32_t  * mapped_dst = nullptr;
++    uint32_t * sig_ptr    = nullptr;
++    if (ctx.argmax_mapped_tensor == dst && ctx.argmax_mapped_dst != nullptr) {
++        mapped_dst = (int32_t *) ctx.argmax_mapped_dst;
++        sig_ptr    = ctx.argmax_mapped_sig;
++    }
++
+     const bool with_margin = (ggml_get_op_params_i32(dst, 0) == 1 && dst->ne[0] == 2);
+     if (with_margin) {
+-        argmax_margin_f32<<<blocks_num, blocks_dim, 0, stream>>>(src0_d, dst_d, ne00);
++        argmax_margin_f32<<<blocks_num, blocks_dim, 0, stream>>>(src0_d, dst_d, ne00, mapped_dst, sig_ptr);
+     } else {
+-        argmax_f32<<<blocks_num, blocks_dim, 0, stream>>>(src0_d, dst_d, ne00);
++        argmax_f32<<<blocks_num, blocks_dim, 0, stream>>>(src0_d, dst_d, ne00, mapped_dst, sig_ptr);
+     }
+ }
+diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
+index 7f86a42..bf850de 100644
+--- a/ggml/src/ggml-cuda/common.cuh
++++ b/ggml/src/ggml-cuda/common.cuh
+@@ -1635,6 +1635,11 @@ struct ggml_backend_cuda_context {
+     std::unordered_map<const ggml_tensor *, mapped_d2h_entry> mapped_d2h_map;
+     uint64_t mapped_d2h_gen = 0;
+ 
++    // X1.3: Dedicated zero-copy mapped host mirror for GPU ARGMAX (independent of sched mapped_d2h_map)
++    const ggml_tensor * argmax_mapped_tensor = nullptr;
++    void *              argmax_mapped_dst    = nullptr;
++    uint32_t *          argmax_mapped_sig    = nullptr;
++
+     mapped_d2h_entry lookup_mapped_d2h(const ggml_tensor * tensor) const {
+         if (mapped_d2h_map.empty() || tensor == nullptr) {
+             return {};
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index dc44723..49559b5 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -907,6 +907,8 @@ static constexpr int MOE_WEIGHTED_REDUCTION_MAX_EXPERTS = 15;
+ struct ggml_cuda_moe_weighted_reduction_match {
+     const ggml_tensor * experts      = nullptr;
+     const ggml_tensor * experts_add  = nullptr;
++    const ggml_tensor * experts_add2 = nullptr;
++    const ggml_tensor * experts_add3 = nullptr;
+     const ggml_tensor * expert_scale = nullptr;
+     const ggml_tensor * weights      = nullptr;
+     const ggml_tensor * residual_add = nullptr;
+@@ -918,23 +920,33 @@ static bool ggml_cuda_match_moe_weighted_reduction(
+         const ggml_cgraph * cgraph,
+         int node_idx,
+         ggml_cuda_moe_weighted_reduction_match & match) {
+-    const ggml_tensor * leading_add = nullptr;
++    // X1.4: Absorb up to 3 chained leading F32 ADDs (e.g. (((hot + cold_cpu) + warm) + cold_gpu))
++    // directly into moe_weighted_reduction_f32 (eliminates up to 59 k_bin_bcast kernels/cycle!).
++    const ggml_tensor * lead_adds[3] = { nullptr, nullptr, nullptr };
++    int n_lead = 0;
+     int mul_idx = node_idx;
+-    if (cgraph->nodes[node_idx]->op == GGML_OP_ADD) {
+-        const ggml_tensor * add = cgraph->nodes[node_idx];
++    while (n_lead < 3 && mul_idx < cgraph->n_nodes && cgraph->nodes[mul_idx]->op == GGML_OP_ADD) {
++        const ggml_tensor * add = cgraph->nodes[mul_idx];
+         if (add->type != GGML_TYPE_F32 || !ggml_is_contiguous(add) ||
+                 !add->src[0] || !add->src[1] ||
+                 add->src[0]->type != GGML_TYPE_F32 || add->src[1]->type != GGML_TYPE_F32 ||
+                 !ggml_is_contiguous(add->src[0]) || !ggml_is_contiguous(add->src[1]) ||
+                 !ggml_are_same_shape(add->src[0], add) || !ggml_are_same_shape(add->src[1], add)) {
+-            return false;
++            if (n_lead == 0) {
++                return false;
++            }
++            break;
+         }
+-        leading_add = add;
+-        mul_idx = node_idx + 1;
+-        if (mul_idx >= cgraph->n_nodes) {
+-            return false;
++        if (n_lead > 0 && add->src[0] != lead_adds[n_lead - 1]) {
++            break;
+         }
++        lead_adds[n_lead++] = add;
++        mul_idx++;
++    }
++    if (mul_idx >= cgraph->n_nodes) {
++        return false;
+     }
++    const ggml_tensor * leading_add = n_lead > 0 ? lead_adds[n_lead - 1] : nullptr;
+ 
+     const ggml_tensor * first = cgraph->nodes[mul_idx];
+     if (first->op != GGML_OP_MUL || first->type != GGML_TYPE_F32 || !ggml_is_contiguous(first)) {
+@@ -1004,15 +1016,15 @@ static bool ggml_cuda_match_moe_weighted_reduction(
+         return false;
+     }
+ 
+-    const int lead_off   = leading_add ? 1 : 0;
++    const int lead_off   = n_lead;
+     const int core_count = lead_off + 2 * n_expert_used + mul_count - 1;
+     if (core_count > 31 || node_idx + core_count > cgraph->n_nodes) {
+         return false;
+     }
+ 
+     std::vector<ggml_op> ops(core_count, GGML_OP_VIEW);
+-    if (leading_add) {
+-        ops[0] = GGML_OP_ADD;
++    for (int la = 0; la < n_lead; ++la) {
++        ops[la] = GGML_OP_ADD;
+     }
+     ops[lead_off] = GGML_OP_MUL;
+     if (mul_count == 2) {
+@@ -1089,8 +1101,10 @@ static bool ggml_cuda_match_moe_weighted_reduction(
+         }
+     }
+ 
+-    match.experts      = leading_add ? leading_add->src[0] : experts;
+-    match.experts_add  = leading_add ? leading_add->src[1] : nullptr;
++    match.experts      = n_lead > 0 ? lead_adds[0]->src[0] : experts;
++    match.experts_add  = n_lead > 0 ? lead_adds[0]->src[1] : nullptr;
++    match.experts_add2 = n_lead > 1 ? lead_adds[1]->src[1] : nullptr;
++    match.experts_add3 = n_lead > 2 ? lead_adds[2]->src[1] : nullptr;
+     match.expert_scale = expert_scale;
+     match.weights      = weights;
+     match.residual_add = residual_add;
+@@ -3333,7 +3347,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+                     residual_in_place ? match.residual_add : nullptr)) {
+                 ggml_cuda_op_moe_weighted_reduction(
+                     *cuda_ctx, match.experts, match.expert_scale, match.weights, match.dst,
+-                    match.experts_add, match.residual_add);
++                    match.experts_add, match.residual_add, match.experts_add2, match.experts_add3);
+                 return match.node_count - 1;
+             }
+         }
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 37e58cb..419612f 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -5009,6 +5009,26 @@ static void ggml_backend_cuda_set_mapped_d2h(
+     cuda_ctx->mapped_d2h_gen++;
+ }
+ 
++static void ggml_backend_cuda_set_argmax_d2h(
++        ggml_backend_t      backend,
++        const ggml_tensor * tensor,
++        void *              dst_ptr,
++        uint32_t *          sig_ptr) {
++    if (backend == nullptr || !ggml_backend_is_cuda(backend)) {
++        return;
++    }
++    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
++    if (cuda_ctx->argmax_mapped_tensor == tensor &&
++        cuda_ctx->argmax_mapped_dst    == dst_ptr &&
++        cuda_ctx->argmax_mapped_sig    == sig_ptr) {
++        return;
++    }
++    cuda_ctx->argmax_mapped_tensor = tensor;
++    cuda_ctx->argmax_mapped_dst    = dst_ptr;
++    cuda_ctx->argmax_mapped_sig    = sig_ptr;
++    cuda_ctx->mapped_d2h_gen++;
++}
++
+ #ifdef GGML_USE_HIP
+ static constexpr int GGML_CUDA_SCATTER_H2D_MAX = 32;
+ 
+@@ -5103,6 +5123,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
+     if (strcmp(name, "ggml_backend_cuda_set_mapped_d2h") == 0) {
+         return (void *) ggml_backend_cuda_set_mapped_d2h;
+     }
++    if (strcmp(name, "ggml_backend_cuda_set_argmax_d2h") == 0) {
++        return (void *) ggml_backend_cuda_set_argmax_d2h;
++    }
+     if (strcmp(name, "ggml_backend_cuda_scatter_h2d_batch") == 0) {
+         return (void *) ggml_backend_cuda_scatter_h2d_batch;
+     }
+diff --git a/ggml/src/ggml-cuda/moe-weighted-reduction.cu b/ggml/src/ggml-cuda/moe-weighted-reduction.cu
+index a93a2dd..f43fbe3 100644
+--- a/ggml/src/ggml-cuda/moe-weighted-reduction.cu
++++ b/ggml/src/ggml-cuda/moe-weighted-reduction.cu
+@@ -1,7 +1,10 @@
+ #include "moe-weighted-reduction.cuh"
+ 
++template <int n_add>
+ static __global__ void moe_weighted_reduction_f32(const float * __restrict__ experts,
+                                                   const float * __restrict__ experts_add,
++                                                  const float * __restrict__ experts_add2,
++                                                  const float * __restrict__ experts_add3,
+                                                   const float * __restrict__ expert_scale,
+                                                   const float * __restrict__ weights,
+                                                   const float * __restrict__ residual_add,
+@@ -17,18 +20,30 @@ static __global__ void moe_weighted_reduction_f32(const float * __restrict__ exp
+     const uint64_t first_row   = (uint64_t) token * n_expert_used;
+     const float    first_scale = expert_scale != nullptr ? expert_scale[first_row] : 1.0f;
+     float          first_val   = experts[first_row * n_embd + col];
+-    if (experts_add != nullptr) {
++    if constexpr (n_add >= 1) {
+         first_val += experts_add[first_row * n_embd + col];
+     }
++    if constexpr (n_add >= 2) {
++        first_val += experts_add2[first_row * n_embd + col];
++    }
++    if constexpr (n_add >= 3) {
++        first_val += experts_add3[first_row * n_embd + col];
++    }
+     float sum = (first_val * first_scale) * weights[first_row];
+ 
+     for (int expert = 1; expert < n_expert_used; ++expert) {
+         const uint64_t row   = first_row + expert;
+         const float    scale = expert_scale != nullptr ? expert_scale[row] : 1.0f;
+         float          val   = experts[row * n_embd + col];
+-        if (experts_add != nullptr) {
++        if constexpr (n_add >= 1) {
+             val += experts_add[row * n_embd + col];
+         }
++        if constexpr (n_add >= 2) {
++            val += experts_add2[row * n_embd + col];
++        }
++        if constexpr (n_add >= 3) {
++            val += experts_add3[row * n_embd + col];
++        }
+         sum += (val * scale) * weights[row];
+     }
+     if (residual_add != nullptr) {
+@@ -39,6 +54,8 @@ static __global__ void moe_weighted_reduction_f32(const float * __restrict__ exp
+ 
+ static void launch_moe_weighted_reduction(const float * experts,
+                                           const float * experts_add,
++                                          const float * experts_add2,
++                                          const float * experts_add3,
+                                           const float * expert_scale,
+                                           const float * weights,
+                                           const float * residual_add,
+@@ -49,8 +66,19 @@ static void launch_moe_weighted_reduction(const float * experts,
+                                           cudaStream_t  stream) {
+     constexpr int threads = 256;
+     const dim3 blocks(n_tokens, (n_embd + threads - 1) / threads, 1);
+-    moe_weighted_reduction_f32
+-        <<<blocks, threads, 0, stream>>>(experts, experts_add, expert_scale, weights, residual_add, dst, n_embd, n_expert_used);
++    if (experts_add3 != nullptr) {
++        moe_weighted_reduction_f32<3>
++            <<<blocks, threads, 0, stream>>>(experts, experts_add, experts_add2, experts_add3, expert_scale, weights, residual_add, dst, n_embd, n_expert_used);
++    } else if (experts_add2 != nullptr) {
++        moe_weighted_reduction_f32<2>
++            <<<blocks, threads, 0, stream>>>(experts, experts_add, experts_add2, nullptr, expert_scale, weights, residual_add, dst, n_embd, n_expert_used);
++    } else if (experts_add != nullptr) {
++        moe_weighted_reduction_f32<1>
++            <<<blocks, threads, 0, stream>>>(experts, experts_add, nullptr, nullptr, expert_scale, weights, residual_add, dst, n_embd, n_expert_used);
++    } else {
++        moe_weighted_reduction_f32<0>
++            <<<blocks, threads, 0, stream>>>(experts, nullptr, nullptr, nullptr, expert_scale, weights, residual_add, dst, n_embd, n_expert_used);
++    }
+ }
+ 
+ void ggml_cuda_op_moe_weighted_reduction(ggml_backend_cuda_context & ctx,
+@@ -59,17 +87,23 @@ void ggml_cuda_op_moe_weighted_reduction(ggml_backend_cuda_context & ctx,
+                                          const ggml_tensor *         weights,
+                                          ggml_tensor *               dst,
+                                          const ggml_tensor *         experts_add,
+-                                         const ggml_tensor *         residual_add) {
++                                         const ggml_tensor *         residual_add,
++                                         const ggml_tensor *         experts_add2,
++                                         const ggml_tensor *         experts_add3) {
+     GGML_ASSERT(experts->type == GGML_TYPE_F32);
+     GGML_ASSERT(weights->type == GGML_TYPE_F32);
+     GGML_ASSERT(expert_scale == nullptr || expert_scale->type == GGML_TYPE_F32);
+     GGML_ASSERT(experts_add == nullptr || experts_add->type == GGML_TYPE_F32);
++    GGML_ASSERT(experts_add2 == nullptr || experts_add2->type == GGML_TYPE_F32);
++    GGML_ASSERT(experts_add3 == nullptr || experts_add3->type == GGML_TYPE_F32);
+     GGML_ASSERT(residual_add == nullptr || residual_add->type == GGML_TYPE_F32);
+     GGML_ASSERT(dst->type == GGML_TYPE_F32);
+     GGML_ASSERT(ggml_is_contiguous(experts));
+     GGML_ASSERT(ggml_is_contiguous(weights));
+     GGML_ASSERT(expert_scale == nullptr || ggml_is_contiguous(expert_scale));
+     GGML_ASSERT(experts_add == nullptr || ggml_is_contiguous(experts_add));
++    GGML_ASSERT(experts_add2 == nullptr || ggml_is_contiguous(experts_add2));
++    GGML_ASSERT(experts_add3 == nullptr || ggml_is_contiguous(experts_add3));
+     GGML_ASSERT(residual_add == nullptr || ggml_is_contiguous(residual_add));
+     GGML_ASSERT(ggml_is_contiguous(dst));
+ 
+@@ -80,6 +114,8 @@ void ggml_cuda_op_moe_weighted_reduction(ggml_backend_cuda_context & ctx,
+ 
+     launch_moe_weighted_reduction((const float *) experts->data,
+                                   experts_add ? (const float *) experts_add->data : nullptr,
++                                  experts_add2 ? (const float *) experts_add2->data : nullptr,
++                                  experts_add3 ? (const float *) experts_add3->data : nullptr,
+                                   expert_scale ? (const float *) expert_scale->data : nullptr,
+                                   (const float *) weights->data,
+                                   residual_add ? (const float *) residual_add->data : nullptr,
+diff --git a/ggml/src/ggml-cuda/moe-weighted-reduction.cuh b/ggml/src/ggml-cuda/moe-weighted-reduction.cuh
+index 7e03dea..c23d438 100644
+--- a/ggml/src/ggml-cuda/moe-weighted-reduction.cuh
++++ b/ggml/src/ggml-cuda/moe-weighted-reduction.cuh
+@@ -5,5 +5,7 @@ void ggml_cuda_op_moe_weighted_reduction(ggml_backend_cuda_context & ctx,
+                                          const ggml_tensor *         expert_scale,
+                                          const ggml_tensor *         weights,
+                                          ggml_tensor *               dst,
+-                                         const ggml_tensor *         experts_add = nullptr,
+-                                         const ggml_tensor *         residual_add = nullptr);
++                                         const ggml_tensor *         experts_add  = nullptr,
++                                         const ggml_tensor *         residual_add = nullptr,
++                                         const ggml_tensor *         experts_add2 = nullptr,
++                                         const ggml_tensor *         experts_add3 = nullptr);
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 7447227..b41a705 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1563,6 +1563,13 @@ void llama_context::synchronize() {
+         ggml_backend_sched_synchronize(active_sched);
+     }
+ 
++    if (pending_mtp_argmax_mapped > 0) {
++        wait_mtp_argmax_mapped();
++    }
++    if (mtp_argmax_host_sig != nullptr) {
++        mtp_argmax_sig_expected = __atomic_load_n(mtp_argmax_host_sig, __ATOMIC_ACQUIRE);
++    }
++
+     if (pending_mtp_argmax_pairs > 0) {
+         if (mtp_argmax_margins.size() < (size_t) pending_mtp_argmax_pairs) {
+             mtp_argmax_margins.resize((size_t) pending_mtp_argmax_pairs, INFINITY);
+@@ -1967,6 +1974,102 @@ float llama_context::get_mtp_argmax_margin_ith(int32_t idx) {
+     }
+ }
+ 
++bool llama_context::ensure_mtp_argmax_mapped(ggml_backend_t backend) {
++    if (backend == nullptr) {
++        return false;
++    }
++    if (mtp_argmax_mapped_inited) {
++        return mtp_argmax_mapped_backend == backend && mtp_argmax_dev_data != nullptr && mtp_argmax_dev_sig != nullptr;
++    }
++    mtp_argmax_mapped_inited = true;
++
++    ggml_backend_dev_t dev = ggml_backend_get_device(backend);
++    ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++    if (!dev || !reg) {
++        return false;
++    }
++    using mapped_ptr_fn_t = void * (*)(void *);
++    auto mapped_ptr_fn = (mapped_ptr_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_mapped_host_ptr");
++    auto set_argmax_fn = ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_set_argmax_d2h");
++    if (!mapped_ptr_fn || !set_argmax_fn) {
++        return false;
++    }
++    ggml_backend_buffer_type_t host_buft = ggml_backend_dev_host_buffer_type(dev);
++    if (!host_buft) {
++        return false;
++    }
++    buf_mtp_argmax_mapped.reset(ggml_backend_buft_alloc_buffer(host_buft, 1024));
++    if (!buf_mtp_argmax_mapped) {
++        return false;
++    }
++    uint8_t * base = (uint8_t *) ggml_backend_buffer_get_base(buf_mtp_argmax_mapped.get());
++    std::memset(base, 0, 1024);
++    void * dev_data = mapped_ptr_fn(base);
++    void * dev_sig  = mapped_ptr_fn(base + 512);
++    if (!dev_data || !dev_sig) {
++        buf_mtp_argmax_mapped.reset();
++        return false;
++    }
++    mtp_argmax_mapped_backend = backend;
++    mtp_argmax_host_data      = (int32_t *) base;
++    mtp_argmax_host_sig       = (uint32_t *) (base + 512);
++    mtp_argmax_dev_data       = dev_data;
++    mtp_argmax_dev_sig        = (uint32_t *) dev_sig;
++    mtp_argmax_sig_expected   = 0;
++    return true;
++}
++
++void llama_context::wait_mtp_argmax_mapped() {
++    if (pending_mtp_argmax_mapped <= 0) {
++        return;
++    }
++    while ((int32_t) (__atomic_load_n(mtp_argmax_host_sig, __ATOMIC_ACQUIRE) - mtp_argmax_sig_expected) < 0) {
++#if defined(__x86_64__) || defined(_M_X64)
++        __builtin_ia32_pause();
++#endif
++    }
++    const int32_t n = pending_mtp_argmax_mapped;
++    if (pending_mtp_argmax_mapped_is_pair) {
++        if (mtp_argmax_margins.size() < (size_t) n) {
++            mtp_argmax_margins.resize((size_t) n, INFINITY);
++        }
++        for (int32_t r = 0; r < n; ++r) {
++            const int32_t id          = mtp_argmax_host_data[(size_t) r * 2 + 0];
++            const int32_t margin_bits = mtp_argmax_host_data[(size_t) r * 2 + 1];
++            float margin = INFINITY;
++            std::memcpy(&margin, &margin_bits, sizeof(margin));
++            if (sampling.sampled.has_data() && (size_t) r < sampling.sampled.size) {
++                sampling.sampled.data[r] = id;
++            }
++            mtp_argmax_margins[r] = margin;
++        }
++    } else {
++        for (int32_t r = 0; r < n; ++r) {
++            if (sampling.sampled.has_data() && (size_t) r < sampling.sampled.size) {
++                sampling.sampled.data[r] = mtp_argmax_host_data[r];
++            }
++        }
++    }
++    pending_mtp_argmax_mapped         = 0;
++    pending_mtp_argmax_mapped_is_pair = false;
++    mtp_argmax_mapped_synced          = true;
++
++    if (pending_shortlist_head > 0 && shortlist_raw_logits.empty()) {
++        const int64_t head       = pending_shortlist_head;
++        const int64_t tail_start = pending_shortlist_tail_start;
++        for (int32_t r = 0; r < pending_shortlist_outputs; ++r) {
++            if (sampling.sampled.has_data() && (size_t) r < sampling.sampled.size && sampling.sampled.data[r] != LLAMA_TOKEN_NULL) {
++                const llama_token t = sampling.sampled.data[r];
++                sampling.sampled.data[r] = (t >= head) ? (llama_token) (tail_start + (t - head)) : t;
++            }
++        }
++        pending_shortlist_head       = 0;
++        pending_shortlist_tail_start = 0;
++        pending_shortlist_n_short    = 0;
++        pending_shortlist_outputs    = 0;
++    }
++}
++
+ float * llama_context::get_sampled_probs_ith(int32_t idx) {
+     output_reorder();
+ 
+@@ -2760,6 +2863,34 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+         }
+     }
+ 
++    // X1.3: Wire zero-copy mapped host argmax mirror before graph_compute for single-ubatch MTP draft steps
++    cur_ubatch_argmax_mapped = false;
++    if (res->t_mtp_argmax != nullptr) {
++        const bool want_mapped = n_outputs > 0 && n_outputs <= 64 &&
++            sampling.sampled.has_data() && ubatch.n_tokens == balloc->get_n_tokens();
++        if (want_mapped) {
++            ggml_backend_t backend_am = ggml_backend_sched_get_tensor_backend(active_sched, res->t_mtp_argmax);
++            if (ensure_mtp_argmax_mapped(backend_am)) {
++                ggml_backend_dev_t dev = ggml_backend_get_device(backend_am);
++                ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++                using set_argmax_fn_t = void (*)(ggml_backend_t, const ggml_tensor *, void *, uint32_t *);
++                auto set_argmax_fn = reg ? (set_argmax_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_set_argmax_d2h") : nullptr;
++                if (set_argmax_fn) {
++                    set_argmax_fn(backend_am, res->t_mtp_argmax, mtp_argmax_dev_data, mtp_argmax_dev_sig);
++                    cur_ubatch_argmax_mapped = true;
++                }
++            }
++        } else if (mtp_argmax_mapped_backend != nullptr) {
++            ggml_backend_dev_t dev = ggml_backend_get_device(mtp_argmax_mapped_backend);
++            ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++            using set_argmax_fn_t = void (*)(ggml_backend_t, const ggml_tensor *, void *, uint32_t *);
++            auto set_argmax_fn = reg ? (set_argmax_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_set_argmax_d2h") : nullptr;
++            if (set_argmax_fn) {
++                set_argmax_fn(mtp_argmax_mapped_backend, nullptr, nullptr, nullptr);
++            }
++        }
++    }
++
+     const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
+@@ -2821,6 +2952,14 @@ int llama_context::encode(const llama_batch_ext & batch_inp) {
+ 
+     // TODO: this clear of the buffer can easily be forgotten - need something better
+     // sync first so any in-flight async copies into embd_seq complete before it is freed
++    if (pending_mtp_argmax_mapped > 0) {
++        wait_mtp_argmax_mapped();
++    }
++    if (mtp_argmax_host_sig != nullptr) {
++        mtp_argmax_sig_expected = __atomic_load_n(mtp_argmax_host_sig, __ATOMIC_ACQUIRE);
++    }
++    mtp_argmax_mapped_synced = false;
++
+     if (!embd_seq.empty() || !embd_span.empty()) {
+         synchronize();
+     }
+@@ -3147,6 +3286,14 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+ 
+     // TODO: this clear of the buffer can easily be forgotten - need something better
+     // sync first so any in-flight async copies into embd_seq complete before it is freed
++    if (pending_mtp_argmax_mapped > 0) {
++        wait_mtp_argmax_mapped();
++    }
++    if (mtp_argmax_host_sig != nullptr) {
++        mtp_argmax_sig_expected = __atomic_load_n(mtp_argmax_host_sig, __ATOMIC_ACQUIRE);
++    }
++    mtp_argmax_mapped_synced = false;
++
+     if (!embd_seq.empty() || !embd_span.empty()) {
+         synchronize();
+     }
+@@ -3344,21 +3491,27 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+ 
+         // extract logits (or fast 4-byte/8-byte per row GPU argmax for MTP draft or pure-greedy target decode)
+         if (res->t_mtp_argmax && sampling.sampled.has_data() && n_outputs > 0) {
+-            ggml_backend_t backend_am = ggml_backend_sched_get_tensor_backend(cur_sched, res->t_mtp_argmax);
+-            GGML_ASSERT(backend_am != nullptr);
+             GGML_ASSERT((size_t) (n_outputs_prev + n_outputs) <= sampling.sampled.size);
+-            if (res->t_mtp_argmax->ne[0] == 2 && res->t_mtp_argmax->op_params[0] == 1) {
+-                if (mtp_argmax_pairs.size() < (size_t) n_outputs_all * 2) {
+-                    mtp_argmax_pairs.resize((size_t) n_outputs_all * 2, 0);
+-                }
+-                ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
+-                        mtp_argmax_pairs.data() + (size_t) n_outputs_prev * 2,
+-                        0, (size_t) n_outputs * 2 * sizeof(int32_t));
+-                pending_mtp_argmax_pairs = n_outputs_all;
++            if (cur_ubatch_argmax_mapped && n_outputs_prev == 0 && n_outputs == n_outputs_all) {
++                mtp_argmax_sig_expected          += (uint32_t) n_outputs;
++                pending_mtp_argmax_mapped         = n_outputs;
++                pending_mtp_argmax_mapped_is_pair = (res->t_mtp_argmax->ne[0] == 2 && res->t_mtp_argmax->op_params[0] == 1);
+             } else {
+-                ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
+-                        sampling.sampled.data + n_outputs_prev,
+-                        0, (size_t) n_outputs * sizeof(llama_token));
++                ggml_backend_t backend_am = ggml_backend_sched_get_tensor_backend(cur_sched, res->t_mtp_argmax);
++                GGML_ASSERT(backend_am != nullptr);
++                if (res->t_mtp_argmax->ne[0] == 2 && res->t_mtp_argmax->op_params[0] == 1) {
++                    if (mtp_argmax_pairs.size() < (size_t) n_outputs_all * 2) {
++                        mtp_argmax_pairs.resize((size_t) n_outputs_all * 2, 0);
++                    }
++                    ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
++                            mtp_argmax_pairs.data() + (size_t) n_outputs_prev * 2,
++                            0, (size_t) n_outputs * 2 * sizeof(int32_t));
++                    pending_mtp_argmax_pairs = n_outputs_all;
++                } else {
++                    ggml_backend_tensor_get_async(backend_am, res->t_mtp_argmax,
++                            sampling.sampled.data + n_outputs_prev,
++                            0, (size_t) n_outputs * sizeof(llama_token));
++                }
+             }
+         } else if (res->t_tgt_argmax && cparams.tgt_gpu_argmax_only && !has_samplers && sampling.sampled.has_data() && n_outputs > 0) {
+             ggml_backend_t backend_am = ggml_backend_sched_get_tensor_backend(cur_sched, res->t_tgt_argmax);
+@@ -5901,13 +6054,21 @@ bool llama_set_sampler(llama_context * ctx, llama_seq_id seq_id, llama_sampler *
+ }
+ 
+ llama_token llama_get_sampled_token_ith(llama_context * ctx, int32_t i) {
+-    ctx->synchronize();
++    if (ctx->has_pending_mtp_argmax_mapped()) {
++        ctx->wait_mtp_argmax_mapped();
++    } else if (!ctx->is_mtp_argmax_mapped_synced()) {
++        ctx->synchronize();
++    }
+ 
+     return ctx->get_sampled_token_ith(i);
+ }
+ 
+ float llama_get_mtp_argmax_margin_ith(llama_context * ctx, int32_t i) {
+-    ctx->synchronize();
++    if (ctx->has_pending_mtp_argmax_mapped()) {
++        ctx->wait_mtp_argmax_mapped();
++    } else if (!ctx->is_mtp_argmax_mapped_synced()) {
++        ctx->synchronize();
++    }
+ 
+     return ctx->get_mtp_argmax_margin_ith(i);
+ }
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 5ff9863..158ec6e 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -100,6 +100,9 @@ struct llama_context {
+     llama_token * get_sampled_tokens() const;
+     llama_token   get_sampled_token_ith(int32_t idx);
+     float         get_mtp_argmax_margin_ith(int32_t idx);
++    bool          has_pending_mtp_argmax_mapped() const { return pending_mtp_argmax_mapped > 0; }
++    bool          is_mtp_argmax_mapped_synced()   const { return mtp_argmax_mapped_synced; }
++    void          wait_mtp_argmax_mapped();
+ 
+     float * get_sampled_logits_ith(int32_t idx);
+     size_t  get_sampled_logits_count(int32_t idx);
+@@ -506,6 +509,21 @@ private:
+     std::vector<int32_t> mtp_argmax_pairs;
+     std::vector<float>   mtp_argmax_margins;
+ 
++    // X1.3: Zero-copy mapped host mirror + atomic release signal for GPU ARGMAX (ctx_dft fast readback)
++    ggml_backend_buffer_ptr buf_mtp_argmax_mapped;
++    ggml_backend_t          mtp_argmax_mapped_backend = nullptr;
++    int32_t *               mtp_argmax_host_data      = nullptr;
++    uint32_t *              mtp_argmax_host_sig       = nullptr;
++    void *                  mtp_argmax_dev_data       = nullptr;
++    uint32_t *              mtp_argmax_dev_sig        = nullptr;
++    uint32_t                mtp_argmax_sig_expected   = 0;
++    int32_t                 pending_mtp_argmax_mapped = 0;
++    bool                    pending_mtp_argmax_mapped_is_pair = false;
++    bool                    cur_ubatch_argmax_mapped  = false;
++    bool                    mtp_argmax_mapped_synced  = false;
++    bool                    mtp_argmax_mapped_inited  = false;
++    bool                    ensure_mtp_argmax_mapped(ggml_backend_t backend);
++
+     // host buffer for the model output (logits and embeddings)
+     ggml_backend_buffer_ptr buf_output;
+ 
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index f5af243..88a3713 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2962,10 +2962,18 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+             ggml_tensor * hot_out = build_experts_with(up_exps, gate_exps, down_exps, gate_up_exps, cur, selected_experts, hot_ids, false);
+             ggml_build_forward_expand(gf, hot_out);
+ 
++            const bool defer_band_adds = (n_tokens <= 8);
++
++            ggml_tensor * warm_out = nullptr;
+             if (use_static_warm) {
+-                ggml_tensor * warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
+-                hot_out = ggml_add(ctx0, hot_out, warm_out);
+-                ggml_build_forward_expand(gf, hot_out);
++                warm_out = build_experts_with(layer.ffn_up_exps_warm, layer.ffn_gate_exps_warm, layer.ffn_down_exps_warm, layer.ffn_gate_up_exps_warm, cur, selected_experts, warm_ids, false);
++                if (defer_band_adds) {
++                    ggml_build_forward_expand(gf, warm_out);
++                } else {
++                    hot_out = ggml_add(ctx0, hot_out, warm_out);
++                    ggml_build_forward_expand(gf, hot_out);
++                    warm_out = nullptr;
++                }
+             }
+ 
+             // During decode (small ubatch where cold_out runs on CPU), schedule independent GPU work
+@@ -2976,15 +2984,23 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+ 
+             // W1.1: GPU zero-copy ROCm_Host cold experts run right after hot+warm+shexp in the SAME GPU split,
+             // overlapping with CPU executing the remaining disjoint cold_cpu_ids!
++            ggml_tensor * cold_gpu_out = nullptr;
+             if (cold_gpu_ids != nullptr && split_cold_gpu != nullptr) {
+-                ggml_tensor * cold_gpu_out = build_experts_with(
++                cold_gpu_out = build_experts_with(
+                     layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold,
+                     cur, selected_experts, cold_gpu_ids, false, split_cold_gpu);
+-                hot_out = ggml_add(ctx0, hot_out, cold_gpu_out);
+-                ggml_backend_sched_set_tensor_backend(sched, hot_out, split_cold_gpu);
+-                ggml_build_forward_expand(gf, hot_out);
++                if (defer_band_adds) {
++                    ggml_build_forward_expand(gf, cold_gpu_out);
++                } else {
++                    hot_out = ggml_add(ctx0, hot_out, cold_gpu_out);
++                    ggml_build_forward_expand(gf, hot_out);
++                    cold_gpu_out = nullptr;
++                }
+             }
+ 
++            // X1.4: Defer disjoint band additions right before moe_weighted_reduction so all 1-3 F32 ADDs
++            // land consecutively in the post-CPU GPU split and fuse into a single moe_weighted_reduction_f32
++            // kernel (100% bit-exact since hot/warm/cold_gpu/cold_cpu slots are strictly mutually disjoint!).
+             if (cold_ids != nullptr) {
+                 ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cold_ids, false);
+                 if (hot_tail_ids != nullptr) {
+@@ -2993,13 +3009,31 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                     cb(cold_out, "ffn_moe_dual_band_cpu_merged", il);
+                 }
+                 experts = ggml_add(ctx0, hot_out, cold_out);
++                if (warm_out != nullptr) {
++                    experts = ggml_add(ctx0, experts, warm_out);
++                }
++                if (cold_gpu_out != nullptr) {
++                    experts = ggml_add(ctx0, experts, cold_gpu_out);
++                }
+                 cb(experts, "ffn_moe_dual_band_merged", il);
+             } else if (hot_tail_ids != nullptr) {
+                 ggml_tensor * hot_tail_out = build_experts_with(layer.ffn_up_exps_hot_tail, layer.ffn_gate_exps_hot_tail, layer.ffn_down_exps_hot_tail, layer.ffn_gate_up_exps_hot_tail, cur, selected_experts, hot_tail_ids, false);
+                 experts = ggml_add(ctx0, hot_out, hot_tail_out);
++                if (warm_out != nullptr) {
++                    experts = ggml_add(ctx0, experts, warm_out);
++                }
++                if (cold_gpu_out != nullptr) {
++                    experts = ggml_add(ctx0, experts, cold_gpu_out);
++                }
+                 cb(experts, "ffn_moe_dual_band_merged", il);
+             } else {
+                 experts = hot_out;
++                if (warm_out != nullptr) {
++                    experts = ggml_add(ctx0, experts, warm_out);
++                }
++                if (cold_gpu_out != nullptr) {
++                    experts = ggml_add(ctx0, experts, cold_gpu_out);
++                }
+                 cb(experts, "ffn_moe_dual_band_full_gpu", il);
+             }
+         }
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 5fc7bbf..f59ea69 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -2021,7 +2021,7 @@ void llama_kv_cache::set_input_attn_mask_window(
+         const llama_seq_id seq_id = ubatch->seq_id[s][0];
+         const uint32_t     strm   = (n_stream == 1) ? 0 : seq_to_stream[seq_id];
+         const auto & cells = v_cells[strm];
+-        const auto & sp = cells.seq_pos_get(seq_id);
++        const auto & sp = cells.seq_pos_vec_get(seq_id);
+ 
+         int32_t     * r_dst = rows_out + s * n_rows;
+         ggml_fp16_t * m_dst = mask_out + s * n_rows;
+@@ -2038,7 +2038,8 @@ void llama_kv_cache::set_input_attn_mask_window(
+             }
+         }
+ 
+-        for (auto it = sp.lower_bound({ p_recent, 0 }); it != sp.end() && it->first <= pos_q && count < n_rows; ++it) {
++        const std::pair<llama_pos, uint32_t> key_recent{ p_recent, 0u };
++        for (auto it = std::lower_bound(sp.begin(), sp.end(), key_recent); it != sp.end() && it->first <= pos_q && count < n_rows; ++it) {
+             r_dst[count] = (int32_t) it->second;
+             m_dst[count] = f_zero;
+             ++count;
+diff --git a/src/llama-kv-cells.h b/src/llama-kv-cells.h
+index 1187cc7..bcb8532 100644
+--- a/src/llama-kv-cells.h
++++ b/src/llama-kv-cells.h
+@@ -91,6 +91,9 @@ public:
+ 
+         for (uint32_t s = 0; s < LLAMA_MAX_SEQ; ++s) {
+             seq_pos[s].clear();
++            seq_pos_vec[s].clear();
++            seq_pos_vec_dirty[s] = false;
++            seq_pos_vec_active[s] = false;
+             std::fill(seq_bits[s].begin(), seq_bits[s].end(), 0);
+         }
+     }
+@@ -392,6 +395,26 @@ public:
+         return seq_pos[seq_id];
+     }
+ 
++    // X1.2: contiguous cached view of seq_pos[seq_id] for cache-friendly window scans (100% identical order).
++    // Opt-in per sequence on first read so long-context target KV caches never pay vector maintenance overhead.
++    const std::vector<std::pair<llama_pos, uint32_t>> & seq_pos_vec_get(llama_seq_id seq_id) const {
++        assert(seq_id >= 0);
++        assert(seq_id < LLAMA_MAX_SEQ);
++
++        if (!seq_pos_vec_active[seq_id] || seq_pos_vec_dirty[seq_id]) {
++            const auto & sp = seq_pos[seq_id];
++            auto & v = seq_pos_vec[seq_id];
++            v.clear();
++            v.reserve(sp.size());
++            for (const auto & kv : sp) {
++                v.push_back(kv);
++            }
++            seq_pos_vec_active[seq_id] = true;
++            seq_pos_vec_dirty[seq_id] = false;
++        }
++        return seq_pos_vec[seq_id];
++    }
++
+     // the token of the cell of sequence seq_id at the largest position <= p
+     // when several cells share that position, the one with the highest index wins
+     // return LLAMA_TOKEN_NULL if the sequence has no cell at or before p
+@@ -653,6 +676,9 @@ private:
+     //  - some vision models have input embeddings with repeating positions
+     //
+     std::set<std::pair<llama_pos, uint32_t>> seq_pos[LLAMA_MAX_SEQ];
++    mutable std::vector<std::pair<llama_pos, uint32_t>> seq_pos_vec[LLAMA_MAX_SEQ];
++    mutable bool seq_pos_vec_dirty[LLAMA_MAX_SEQ] = {};
++    mutable bool seq_pos_vec_active[LLAMA_MAX_SEQ] = {};
+ 
+     // bit i of seq_bits[s] is set if cell i carries sequence s (the transpose of `seq`), used to build the cell lists
+     // allocated on the first cell of the sequence, so the copies made by cp() never allocate it
+@@ -661,15 +687,33 @@ private:
+     // helper functions for updating `seq_pos` and `seq_bits`, once cell at a time:
+ 
+     void seq_pos_dec(llama_seq_id s, uint32_t i) {
+-        const auto n = seq_pos[s].erase({ pos[i], i });
++        const std::pair<llama_pos, uint32_t> key{ pos[i], i };
++        const auto n = seq_pos[s].erase(key);
+         assert(n == 1);
+         GGML_UNUSED(n);
+ 
++        if (seq_pos_vec_active[s] && !seq_pos_vec_dirty[s]) {
++            if (!seq_pos_vec[s].empty() && seq_pos_vec[s].back() == key) {
++                seq_pos_vec[s].pop_back();
++            } else {
++                seq_pos_vec_dirty[s] = true;
++            }
++        }
++
+         seq_bits[s][i/64] &= ~(1ull << (i%64));
+     }
+ 
+     void seq_pos_inc(llama_seq_id s, uint32_t i) {
+-        seq_pos[s].insert({ pos[i], i });
++        const std::pair<llama_pos, uint32_t> key{ pos[i], i };
++        seq_pos[s].insert(key);
++
++        if (seq_pos_vec_active[s] && !seq_pos_vec_dirty[s]) {
++            if (seq_pos_vec[s].empty() || seq_pos_vec[s].back() < key) {
++                seq_pos_vec[s].push_back(key);
++            } else {
++                seq_pos_vec_dirty[s] = true;
++            }
++        }
+ 
+         if (seq_bits[s].empty()) {
+             seq_bits[s].assign((pos.size() + 63)/64, 0);
+diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
+index 3866d59..fe78ff8 100644
+--- a/src/llama-memory-hybrid-idx.cpp
++++ b/src/llama-memory-hybrid-idx.cpp
+@@ -855,9 +855,21 @@ void llama_memory_hybrid_idx_context::set_input_kpool(ggml_tensor * pool_cells,
+         std::fill(npos, npos + 4*n_new_g, 0);
+     }
+ 
+-    // the reps of all pools, the padded new entries must not write them
++    // the reps of all pools, the padded new entries must not write them (X1.2: generation-stamped, zero per-step alloc/memset)
+     const int64_t n_cells = (int64_t) kv_size*n_stream_kv;
+-    std::vector<uint8_t> is_rep(n_new_g > n_new ? n_cells : 0, 0);
++    const bool need_is_rep = (n_new_g > n_new);
++    static thread_local std::vector<uint32_t> is_rep_gen;
++    static thread_local uint32_t is_rep_cur = 0;
++    if (need_is_rep) {
++        if ((int64_t) is_rep_gen.size() < n_cells) {
++            is_rep_gen.assign((size_t) n_cells, 0);
++            is_rep_cur = 0;
++        }
++        if (++is_rep_cur == 0) {
++            std::fill(is_rep_gen.begin(), is_rep_gen.end(), 0);
++            is_rep_cur = 1;
++        }
++    }
+ 
+     uint32_t i_new  = 0;
+     uint32_t ip_all = 0;
+@@ -870,8 +882,8 @@ void llama_memory_hybrid_idx_context::set_input_kpool(ggml_tensor * pool_cells,
+ 
+             // The pooled key lives in the last member's row.
+             const uint32_t rep = sq.cells[j + kpool - 1].second;
+-            if (!is_rep.empty()) {
+-                is_rep[gcell(sq, rep)] = 1;
++            if (need_is_rep) {
++                is_rep_gen[gcell(sq, rep)] = is_rep_cur;
+             }
+ 
+             if (st.is_new[ip_all] == st.generation) {
+@@ -915,7 +927,7 @@ void llama_memory_hybrid_idx_context::set_input_kpool(ggml_tensor * pool_cells,
+     if (n_new_g > n_new) {
+         int64_t pad_cell = 0;
+         for (uint32_t i = n_new; i < n_new_g; ++i, ++pad_cell) {
+-            while (pad_cell < n_cells && is_rep[pad_cell]) {
++            while (pad_cell < n_cells && is_rep_gen[pad_cell] == is_rep_cur) {
+                 ++pad_cell;
+             }
+             GGML_ASSERT(pad_cell < n_cells);
+-- 
+2.53.0
+
