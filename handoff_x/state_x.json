@@ -1,0 +1,100 @@
+{
+  "created_at": "2026-12-13T23:16:00-05:00",
+  "updated_at": "2026-12-13T23:16:00-05:00",
+  "track": "X",
+  "status": "ready",
+  "title": "Non-Cold-Tail Host-Bubble Elimination (X1), Per-Layer n_warm Split-Cold & Staged-DMA Multi-Slot Ring (X2), and Margin-Gated Compact Speculative Tree (X3)",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6 640 GB/s peak, 64 MiB Infinity Cache, PCIe 5.0 x16 55.26 GB/s cache_fill_multi)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s CPU read via 2x GMI3, 80.81 GB/s dual-bus IMC, 96.0 GB/s dual-channel DDR5-6000 theoretical IMC)",
+    "disk_free_gib": 73.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "0576485",
+    "project_base_tag": "track-w-dual-bus-split-cold",
+    "project_target_tag": "track-x-host-bubble-split-dma-tree",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "c441768",
+    "llama_cpp_base_tag": "strata-disiri-track-w",
+    "llama_cpp_target_tag": "strata-disiri-track-x",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 66
+  },
+  "track_w_baselines": {
+    "rocprof_speed64k_w12_bitexact": {
+      "artifact": "handoff_w/results/w1_rocprof_summary.txt",
+      "wall_ms_per_cycle": 30.53,
+      "gpu_busy_ms_per_cycle": 22.69,
+      "gpu_duty_pct": 74.3,
+      "host_bubble_ms_per_cycle": 7.84,
+      "cold_tail_gap_ms_per_cycle": 2.44,
+      "non_cold_tail_bubble_ms_per_cycle": 5.40,
+      "dispatches_per_cycle": 1605.9,
+      "rocblas_cijk_per_cycle": 0.0,
+      "mul_mat_q_per_cycle": 1.0,
+      "graph_fails": 0
+    },
+    "rocprof_quad4x32k_split_cold": {
+      "artifact": "handoff_w/results/w1_rocprof_summary.txt",
+      "wall_ms_per_cycle": 46.81,
+      "gpu_busy_ms_per_cycle": 32.90,
+      "gpu_duty_pct": 70.3,
+      "host_bubble_ms_per_cycle": 13.91,
+      "cold_tail_gap_ms_per_cycle": 6.78,
+      "non_cold_tail_bubble_ms_per_cycle": 7.13,
+      "dispatches_per_cycle": 2085.8,
+      "rocblas_cijk_per_cycle": 0.0,
+      "graph_fails": 0
+    },
+    "w3_6profile_matrix": {
+      "artifact": "handoff_w/results/w3_6profile_matrix.json",
+      "speed_64k": {"gwarm": 2640, "prod_avg_peak": [95.22, 105.63], "edit_t1": 124.23, "multiturn_t2": 140.56, "vram_mib": 32191.0, "rss_gib": 35.36},
+      "speed_64k_s1": {"gwarm": 2640, "prod_avg_peak": [95.75, 100.81], "vram_mib": 32145.9, "rss_gib": 35.25},
+      "ctx_160k": {"gwarm": 1200, "pp_145k": 1288.7, "tg_145k": 49.33, "needle_pass": true, "vram_mib": 32137.4, "rss_gib": 32.54},
+      "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [83.96, 92.75], "repo57k_tg": 97.58, "needle233k_pp_tg": [1248.5, 54.21], "vram_mib": 32149.6, "rss_gib": 33.87},
+      "dual_2x64k": {"gwarm": 1380, "comb_tps": 152.06, "wall_agg_tps": 135.18, "reuse38k_tg": 76.56, "vram_mib": 32162.7, "rss_gib": 34.12},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 184.80, "wall_agg_tps": 162.50, "reuse28k_tg": 95.80, "vram_mib": 32124.0, "rss_gib": 33.58},
+      "dual_2x128k": {"gwarm": 1350, "comb_tps": 146.36, "wall_agg_tps": 130.96, "parked98k_pp_tg": [1314.7, 83.18], "vram_mib": 32106.7, "rss_gib": 32.73}
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": {"pp_tps": [810.7, 1319.7], "tg_tps": [81.89, 88.05], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.67},
+      "gate2_control_p_n3": {"pp_tps": [864.5, 1442.4], "tg_tps": [80.92, 82.66], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.08},
+      "gate3_db33_blend50_n3": {"pp_tps": [1354.6, 1666.9], "tg_tps": [95.87, 94.21], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.29, "zc": 570}
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "x0",
+      "title": "Clean host check + fine-grained rocprofv3 attribution of 5.40/7.13 ms/c non-cold-tail host bubble, per-layer n_warm vs cold_tail profile, and n=5..8 compact tree verify roofline",
+      "status": "pending"
+    },
+    {
+      "id": "x1",
+      "title": "100% bit-exact non-cold-tail host-bubble elimination (draft-mtp step round-trips, mapped argmax/split overhead, target-to-draft transitions) + post-X1 rocprofv3",
+      "status": "pending"
+    },
+    {
+      "id": "x2",
+      "title": "Per-layer n_warm-calibrated Split-Cold offset (X2.1) + opt-in 16-24 MiB sequential PCIe 5.0 DMA scratch ring for quad-4x32k k_gpu=7..10 (X2.2) + A/B & PPL parity",
+      "status": "pending"
+    },
+    {
+      "id": "x3",
+      "title": "Margin-gated compact speculative tree (n<=8, X0.3 GO-gated) study + opportunistic pretrained DFlash check (keep only verified >=+2.0% wins, revert otherwise)",
+      "status": "pending"
+    },
+    {
+      "id": "x4",
+      "title": "Full 6-profile hardened matrix (x4_6profile_matrix.json), systemd deployment + TRACK_X_SMOKE_OK smoke test, engine tag (strata-disiri-track-x) + patch sync, all 4 verification gates, FINAL_REPORT_X.md, tag & push",
+      "status": "pending"
+    }
+  ]
+}
