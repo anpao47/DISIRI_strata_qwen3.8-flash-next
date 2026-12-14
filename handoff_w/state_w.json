@@ -1,0 +1,86 @@
+{
+  "created_at": "2026-12-13T19:26:00-05:00",
+  "updated_at": "2026-12-13T19:26:00-05:00",
+  "track": "W",
+  "status": "ready",
+  "title": "Dual-Bus DDR5 + PCIe 5.0 Split-Cold MoE Execution & Host-Wait Elimination (0.0000 Target KLD, 100% Bit-Exact Default Gate)",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6 640 GB/s peak, PCIe 5.0 x16 ~55.3 GB/s DMA)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s CPU read via 2x GMI3, 96.0 GB/s dual-channel DDR5-6000 theoretical IMC)",
+    "disk_free_gib": 73.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "b436200",
+    "project_base_tag": "track-v-engine-polish-distill-s4",
+    "project_target_tag": "track-w-dual-bus-split-cold",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "2a0f58b",
+    "llama_cpp_base_tag": "strata-disiri-track-v",
+    "llama_cpp_target_tag": "strata-disiri-track-w",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 64
+  },
+  "track_v_baselines": {
+    "rocprof_speed64k_d4_pure_decode": {
+      "artifact": "handoff_v/results/v1_rocprof_summary.txt",
+      "decode_tps": 100.40,
+      "wall_ms_per_cycle": 31.95,
+      "gpu_busy_ms_per_cycle": 23.09,
+      "gpu_duty_pct": 72.3,
+      "host_bubble_ms_per_cycle": 8.87,
+      "dispatches_per_cycle": 1601.7,
+      "rocblas_cijk_per_cycle": 0.0,
+      "mul_mat_q_per_cycle": 1.0,
+      "mtp_lm_head_us": 227.0,
+      "mtp_ffn_down_us": 20.0,
+      "mtp_ffn_gate_up_us": 31.8,
+      "ctx256k_220k_cpu_cold_wait_ms": 6.90,
+      "ctx256k_220k_attn_idx_topk_ms": 3.10
+    },
+    "v3_6profile_matrix": {
+      "artifact": "handoff_v/results/v3_6profile_matrix.json",
+      "speed_64k": {"gwarm": 2640, "prod_avg_peak": [92.69, 103.47], "edit_t1": 125.80, "multiturn_t2": 134.87, "vram_mib": 32193.7, "rss_gib": 35.34},
+      "speed_64k_s1": {"gwarm": 2640, "prod_avg_peak": [94.59, 103.12], "vram_mib": 32148.8, "rss_gib": 35.24},
+      "ctx_160k": {"gwarm": 1200, "pp_145k": 1258.9, "tg_145k": 46.80, "needle_pass": true, "vram_mib": 32139.5, "rss_gib": 32.54},
+      "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [81.17, 85.96], "repo57k_tg": 92.78, "needle233k_pp_tg": [1221.3, 50.81], "vram_mib": 32151.7, "rss_gib": 33.85},
+      "dual_2x64k": {"gwarm": 1380, "comb_tps": 145.48, "reuse38k_tg": 78.15, "vram_mib": 32163.7, "rss_gib": 34.09},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 177.66, "wall_agg_tps": 156.33, "reuse28k_tg": 94.45, "vram_mib": 32124.6, "rss_gib": 33.56},
+      "dual_2x128k": {"gwarm": 1350, "comb_tps": 147.33, "wall_agg_tps": 112.95, "parked98k_pp_tg": [1284.5, 75.78], "vram_mib": 32110.4, "rss_gib": 32.73}
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": {"tg_tps": [81.44, 90.00], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.41},
+      "gate2_control_p_n3": {"tg_tps": [81.42, 88.46], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.09},
+      "gate3_db33_blend50_n3": {"tg_tps": [96.30, 94.13], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.36, "zc": 570}
+    }
+  },
+  "ordered_tasks": [
+    {
+      "id": "w0",
+      "title": "Clean host check + standalone dual-bus DDR5+PCIe 5.0 IMC microbenchmark (CPU-only vs GPU zero-copy vs GPU DMA scratch vs simultaneous split) and live per-layer cold-wait/k_cold_unique audit",
+      "status": "pending"
+    },
+    {
+      "id": "w1",
+      "title": "Dual-bus Split-Cold engine (W1.1 ROCm0 ROCm_Host zero-copy or 16-32 MiB sequential DMA scratch + dynamic topk_moe_cuda partitioner & low-miss CPU-skip) + W1.2 bit-exact host-bubble/OpenMP/zero-work CPU fast-path trim + post-W1 rocprofv3",
+      "status": "pending"
+    },
+    {
+      "id": "w2",
+      "title": "Multi-profile live A/B (speed-64k, ctx-256k, quad-4x32k, dual-2x128k), exact KLD parity check (<= 0.0005), ADAPTIVE_WARM=1 synergy, and strict promotion gate",
+      "status": "pending"
+    },
+    {
+      "id": "w3",
+      "title": "Full 6-profile hardened matrix (w3_6profile_matrix.json), deployment + TRACK_W_SMOKE_OK smoke test, engine tag (strata-disiri-track-w) + patch sync, offline+unit+3-gate verify, FINAL_REPORT_W.md, tag & push",
+      "status": "pending"
+    }
+  ]
+}
