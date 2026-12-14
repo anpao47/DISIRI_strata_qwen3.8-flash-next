@@ -1,0 +1,162 @@
+{
+  "created_at": "2026-12-14T09:15:00-05:00",
+  "updated_at": "2026-12-14T09:15:00-05:00",
+  "track": "Z",
+  "status": "ready",
+  "title": "Unified Multi-Band GPU MoE Dispatch (Z1), Bit-Exact GDN Epilogue & QSA/Dense Fusions (Z2), and Track Y+Z VRAM Headroom Reinvestment (Z3)",
+  "host": "DISIRI",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512-VNNI/VBMI, dual-CCD 2x32 MiB L3: CCD0 0-7, CCD1 8-15)",
+    "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6 640 GB/s peak, 64 MiB Infinity Cache, PCIe 5.0 x16 55.26 GB/s cache_fill_multi)",
+    "ram_usable_gib": 59.2,
+    "ddr5_profile": "EXPO I (74.66 GB/s CPU read via 2x GMI3, 80.81 GB/s dual-bus IMC, 96.0 GB/s dual-channel DDR5-6000 theoretical IMC)",
+    "disk_free_gib": 73.0
+  },
+  "repos": {
+    "project_dir": "/home/asens/Projects/STRATA",
+    "project_branch": "main",
+    "project_remote": "git@github.com:anpao47/DISIRI_strata_qwen3.8-flash-next.git",
+    "project_base_commit": "2d37295",
+    "project_base_tag": "track-y-gdn-qsa-megafusion",
+    "project_target_tag": "track-z-multiband-moe-gdn-fusion",
+    "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
+    "llama_cpp_branch": "strata-disiri",
+    "llama_cpp_base_commit": "0ff9f9e",
+    "llama_cpp_base_tag": "strata-disiri-track-y",
+    "llama_cpp_target_tag": "strata-disiri-track-z",
+    "llama_cpp_upstream_base": "5e01c72",
+    "llama_cpp_upstream_release_tag": "b13119",
+    "base_patch_count": 70
+  },
+  "track_y_baselines": {
+    "rocprof_speed64k_sc1": {
+      "artifact": "handoff_y/results/y2_rocprof_summary.txt",
+      "decode_tps_under_rocprof": 81.4,
+      "wall_ms_per_cycle": 38.24,
+      "gpu_busy_ms_per_cycle": 26.617,
+      "gpu_duty_pct": 69.6,
+      "intergap_ms_per_cycle": 4.044,
+      "non_cold_tail_bubble_ms_per_cycle": 5.953,
+      "cold_tail_ms_per_cycle_est": 5.67,
+      "dispatches_per_cycle": 1427.7,
+      "rocblas_cijk_per_cycle": 0.0,
+      "graph_fails": 0
+    },
+    "rocprof_quad4x32k_sc1": {
+      "artifact": "handoff_y/results/y2_rocprof_summary.txt",
+      "decode_tps_under_rocprof": 163.4,
+      "intergap_ms_per_cycle": 4.602,
+      "non_cold_tail_bubble_ms_per_cycle": 6.327,
+      "dispatches_per_cycle": 1524.2,
+      "graph_fails": 0
+    },
+    "y3_6profile_matrix": {
+      "artifact": "handoff_y/results/y3_6profile_matrix.json",
+      "speed_64k": {
+        "gwarm": 2640,
+        "prod_avg_peak": [96.65, 107.85],
+        "edit_t1": 127.29,
+        "multiturn_t2": 143.08,
+        "vram_mib": 32072.3,
+        "vram_headroom_below_32300": 227.7,
+        "rss_gib": 35.37
+      },
+      "speed_64k_s1": {
+        "gwarm": 2640,
+        "prod_avg_peak": [96.88, 102.55],
+        "vram_mib": 32024.0,
+        "vram_headroom_below_32300": 276.0,
+        "rss_gib": 35.26
+      },
+      "ctx_160k": {
+        "gwarm": 1200,
+        "pp_145k": 1266.7,
+        "tg_145k": 47.07,
+        "needle_pass": true,
+        "vram_mib": 32103.0,
+        "vram_headroom_below_32300": 197.0,
+        "rss_gib": 32.55
+      },
+      "ctx_256k": {
+        "gwarm": 1350,
+        "prod_avg_peak": [85.22, 93.29],
+        "repo57k_pp_tg": [1273.3, 91.52],
+        "needle233k_pp_tg": [1257.2, 50.61],
+        "needle233k_pass": true,
+        "vram_mib": 32124.5,
+        "vram_headroom_below_32300": 175.5,
+        "rss_gib": 33.88
+      },
+      "dual_2x64k": {
+        "gwarm": 1380,
+        "comb_tps": 153.96,
+        "wall_agg_tps": 137.46,
+        "reuse38k_tg": 74.93,
+        "vram_mib": 32095.2,
+        "vram_headroom_below_32300": 204.8,
+        "rss_gib": 34.12
+      },
+      "quad_4x32k": {
+        "gwarm": 900,
+        "comb_tps": 179.17,
+        "wall_agg_tps": 157.57,
+        "reuse28k_tg": 85.38,
+        "vram_mib": 32059.2,
+        "vram_headroom_below_32300": 240.8,
+        "rss_gib": 33.59
+      },
+      "dual_2x128k": {
+        "gwarm": 1350,
+        "comb_tps": 150.59,
+        "wall_agg_tps": 134.82,
+        "parked98k_pp_tg": [1335.4, 78.27],
+        "parked98k_key_ok": true,
+        "vram_mib": 32074.6,
+        "vram_headroom_below_32300": 225.4,
+        "rss_gib": 32.73
+      }
+    },
+    "verify_3gate_golden_shas": {
+      "gate1_control_d_n3": {"pp_tps": [834.4, 1329.2], "tg_tps": [83.03, 91.55], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.72},
+      "gate2_control_p_n3": {"pp_tps": [859.5, 1441.1], "tg_tps": [80.89, 89.1], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.06},
+      "gate3_db33_blend50_n3": {"pp_tps": [1343.1, 1651.2], "tg_tps": [95.85, 94.04], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.34, "zc": 570}
+    }
+  },
+  "hard_ceilings": {
+    "peak_vram_mib_lt": 32300.0,
+    "z3_reinvest_vram_target_le": 32200.0,
+    "peak_rss_gib_le": 37.0,
+    "swap_delta_mib_eq": 0.0,
+    "hip_graph_fails_eq": 0,
+    "target_weight_kld_eq": 0.0,
+    "disk_free_gib_ge": 25.0,
+    "bit_exact_gate1_to_3_golden_shas": true
+  },
+  "ordered_tasks": [
+    {
+      "id": "z0",
+      "title": "Clean host check + post-Y rocprofv3 kernel table, MoE band fragmentation & (hot_type, cold_type) pair audit, and GDN/QSA remainder attribution (z0_post_y_kernel_and_band_audit.txt)",
+      "status": "pending"
+    },
+    {
+      "id": "z1",
+      "title": "Unified multi-band GPU MoE dispatch (hot + warm + cold_gpu single-launch glu_q8_1 & down, preserving shexp overlap and 100% bit-exactness) + post-Z1 rocprofv3 (z1_rocprof_summary.txt)",
+      "status": "pending"
+    },
+    {
+      "id": "z2",
+      "title": "Bit-exact GDN epilogue fusion (gated_delta_net_cuda + rms_norm_mul_sigmoid + q8_1) & Z0-verified QSA/dense micro-op fusions + post-Z2 rocprofv3 (z2_rocprof_summary.txt)",
+      "status": "pending"
+    },
+    {
+      "id": "z3",
+      "title": "Conservative PROF_GLOBAL_WARM_MIB reinvestment of Track Y+Z freed VRAM across all 6 profiles (<= 32,200 MiB peak, 0.0 MiB swap, 0 graph fails) -> z3_vram_reinvest_ab.json",
+      "status": "pending"
+    },
+    {
+      "id": "z4",
+      "title": "Full 6-profile hardened matrix (z4_6profile_matrix.json), systemd deployment + TRACK_Z_SMOKE_OK smoke test, engine tag (strata-disiri-track-z) + patch sync, all 4 verification gates, FINAL_REPORT_Z.md, README/state updates, hygiene, commit, tag (track-z-multiband-moe-gdn-fusion) & push",
+      "status": "pending"
+    }
+  ]
+}
