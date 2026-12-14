@@ -1,8 +1,8 @@
 {
   "created_at": "2026-12-13T09:34:00-05:00",
-  "updated_at": "2026-12-13T09:34:00-05:00",
+  "updated_at": "2026-12-13T19:18:00-05:00",
   "track": "V",
-  "status": "ready",
+  "status": "completed",
   "title": "Pure-Engine Roofline Polish (RDNA 4 Top-3 MMVQ/MMVQ_MOE + 13.17 ms/c Bubble & ADAPTIVE_WARM=1 + Long-Context Polish) & Scaled-Up Speculative Drafting (2M-Token Zero-Regression DistillS4 MTP + Cloud/Pretrained DFlash Importer)",
   "host": "DISIRI",
   "hardware": {
@@ -10,7 +10,7 @@
     "gpu": "AMD Radeon AI PRO R9700 (gfx1201, 32624 MiB GDDR6, 640 GB/s peak, PCIe 5.0 x16)",
     "ram_usable_gib": 59.2,
     "ddr5_profile": "EXPO I (74.66 GB/s read, 99.3-100% saturated by Zen 5 cold kernels)",
-    "disk_free_gib": 75.0
+    "disk_free_gib": 73.0
   },
   "repos": {
     "project_dir": "/home/asens/Projects/STRATA",
@@ -22,11 +22,13 @@
     "llama_cpp_dir": "/home/asens/Projects/STRATA/llama.cpp",
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "a455dee",
+    "llama_cpp_head_commit": "2a0f58b",
     "llama_cpp_base_tag": "strata-disiri-track-u",
     "llama_cpp_target_tag": "strata-disiri-track-v",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 62
+    "base_patch_count": 62,
+    "final_patch_count": 64
   },
   "track_u_baselines": {
     "rocprof_speed64k_d4_pure_decode": {
@@ -75,26 +77,98 @@
       "gate3_db33_blend50_n3": {"tg_tps": [95.77, 92.32], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "zc": 570}
     }
   },
+  "track_v_results": {
+    "v1_1_commit": "83522ad",
+    "v2_2_commit": "2a0f58b",
+    "post_v1_rocprof": {
+      "artifact": "handoff_v/results/v1_rocprof_summary.txt",
+      "decode_tps_v0_vs_v1": [98.61, 100.40],
+      "wall_ms_per_cycle_v0_vs_v1": [32.44, 31.95],
+      "gpu_busy_ms_per_cycle_v0_vs_v1": [23.79, 23.09],
+      "dispatches_per_cycle": 1601.7,
+      "rocblas_cijk_per_cycle": 0.0,
+      "mul_mat_q_per_cycle": 1.0,
+      "mtp_lm_head_us_v0_vs_v1": [328.8, 227.0],
+      "mtp_ffn_down_us_v0_vs_v1": [56.1, 20.0],
+      "mtp_ffn_gate_up_us_v0_vs_v1": [36.5, 31.8],
+      "draft_mtp_dur_ms_v0_vs_v1": [880.3, 702.0],
+      "graph_fails": 0
+    },
+    "v1_2_adaptive_warm": {
+      "artifact": "handoff_v/results/v1_2_ab_results.json",
+      "coding_20turn_avg5_20_tps": [90.79, 93.59],
+      "coding_20turn_max_rebalance_ms": 7.36,
+      "repo57k_4turn_avg2_4_tps": [72.11, 77.37],
+      "repo57k_4turn_max_rebalance_ms": 1.90,
+      "kept_opt_in": true
+    },
+    "v2_1_distill_s4": {
+      "train_artifact": "handoff_v/results/v2_1_distill_s4_train.json",
+      "ab_artifact": "handoff_v/results/v2_1_distill_s4_ab.json",
+      "model_path": "/home/asens/Models/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS4.gguf",
+      "model_mib": 1457.48,
+      "corpus_rollouts": 1903,
+      "corpus_total_tokens": 2196799,
+      "quantized_val_gmean_d6_step0_vs_s4": [4.1333, 4.4935],
+      "quantized_val_gmean_d6_16384": 4.4973,
+      "live_ab_prod_avg_tps": [92.63, 92.48],
+      "live_ab_raw_greedy_tps_ml": [[103.76, 5.074], [102.47, 5.054]],
+      "live_ab_raw_t06_tps_ml": [[100.73, 4.526], [103.54, 4.798]],
+      "live_ab_repo53k_tps_ml": [[91.96, 5.818], [93.50, 5.818]],
+      "net_4suite_avg_pct": 0.77,
+      "promoted_to_default": false,
+      "opt_in_flag": "MTP_DISTILL=s4"
+    },
+    "v2_2_dflash": {
+      "importer": "tools/export_dflash_gguf.py",
+      "ab_artifact": "handoff_v/results/v2_2_dflash_hybrid_ngram.json",
+      "code_edit_hngram0_vs_1_tps": [27.35, 127.51],
+      "code_edit_hngram0_vs_1_ml": [1.293, 8.258],
+      "graph_fails": 0
+    },
+    "v3_6profile_matrix": {
+      "artifact": "handoff_v/results/v3_6profile_matrix.json",
+      "speed_64k": {"gwarm": 2640, "prod_avg_peak": [92.69, 103.47], "edit_t1": 125.80, "multiturn_t2": 134.87, "vram_mib": 32193.7, "rss_gib": 35.34, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "speed_64k_s1": {"gwarm": 2640, "prod_avg_peak": [94.59, 103.12], "vram_mib": 32148.8, "rss_gib": 35.24, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "ctx_160k": {"gwarm": 1200, "pp_145k": 1258.9, "tg_145k": 46.80, "needle_pass": true, "vram_mib": 32139.5, "rss_gib": 32.54, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [81.17, 85.96], "repo57k_tg": 92.78, "needle233k_pp_tg": [1221.3, 50.81], "vram_mib": 32151.7, "rss_gib": 33.85, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "dual_2x64k": {"gwarm": 1380, "comb_tps": 145.48, "reuse38k_tg": 78.15, "vram_mib": 32163.7, "rss_gib": 34.09, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 177.66, "wall_agg_tps": 156.33, "reuse28k_tg": 94.45, "vram_mib": 32124.6, "rss_gib": 33.56, "swap_delta_mib": 0.0, "graph_fails": 0},
+      "dual_2x128k": {"gwarm": 1350, "comb_tps": 147.33, "wall_agg_tps": 112.95, "parked98k_pp_tg": [1284.5, 75.78], "vram_mib": 32110.4, "rss_gib": 32.73, "swap_delta_mib": 0.0, "graph_fails": 0}
+    },
+    "verification_gates": {
+      "systemd_smoke": {"token": "TRACK_V_SMOKE_OK", "pass": true, "vram_mib": 30494.9},
+      "offline_gate": {"python_passed": 13, "argmax_cases": 4096, "pass": true},
+      "test_moe_cache_ops": {"passed": 14, "failed": 0},
+      "test_backend_ops_cpu": "OK",
+      "test_backend_ops_rocm0": {"passed": 10492, "failed": 0},
+      "verify_3gate_golden_shas": {
+        "gate1_control_d_n3": {"tg_tps": [81.44, 90.00], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.41},
+        "gate2_control_p_n3": {"tg_tps": [81.42, 88.46], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.09},
+        "gate3_db33_blend50_n3": {"tg_tps": [96.30, 94.13], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.36, "zc": 570}
+      }
+    }
+  },
   "ordered_tasks": [
     {
       "id": "v0",
       "title": "Clean host check + per-shape GDDR6 roofline audit of top-3 MMVQ/MMVQ_MOE families, exact breakdown of 13.17 ms/c host/bubble gap, and 216K long-context rocprofv3 split",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "v1",
       "title": "Pure-engine bit-exact polish: V1.1 RDNA 4 MMVQ/MMVQ_MULTI/MMVQ_MOE roofline tuning, V1.2 ADAPTIVE_WARM=1 multi-turn hardening & MTP host-bubble / long-context polish, post-V1 rocprofv3",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "v2",
       "title": "Scaled-up speculative drafting (0.0000 KLD): V2.1 1.5M-2.5M token 100% on-policy DistillS4 MTP (0.45 FKL + 0.30 RKL + 0.25 Anchor_KL, 3-split val gate, 4-suite live A/B) & V2.2 tools/export_dflash_gguf.py + optional hybrid n-gram on draft-dflash",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "v3",
       "title": "Full 6-profile hardened matrix (v3_6profile_matrix.json), deployment + TRACK_V_SMOKE_OK smoke test, patch sync (strata-disiri-track-v), offline+unit+3-gate verify, FINAL_REPORT_V.md, tag & push",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }

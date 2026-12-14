@@ -1,0 +1,265 @@
+From 83522add3cbc23aa7f9718e597b7e896bd99d08d Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Sun, 13 Dec 2026 10:26:01 -0500
+Subject: [PATCH 63/64] strata-disiri(V1.1): borrow output_draft_shortlist +
+ bit-exact RDNA4 MMVQ nwarps=2/5 idle-warp trim & LDS skip (-20.9% MTP dur)
+
+---
+ ggml/src/ggml-cuda/mmvq.cu     | 103 ++++++++++++++++++++++-----------
+ ggml/src/ggml-cuda/vecdotq.cuh |   3 +-
+ src/llama-model.cpp            |  11 ++++
+ src/models/dflash.cpp          |   5 +-
+ src/models/qwen4exp.cpp        |   5 +-
+ 5 files changed, 89 insertions(+), 38 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index bb1611d..775269e 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -562,6 +562,14 @@ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_d
+                 case GGML_TYPE_Q6_K:
+                 case GGML_TYPE_IQ4_NL:
+                 case GGML_TYPE_IQ4_XS:
++                    // Bit-exact idle-warp elimination: when blocks_per_row_x <= 2*blocks_per_iter_1warp (small_k)
++                    // warps 2..7 accumulate 0.0f; when <= 5*blocks_per_iter_1warp (halve_iters) warps 5..7 accumulate 0.0f.
++                    if (small_k) {
++                        return 2;
++                    }
++                    if (halve_iters) {
++                        return 5;
++                    }
+                     return 8;
+                 default:
+                     return 1;
+@@ -932,27 +940,45 @@ static __global__ void mul_mat_vec_q(
+         }
+     }
+ 
+-    __shared__ float tmp_shared[nwarps-1 > 0 ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
+-    [[maybe_unused]] __shared__ float tmp_shared_gate[(has_fusion && (nwarps-1 > 0)) ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
++    if constexpr (nwarps > 1) {
++        __shared__ float tmp_shared[nwarps-1][ncols_dst][rows_per_cuda_block][warp_size];
++        [[maybe_unused]] __shared__ float tmp_shared_gate[has_fusion ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
++
++        if (threadIdx.y > 0) {
++#pragma unroll
++            for (int j = 0; j < ncols_dst; ++j) {
++#pragma unroll
++                for (int i = 0; i < rows_per_cuda_block; ++i) {
++                    tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
++                    if constexpr (has_fusion) {
++                        if (use_gate) {
++                            tmp_shared_gate[threadIdx.y-1][j][i][threadIdx.x] = tmp_gate[j][i];
++                        }
++                    }
++                }
++            }
++        }
++        __syncthreads();
++        if (threadIdx.y > 0) {
++            return;
++        }
+ 
+-    if (threadIdx.y > 0) {
+ #pragma unroll
+         for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+             for (int i = 0; i < rows_per_cuda_block; ++i) {
+-                tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
+-                if constexpr (has_fusion) {
+-                    if (use_gate) {
+-                        tmp_shared_gate[threadIdx.y-1][j][i][threadIdx.x] = tmp_gate[j][i];
++#pragma unroll
++                for (int l = 0; l < nwarps-1; ++l) {
++                    tmp[j][i] += tmp_shared[l][j][i][threadIdx.x];
++                    if constexpr (has_fusion) {
++                        if (use_gate) {
++                            tmp_gate[j][i] += tmp_shared_gate[l][j][i][threadIdx.x];
++                        }
+                     }
+                 }
+             }
+         }
+     }
+-    __syncthreads();
+-    if (threadIdx.y > 0) {
+-        return;
+-    }
+ 
+     dst += sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0;
+ 
+@@ -961,16 +987,6 @@ static __global__ void mul_mat_vec_q(
+     for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+         for (int i = 0; i < rows_per_cuda_block; ++i) {
+-#pragma unroll
+-            for (int l = 0; l < nwarps-1; ++l) {
+-                tmp[j][i] += tmp_shared[l][j][i][threadIdx.x];
+-                if constexpr (has_fusion) {
+-                    if (use_gate) {
+-                        tmp_gate[j][i] += tmp_shared_gate[l][j][i][threadIdx.x];
+-                    }
+-                }
+-            }
+-
+             tmp[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[j][i]) : warp_reduce_sum<warp_size>(tmp[j][i]);
+             if constexpr (has_fusion) {
+                 if (use_gate) {
+@@ -1092,30 +1108,39 @@ static __global__ void mul_mat_vec_q_multi(
+         }
+     }
+ 
+-    __shared__ float tmp_shared[nwarps-1 > 0 ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
+-    if (threadIdx.y > 0) {
++    if constexpr (nwarps > 1) {
++        __shared__ float tmp_shared[nwarps-1][ncols_dst][rows_per_cuda_block][warp_size];
++        if (threadIdx.y > 0) {
++#pragma unroll
++            for (int j = 0; j < ncols_dst; ++j) {
++#pragma unroll
++                for (int i = 0; i < rows_per_cuda_block; ++i) {
++                    tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
++                }
++            }
++        }
++        __syncthreads();
++        if (threadIdx.y > 0) {
++            return;
++        }
++
+ #pragma unroll
+         for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+             for (int i = 0; i < rows_per_cuda_block; ++i) {
+-                tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
++#pragma unroll
++                for (int l = 0; l < nwarps-1; ++l) {
++                    tmp[j][i] += tmp_shared[l][j][i][threadIdx.x];
++                }
+             }
+         }
+     }
+-    __syncthreads();
+-    if (threadIdx.y > 0) {
+-        return;
+-    }
+ 
+     dst += row0;
+ #pragma unroll
+     for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+         for (int i = 0; i < rows_per_cuda_block; ++i) {
+-#pragma unroll
+-            for (int l = 0; l < nwarps-1; ++l) {
+-                tmp[j][i] += tmp_shared[l][j][i][threadIdx.x];
+-            }
+             tmp[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[j][i]) : warp_reduce_sum<warp_size>(tmp[j][i]);
+             if (threadIdx.x == i && (rows_per_cuda_block == 1 || uint32_t(row0 + i) < nrows_x_p)) {
+                 dst[j*stride_col_dst + i] = tmp[j][i];
+@@ -1553,11 +1578,21 @@ static void mul_mat_vec_q_switch_ncols_dst(
+             use = false;
+         }
+ 
++        if (table_id == MMVQ_PARAMETERS_RDNA4) {
++            if (c_ncols_dst == 1 && nwarps == 8 && blocks_per_row_x <= 2 * blocks_per_iter_1warp) {
++                return true;
++            }
++            return false;
++        }
+         return use;
+     };
+ 
+     // Whether doubling nwarps pays off on the ncols_dst == 1 path, where K sets the K loop trip count.
+     const auto should_halve_iters = [&] {
++        if (table_id == MMVQ_PARAMETERS_RDNA4) {
++            const int nwarps = calc_nwarps(type, 1, table_id);
++            return nwarps == 8 && blocks_per_row_x > 2 * blocks_per_iter_1warp && blocks_per_row_x <= 5 * blocks_per_iter_1warp;
++        }
+         if (table_id != MMVQ_PARAMETERS_GB10) {
+             return false;
+         }
+@@ -1599,7 +1634,9 @@ static void mul_mat_vec_q_switch_ncols_dst(
+                 // Types the table does not promote would compile a second, identical kernel.
+                 constexpr bool c_promoted =
+                     calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_GB10, false, true) !=
+-                    calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_GB10, false, false);
++                    calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_GB10, false, false) ||
++                    calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_RDNA4, false, true) !=
++                    calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_RDNA4, false, false);
+ 
+                 constexpr bool c_halve_iters = decltype(halve_iters_tag)::value && c_promoted;
+ 
+diff --git a/ggml/src/ggml-cuda/vecdotq.cuh b/ggml/src/ggml-cuda/vecdotq.cuh
+index e95b381..1d7c031 100644
+--- a/ggml/src/ggml-cuda/vecdotq.cuh
++++ b/ggml/src/ggml-cuda/vecdotq.cuh
+@@ -843,10 +843,11 @@ static __device__ __forceinline__ float vec_dot_q5_0_q8_1(
+     int vh[VDR_Q5_0_Q8_1_MMVQ];
+     int  u[2*VDR_Q5_0_Q8_1_MMVQ];
+ 
++    const int qh = get_int_b2(bq5_0->qh, 0);
+ #pragma unroll
+     for (int i = 0; i < VDR_Q5_0_Q8_1_MMVQ; ++i) {
+         vl[i]    = get_int_b2(bq5_0->qs, iqs + i);
+-        vh[i]    = get_int_b2(bq5_0->qh, 0) >> (4 * (iqs + i));
++        vh[i]    = qh >> (4 * (iqs + i));
+         u[2*i+0] = get_int_b4(bq8_1->qs, iqs + i);
+         u[2*i+1] = get_int_b4(bq8_1->qs, iqs + i + QI5_0);
+     }
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index cbfd7c1..665e2c6 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -5445,6 +5445,17 @@ bool llama_model_borrow_shared_tensors(struct llama_model * dft, const struct ll
+                 ggml_type_name(tgt->output->type));
+     }
+ 
++    if (dft->output_draft_shortlist == nullptr && tgt->output_draft_shortlist != nullptr) {
++        dft->output_draft_shortlist            = tgt->output_draft_shortlist;
++        dft->output_draft_shortlist_head       = tgt->output_draft_shortlist_head;
++        dft->output_draft_shortlist_tail_start = tgt->output_draft_shortlist_tail_start;
++        LLAMA_LOG_INFO("%s: borrowed '%s' (%lldx%lld, %s) from target model\n",
++                __func__, tgt->output_draft_shortlist->name,
++                (long long) tgt->output_draft_shortlist->ne[0],
++                (long long) tgt->output_draft_shortlist->ne[1],
++                ggml_type_name(tgt->output_draft_shortlist->type));
++    }
++
+     return dft->tok_embd != nullptr && dft->output != nullptr;
+ }
+ 
+diff --git a/src/models/dflash.cpp b/src/models/dflash.cpp
+index 5a333b9..ffc1392 100644
+--- a/src/models/dflash.cpp
++++ b/src/models/dflash.cpp
+@@ -579,8 +579,9 @@ ggml_tensor * llama_model_dflash::graph_base::build_logits(ggml_tensor * cur) {
+         return env && env[0] != '\0' && std::atoi(env) != 0;
+     }();
+ 
+-    const llama_model * out_src_model = (model.output != nullptr) ? &model :
+-                                        (cparams.ctx_other != nullptr ? llama_get_model(cparams.ctx_other) : nullptr);
++    const llama_model * out_src_model = (model.output_draft_shortlist != nullptr) ? &model :
++                                        (cparams.ctx_other != nullptr ? llama_get_model(cparams.ctx_other) :
++                                        (model.output != nullptr ? &model : nullptr));
+     const bool allow_shortlist = !model.d2t && !model.dflash_selector_hidden && !cparams.training;
+     if (allow_shortlist && out_src_model != nullptr && out_src_model->output_draft_shortlist != nullptr) {
+         cur = build_lora_mm(out_src_model->output_draft_shortlist, cur);
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index a3da04d..1cb86f5 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -811,8 +811,9 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+         return std::max<int64_t>(0, std::atoll(env));
+     }();
+ 
+-    const llama_model * out_src_model = (model.output != nullptr) ? &model :
+-                                        (cparams.ctx_other != nullptr ? llama_get_model(cparams.ctx_other) : nullptr);
++    const llama_model * out_src_model = (model.output_draft_shortlist != nullptr) ? &model :
++                                        (cparams.ctx_other != nullptr ? llama_get_model(cparams.ctx_other) :
++                                        (model.output != nullptr ? &model : nullptr));
+     if (out_src_model != nullptr && out_src_model->output_draft_shortlist != nullptr && !cparams.training) {
+         cur = build_lora_mm(out_src_model->output_draft_shortlist, cur);
+         res->shortlist_head       = out_src_model->output_draft_shortlist_head;
+-- 
+2.53.0
+

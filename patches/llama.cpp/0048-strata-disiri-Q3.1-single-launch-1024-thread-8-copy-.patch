@@ -1,7 +1,7 @@
 From 4c42fb5b66cf2e2ab3b6bda206e543f11f1d868c Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 23:56:47 -0500
-Subject: [PATCH 48/62] strata-disiri: Q3.1 single-launch 1024-thread 8-copy
+Subject: [PATCH 48/64] strata-disiri: Q3.1 single-launch 1024-thread 8-copy
  fused QSA radix top-k on RDNA4
 
 ---

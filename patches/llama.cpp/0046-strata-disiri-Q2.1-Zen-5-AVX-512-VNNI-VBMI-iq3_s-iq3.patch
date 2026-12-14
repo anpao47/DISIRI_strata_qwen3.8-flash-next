@@ -1,7 +1,7 @@
 From 231f4a413ae9653388568660dc7a4fb8f4fb80bd Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 23:39:28 -0500
-Subject: [PATCH 46/62] strata-disiri: Q2.1 Zen 5 AVX-512-VNNI/VBMI
+Subject: [PATCH 46/64] strata-disiri: Q2.1 Zen 5 AVX-512-VNNI/VBMI
  iq3_s/iq3_xxs/iq2_s vec_dot and multi-row kernels
 
 ---

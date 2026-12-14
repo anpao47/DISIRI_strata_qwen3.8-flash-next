@@ -1,7 +1,7 @@
 From a455dee8ed2323fce89371bdd5a3ba925d1c951c Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Sun, 13 Dec 2026 02:51:23 -0500
-Subject: [PATCH 62/62] dflash: U2.1 add inp_out_ids, vocab shortlist lm_head,
+Subject: [PATCH 62/64] dflash: U2.1 add inp_out_ids, vocab shortlist lm_head,
  and GPU in-graph argmax (3.26 -> 1.77 ms/pass)
 
 ---

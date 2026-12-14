@@ -1,7 +1,7 @@
 From 29375f294b45fce91762e48a3d017b2f91630bf3 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 03:24:30 -0500
-Subject: [PATCH 30/62] cpu: dual-CCD expert-contiguous LPT scheduling for
+Subject: [PATCH 30/64] cpu: dual-CCD expert-contiguous LPT scheduling for
  small-batch MUL_MAT_ID
 
 ---

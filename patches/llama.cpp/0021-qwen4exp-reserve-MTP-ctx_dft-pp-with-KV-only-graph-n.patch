@@ -1,7 +1,7 @@
 From 70d04f8fff6323ca16b4812904ccba4b21002af1 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 22:32:37 -0500
-Subject: [PATCH 21/62] qwen4exp: reserve MTP ctx_dft pp with KV-only graph
+Subject: [PATCH 21/64] qwen4exp: reserve MTP ctx_dft pp with KV-only graph
  (n_outputs=0)
 
 ---

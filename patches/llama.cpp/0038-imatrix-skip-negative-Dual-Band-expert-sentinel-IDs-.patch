@@ -1,7 +1,7 @@
 From 99c2fb69bc20acb17ab4eb21c44fe2e99b11f183 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 13:11:08 -0500
-Subject: [PATCH 38/62] imatrix: skip negative Dual-Band expert sentinel IDs in
+Subject: [PATCH 38/64] imatrix: skip negative Dual-Band expert sentinel IDs in
  collect_imatrix
 
 ---

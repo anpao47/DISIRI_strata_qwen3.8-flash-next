@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track U Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s3 DistillS3 / s2 / s1 / r1 / dflash [SPEC_TYPE=draft-dflash], U1.2 dead MTP indexer KV skip + reinvested gwarm across all 6 profiles, U2.1 DFlash shortlist+GPU argmax):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (94.38 avg / 110.52 peak; 91.77 / 100.23 w/ MTP_DISTILL=s1), 114.86/135.81 t/s edit/multi-turn cache-ram, 32,191 MiB VRAM, 35.36 GiB RSS
+# Track V Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s4 DistillS4 / s3 / s2 / s1 / r1 / dflash [SPEC_TYPE=draft-dflash], V1.1 borrowed output_draft_shortlist + bit-exact RDNA4 MMVQ nwarps=2/5 + LDS skip, V2.2 DFlash hybrid n-gram, opt-in ADAPTIVE_WARM=1):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (92.69 avg / 103.47 peak; 94.59 / 103.12 w/ MTP_DISTILL=s1), 125.80/134.87 t/s edit/multi-turn cache-ram, 32,194 MiB VRAM, 35.34 GiB RSS
 #   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, gwarm=1830+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
 #   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, gwarm=1310+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,260.9 t/s pp & needle PASS @ 145K (46.63 tg), 32,136 MiB VRAM, 32.55 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (78.76 avg / 85.08 peak), 85.34 t/s 57K repo-edit (90.34 w/ MTP_DISTILL=s3), 233K needle PASS (1,222.5 t/s pp) @ 32,149 MiB VRAM, 33.87 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1380+epf1, dmax=3, spread, dwin=4096, gargmax=1, 145.07 t/s combined 2-slot decode, 73.73 t/s parked 37.8K reuse, 32,165 MiB VRAM, 34.13 GiB RSS
-#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 171.27 t/s combined 4-slot decode (152.29 wall agg), 83.48 t/s 28.4K reuse, 32,122 MiB VRAM, 33.59 GiB RSS
-#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 142.17 t/s combined 2-slot decode (131.34 wall agg), 1,285.5 t/s pp & key PASS @ 97.8K parked reuse, 32,105 MiB VRAM, 32.72 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,258.9 t/s pp & needle PASS @ 145K (46.80 tg), 32,140 MiB VRAM, 32.54 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (81.17 avg / 85.96 peak), 92.78 t/s 57K repo-edit (93.50 w/ MTP_DISTILL=s4), 233K needle PASS (1,221.3 t/s pp, 50.81 tg) @ 32,152 MiB VRAM, 33.85 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1380+epf1, dmax=3, spread, dwin=4096, gargmax=1, 145.48 t/s combined 2-slot decode, 78.15 t/s parked 37.8K reuse, 32,164 MiB VRAM, 34.09 GiB RSS
+#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 177.66 t/s combined 4-slot decode (156.33 wall agg), 94.45 t/s 28.4K reuse, 32,125 MiB VRAM, 33.56 GiB RSS
+#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 147.33 t/s combined 2-slot decode (112.95 wall agg), 1,284.5 t/s pp & key PASS @ 97.8K parked reuse (75.78 tg), 32,110 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -45,6 +45,7 @@ DEFAULT_MTP_DISTILL_R1="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flas
 DEFAULT_MTP_DISTILL_S1="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS1.gguf"
 DEFAULT_MTP_DISTILL_S2="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS2.gguf"
 DEFAULT_MTP_DISTILL_S3="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS3.gguf"
+DEFAULT_MTP_DISTILL_S4="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ4_NL-exps-Fused-DistillS4.gguf"
 DEFAULT_DFLASH_5L_Q8="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/dflash-Qwen3.8-Flash-Next-5L-Q8_0.gguf"
 DEFAULT_MTP_Q8="$MODELS_DIR/qwen3.8-flash-next-iq3s/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf"
 MTP_DISTILL="${MTP_DISTILL:-0}"
@@ -65,6 +66,13 @@ else
         echo "ERROR: default MTP draft not found: $DEFAULT_MTP_IQ4NL" >&2
         exit 1
       fi
+      ;;
+    s4|S4)
+      if [[ ! -f "$DEFAULT_MTP_DISTILL_S4" ]]; then
+        echo "ERROR: requested MTP_DISTILL=$MTP_DISTILL not found: $DEFAULT_MTP_DISTILL_S4" >&2
+        exit 1
+      fi
+      MTP="$DEFAULT_MTP_DISTILL_S4"
       ;;
     s3|S3)
       if [[ ! -f "$DEFAULT_MTP_DISTILL_S3" ]]; then
@@ -110,7 +118,7 @@ else
       MTP="$DEFAULT_MTP_Q8"
       ;;
     *)
-      echo "ERROR: unknown MTP_DISTILL='$MTP_DISTILL' (expected 0|base, s3, s2, s1, r1|1, q8, or dflash)" >&2
+      echo "ERROR: unknown MTP_DISTILL='$MTP_DISTILL' (expected 0|base, s4, s3, s2, s1, r1|1, q8, or dflash)" >&2
       exit 1
       ;;
   esac

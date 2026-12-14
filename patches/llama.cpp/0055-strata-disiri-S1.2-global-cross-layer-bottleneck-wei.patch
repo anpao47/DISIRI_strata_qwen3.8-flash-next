@@ -1,7 +1,7 @@
 From 296669f162f6e0632868986172ce5eaf18bf3f50 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Fri, 11 Dec 2026 17:03:23 -0500
-Subject: [PATCH 55/62] strata-disiri(S1.2): global cross-layer
+Subject: [PATCH 55/64] strata-disiri(S1.2): global cross-layer
  bottleneck-weighted warm allocator (LLAMA_DUAL_BAND_GLOBAL_WARM_MIB) &
  between-turn session-adaptive warm rebalancer (LLAMA_DUAL_BAND_ADAPTIVE_WARM)
 

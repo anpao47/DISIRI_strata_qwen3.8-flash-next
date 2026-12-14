@@ -1,7 +1,7 @@
 From 73e8be04423f7ef02606e57fd141a0f299647bce Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 09:07:35 -0500
-Subject: [PATCH 33/62] llama/hip: opt-in GPU in-graph greedy argmax for MTP
+Subject: [PATCH 33/64] llama/hip: opt-in GPU in-graph greedy argmax for MTP
  draft (LLAMA_MTP_GPU_ARGMAX=1)
 
 ---

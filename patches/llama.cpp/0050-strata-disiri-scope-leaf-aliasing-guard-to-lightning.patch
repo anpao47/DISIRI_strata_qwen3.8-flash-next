@@ -1,7 +1,7 @@
 From f2a0f4f63ff9637446482d5a8b349f3508767d4d Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Fri, 11 Dec 2026 00:49:07 -0500
-Subject: [PATCH 50/62] strata-disiri: scope leaf-aliasing guard to
+Subject: [PATCH 50/64] strata-disiri: scope leaf-aliasing guard to
  lightning_indexer fusion and set decode direct KV FA threshold to K>16384 for
  3-gate bit-exactness
 

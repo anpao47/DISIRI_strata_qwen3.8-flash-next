@@ -1,0 +1,545 @@
+From 2a0f58bf62199ff48dfae6aeea48ff1264067f08 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Sun, 13 Dec 2026 10:44:20 -0500
+Subject: [PATCH 64/64] strata-disiri(V2.2): wire O(1) hybrid prompt-lookup
+ n-gram front-end onto draft-dflash (27.35 -> 127.51 t/s code-edit, 0 graph
+ fails)
+
+---
+ common/speculative.cpp | 457 ++++++++++++++++++++++++++++++-----------
+ 1 file changed, 333 insertions(+), 124 deletions(-)
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 7b66b0b..f30ed74 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -989,6 +989,129 @@ struct common_speculative_impl_draft_eagle3 : public common_speculative_impl {
+     }
+ };
+ 
++// Cache-friendly flat open-addressed power-of-2 n-gram suffix index shared by hybrid MTP & DFlash front-ends.
++struct common_hybrid_flat_slot {
++    uint64_t key  = 0;
++    int32_t  head = -1;
++    uint32_t freq = 0;
++};
++
++struct common_hybrid_flat_table {
++    static constexpr size_t MAX_CAP = (size_t) 1 << 19; // 524,288 slots = 8 MiB max
++    std::vector<common_hybrid_flat_slot> slots;
++    size_t mask   = 0;
++    size_t n_used = 0;
++
++    void reset_with_cap(size_t target_entries) {
++        size_t cap = 1024;
++        while (cap < target_entries * 2 && cap < MAX_CAP) {
++            cap <<= 1;
++        }
++        if (slots.size() != cap) {
++            slots.assign(cap, common_hybrid_flat_slot{});
++        } else {
++            std::fill(slots.begin(), slots.end(), common_hybrid_flat_slot{});
++        }
++        mask   = cap - 1;
++        n_used = 0;
++    }
++
++    void grow() {
++        if (slots.size() >= MAX_CAP) {
++            return;
++        }
++        std::vector<common_hybrid_flat_slot> old = std::move(slots);
++        const size_t new_cap = std::min<size_t>(std::max<size_t>(old.size() * 2, 1024), MAX_CAP);
++        slots.assign(new_cap, common_hybrid_flat_slot{});
++        mask   = new_cap - 1;
++        n_used = 0;
++        for (const auto & s : old) {
++            if (s.key == 0 || s.head < 0) {
++                continue;
++            }
++            size_t idx = (size_t) s.key & mask;
++            for (size_t p = 0; p < 64; ++p) {
++                auto & dst = slots[idx];
++                if (dst.key == 0) {
++                    dst = s;
++                    n_used++;
++                    break;
++                }
++                idx = (idx + 1) & mask;
++            }
++        }
++    }
++
++    void insert(uint64_t key, int32_t pos, std::vector<int32_t> & prev_occ) {
++        if (slots.empty()) {
++            reset_with_cap(1024);
++        } else if ((n_used + 1) * 2 >= slots.size() && slots.size() < MAX_CAP) {
++            grow();
++        }
++        size_t idx = (size_t) key & mask;
++        for (size_t p = 0; p < 64; ++p) {
++            auto & s = slots[idx];
++            if (s.key == 0) {
++                s.key  = key;
++                s.head = pos;
++                s.freq = 1;
++                prev_occ[pos] = -1;
++                n_used++;
++                return;
++            }
++            if (s.key == key) {
++                prev_occ[pos] = s.head;
++                s.head = pos;
++                s.freq++;
++                return;
++            }
++            idx = (idx + 1) & mask;
++        }
++        prev_occ[pos] = -1;
++    }
++
++    void unwind(uint64_t key, int32_t pos, const std::vector<int32_t> & prev_occ) {
++        if (slots.empty()) {
++            return;
++        }
++        size_t idx = (size_t) key & mask;
++        for (size_t p = 0; p < 64; ++p) {
++            auto & s = slots[idx];
++            if (s.key == 0) {
++                return;
++            }
++            if (s.key == key) {
++                if (s.head == pos) {
++                    s.head = prev_occ[pos];
++                }
++                if (s.freq > 0) {
++                    s.freq--;
++                }
++                return;
++            }
++            idx = (idx + 1) & mask;
++        }
++    }
++
++    const common_hybrid_flat_slot * find(uint64_t key) const {
++        if (slots.empty()) {
++            return nullptr;
++        }
++        size_t idx = (size_t) key & mask;
++        for (size_t p = 0; p < 64; ++p) {
++            const auto & s = slots[idx];
++            if (s.key == 0) {
++                return nullptr;
++            }
++            if (s.key == key) {
++                return s.head >= 0 ? &s : nullptr;
++            }
++            idx = (idx + 1) & mask;
++        }
++        return nullptr;
++    }
++};
++
+ // DFlash: block-diffusion drafting with a draft-side KV cache injection
+ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
+     common_params_speculative_draft params;
+@@ -1020,6 +1143,60 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
+     bool use_dev_features = false;
+     bool gpu_argmax       = false;
+ 
++    // V2.2: Optional O(1) hybrid prompt/history n-gram front-end (LLAMA_MTP_HYBRID_NGRAM=1)
++    // short-circuits DFlash on exact prompt/code-edit suffix matches with zero impact on draft-mtp.
++    bool    hybrid_ngram_enabled = false;
++    int32_t hybrid_ngram_min     = 4;
++    int32_t hybrid_ngram_max     = 8;
++
++    struct dflash_hybrid_seq {
++        std::vector<llama_token> hist;
++        std::vector<int32_t>     prev_occ;
++        common_hybrid_flat_table table;
++        int32_t                  prompt_len      = 0;
++        int32_t                  last_batch_pos0 = -1;
++        std::vector<llama_token> last_batch_tokens;
++        bool                     synced          = false;
++        bool                     last_was_ngram  = false;
++        int32_t                  consec_zero     = 0;
++        uint64_t                 n_hits          = 0;
++        uint64_t                 n_drafted       = 0;
++        uint64_t                 n_accepted      = 0;
++    };
++    std::vector<dflash_hybrid_seq> dflash_hybrid_seqs;
++
++    static inline uint64_t df_hybrid_hash_mix(uint64_t h, uint64_t x) {
++        h ^= x + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
++        return h;
++    }
++
++    uint64_t df_hybrid_hash(const llama_token * ptr, int32_t n) const {
++        uint64_t h = 0x517cc1b727220a95ULL ^ (uint64_t) n;
++        for (int32_t i = 0; i < n; ++i) {
++            h = df_hybrid_hash_mix(h, (uint64_t) (uint32_t) ptr[i]);
++        }
++        return h == 0 ? 1ULL : h;
++    }
++
++    uint64_t df_hybrid_suffix_hash(const std::vector<llama_token> & hist, llama_token id_last, int32_t n) const {
++        uint64_t h = 0x517cc1b727220a95ULL ^ (uint64_t) n;
++        const size_t base = hist.size() - (size_t) (n - 1);
++        for (int32_t i = 0; i < n - 1; ++i) {
++            h = df_hybrid_hash_mix(h, (uint64_t) (uint32_t) hist[base + (size_t) i]);
++        }
++        h = df_hybrid_hash_mix(h, (uint64_t) (uint32_t) id_last);
++        return h == 0 ? 1ULL : h;
++    }
++
++    void df_hybrid_index_pos(dflash_hybrid_seq & st, int32_t pos) const {
++        if (pos < hybrid_ngram_min - 1) {
++            st.prev_occ[pos] = -1;
++            return;
++        }
++        const uint64_t h = df_hybrid_hash(st.hist.data() + (pos - hybrid_ngram_min + 1), hybrid_ngram_min);
++        st.table.insert(h, pos, st.prev_occ);
++    }
++
+     // when positive, use SWA Bounded Replay
+     // ref: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/DeepSeek_V41_Tech_Report.pdf
+     int32_t swa_bound = 0;
+@@ -1129,6 +1306,19 @@ protected:
+                 gpu_argmax = true;
+                 LOG_INF("%s: DFlash GPU in-graph greedy argmax enabled (LLAMA_MTP_GPU_ARGMAX=1, n_seq=%u)\n", __func__, n_seq);
+             }
++            const char * env_hng = std::getenv("LLAMA_MTP_HYBRID_NGRAM");
++            if (env_hng && env_hng[0] != '\0' && std::atoi(env_hng) != 0) {
++                hybrid_ngram_enabled = true;
++                if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM_MIN"); e && e[0] != '\0') {
++                    hybrid_ngram_min = std::clamp(std::atoi(e), 2, 8);
++                }
++                if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM_MAX"); e && e[0] != '\0') {
++                    hybrid_ngram_max = std::clamp(std::atoi(e), 1, 16);
++                }
++                dflash_hybrid_seqs.resize(n_seq);
++                LOG_INF("%s: DFlash hybrid prompt-lookup n-gram enabled (min=%d, max=%d, n_seq=%u)\n",
++                        __func__, hybrid_ngram_min, hybrid_ngram_max, n_seq);
++            }
+         }
+ 
+         // offload draft sampling to the backend
+@@ -1208,6 +1398,22 @@ public:
+                     "Drafts may degrade.\n",
+                     __func__, (int) pos_max, N - 1);
+         }
++
++        if (hybrid_ngram_enabled && seq_id < (llama_seq_id) dflash_hybrid_seqs.size()) {
++            auto & st = dflash_hybrid_seqs[seq_id];
++            st.hist.assign(prompt.begin(), prompt.end());
++            st.prev_occ.assign(st.hist.size(), -1);
++            st.table.reset_with_cap(st.hist.size());
++            for (int32_t p = 0; p < (int32_t) st.hist.size(); ++p) {
++                df_hybrid_index_pos(st, p);
++            }
++            st.prompt_len      = (int32_t) st.hist.size();
++            st.last_batch_pos0 = -1;
++            st.last_batch_tokens.clear();
++            st.synced         = true;
++            st.last_was_ngram = false;
++            st.consec_zero    = 0;
++        }
+     }
+ 
+     bool process(const common_batch & batch_in) override {
+@@ -1250,6 +1456,16 @@ public:
+             if (i_batch_beg[seq_id] < 0) {
+                 continue;
+             }
++            if (hybrid_ngram_enabled && has_tokens && seq_id < (llama_seq_id) dflash_hybrid_seqs.size()) {
++                auto & st = dflash_hybrid_seqs[seq_id];
++                const int32_t b0 = i_batch_beg[seq_id];
++                const int32_t b1 = i_batch_end[seq_id];
++                st.last_batch_pos0 = (int32_t) batch_in.tokens[b0].pos[0];
++                st.last_batch_tokens.resize((size_t) (b1 - b0 + 1));
++                for (int32_t k = b0; k <= b1; ++k) {
++                    st.last_batch_tokens[(size_t) (k - b0)] = batch_in.tokens[k].id;
++                }
++            }
+             const int32_t n_rows = i_batch_end[seq_id] - i_batch_beg[seq_id] + 1;
+ 
+             // an M-RoPE image pins all its rows to one position, so a windowed draft
+@@ -1348,6 +1564,106 @@ public:
+                 continue;
+             }
+ 
++            if (hybrid_ngram_enabled && !dp.result_q && seq_id < (llama_seq_id) dflash_hybrid_seqs.size()) {
++                auto & st = dflash_hybrid_seqs[seq_id];
++                if (st.synced) {
++                    if (st.last_batch_pos0 >= 0 && st.last_batch_pos0 == (int32_t) st.hist.size() && dp.pos0 >= st.last_batch_pos0) {
++                        const int32_t n_keep = dp.pos0 - st.last_batch_pos0;
++                        if (n_keep <= (int32_t) st.last_batch_tokens.size()) {
++                            const int32_t old_sz = (int32_t) st.hist.size();
++                            st.hist.insert(st.hist.end(), st.last_batch_tokens.begin(), st.last_batch_tokens.begin() + n_keep);
++                            st.prev_occ.resize(st.hist.size(), -1);
++                            for (int32_t p = old_sz; p < (int32_t) st.hist.size(); ++p) {
++                                df_hybrid_index_pos(st, p);
++                            }
++                            st.last_batch_pos0 = -1;
++                        } else {
++                            st.synced = false;
++                        }
++                    } else if (dp.pos0 != (int32_t) st.hist.size()) {
++                        st.synced = false;
++                    }
++                }
++
++                bool hybrid_hit = false;
++                if (st.synced && (int32_t) st.hist.size() >= hybrid_ngram_min) {
++                    const int32_t hist_len = (int32_t) st.hist.size();
++                    const int32_t eff_min  = hybrid_ngram_min + std::min<int32_t>(st.consec_zero, 3);
++                    const uint64_t h = df_hybrid_suffix_hash(st.hist, dp.id_last, hybrid_ngram_min);
++                    int32_t best_p = -1, best_mlen = 0;
++                    if (const auto * slot = st.table.find(h)) {
++                        const int32_t max_steps = (slot->freq > 64) ? 12 : 24;
++                        int32_t steps = 0;
++                        for (int32_t p = slot->head; p >= hybrid_ngram_min - 1 && steps < max_steps; p = st.prev_occ[p], ++steps) {
++                            if (p + 1 >= hist_len || st.hist[p] != dp.id_last) {
++                                continue;
++                            }
++                            bool ok = true;
++                            for (int32_t j = 1; j < hybrid_ngram_min; ++j) {
++                                if (st.hist[p - j] != st.hist[hist_len - j]) {
++                                    ok = false;
++                                    break;
++                                }
++                            }
++                            if (!ok) {
++                                continue;
++                            }
++                            int32_t mlen = hybrid_ngram_min;
++                            const int32_t max_ext = std::min<int32_t>({ 16, p + 1, hist_len + 1 });
++                            while (mlen < max_ext && st.hist[p - mlen] == st.hist[hist_len - mlen]) {
++                                ++mlen;
++                            }
++                            const int32_t req_min = (p < st.prompt_len) ? eff_min : std::max<int32_t>(eff_min + 4, 8);
++                            if (mlen >= req_min && mlen > best_mlen) {
++                                best_p    = p;
++                                best_mlen = mlen;
++                                if (best_mlen >= 12) {
++                                    break;
++                                }
++                            }
++                        }
++                    }
++                    if (best_p >= 0) {
++                        int32_t avail = 0;
++                        while (best_p + 1 + avail < hist_len && avail < hybrid_ngram_max) {
++                            ++avail;
++                        }
++                        const uint32_t n_rs = llama_n_rs_seq(params.ctx_tgt);
++                        int32_t cap = hybrid_ngram_max;
++                        if (n_rs > 0) {
++                            cap = std::min<int32_t>(cap, (int32_t) n_rs);
++                        }
++                        const int32_t ctx_rem = (int32_t) llama_n_ctx_seq(params.ctx_tgt) - dp.pos0 - 2;
++                        cap = (ctx_rem > 0) ? std::min<int32_t>(cap, ctx_rem) : 0;
++                        if (dp.n_max_hard >= 0) {
++                            cap = std::min<int32_t>(cap, dp.n_max_hard);
++                        }
++                        const int32_t mid_bucket = std::min<int32_t>(cap, std::max<int32_t>(params.n_max, 4));
++                        int32_t n_copy = 0;
++                        if (best_mlen >= hybrid_ngram_min + 4 && avail >= cap && cap >= 2) {
++                            n_copy = cap;
++                        } else if (avail >= mid_bucket && mid_bucket >= 2) {
++                            n_copy = mid_bucket;
++                        }
++                        if (n_copy >= std::max<int32_t>(2, params.n_min)) {
++                            dp.result->assign(st.hist.begin() + (best_p + 1), st.hist.begin() + (best_p + 1 + n_copy));
++                            if (dp.n_max > 0 && n_copy > dp.n_max) {
++                                dp.n_max = n_copy;
++                            }
++                            st.last_was_ngram = true;
++                            st.n_hits++;
++                            st.n_drafted += (uint64_t) n_copy;
++                            hybrid_hit = true;
++                        }
++                    }
++                }
++                if (hybrid_hit) {
++                    continue;
++                }
++                st.last_was_ngram = false;
++                st.consec_zero    = 0;
++            }
++
+             common_sampler_reset(smpls[seq_id].get());
+ 
+             const int32_t n = (int32_t) dp.pos0;
+@@ -1419,8 +1735,20 @@ public:
+         }
+     }
+ 
+-    void accept(llama_seq_id /*seq_id*/, uint16_t /*n_accepted*/, bool /*is_other*/) override {
+-        // noop
++    void accept(llama_seq_id seq_id, uint16_t n_accepted, bool /*is_other*/) override {
++        if (hybrid_ngram_enabled && seq_id >= 0 && seq_id < (llama_seq_id) dflash_hybrid_seqs.size()) {
++            auto & st = dflash_hybrid_seqs[seq_id];
++            if (st.last_was_ngram) {
++                st.n_accepted += (uint64_t) n_accepted;
++                if (n_accepted == 0) {
++                    st.consec_zero++;
++                } else if (n_accepted >= 2) {
++                    st.consec_zero = 0;
++                } else {
++                    st.consec_zero = std::max<int32_t>(0, st.consec_zero - 1);
++                }
++            }
++        }
+     }
+ };
+ 
+@@ -2039,127 +2367,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     int32_t hybrid_ngram_min     = 4;
+     int32_t hybrid_ngram_max     = 8;
+ 
+-    struct hybrid_flat_slot {
+-        uint64_t key  = 0;
+-        int32_t  head = -1;
+-        uint32_t freq = 0;
+-    };
+-
+-    struct hybrid_flat_table {
+-        static constexpr size_t MAX_CAP = (size_t) 1 << 19; // 524,288 slots = 8 MiB max
+-        std::vector<hybrid_flat_slot> slots;
+-        size_t mask   = 0;
+-        size_t n_used = 0;
+-
+-        void reset_with_cap(size_t target_entries) {
+-            size_t cap = 1024;
+-            while (cap < target_entries * 2 && cap < MAX_CAP) {
+-                cap <<= 1;
+-            }
+-            if (slots.size() != cap) {
+-                slots.assign(cap, hybrid_flat_slot{});
+-            } else {
+-                std::fill(slots.begin(), slots.end(), hybrid_flat_slot{});
+-            }
+-            mask   = cap - 1;
+-            n_used = 0;
+-        }
+-
+-        void grow() {
+-            if (slots.size() >= MAX_CAP) {
+-                return;
+-            }
+-            std::vector<hybrid_flat_slot> old = std::move(slots);
+-            const size_t new_cap = std::min<size_t>(std::max<size_t>(old.size() * 2, 1024), MAX_CAP);
+-            slots.assign(new_cap, hybrid_flat_slot{});
+-            mask   = new_cap - 1;
+-            n_used = 0;
+-            for (const auto & s : old) {
+-                if (s.key == 0 || s.head < 0) {
+-                    continue;
+-                }
+-                size_t idx = (size_t) s.key & mask;
+-                for (size_t p = 0; p < 64; ++p) {
+-                    auto & dst = slots[idx];
+-                    if (dst.key == 0) {
+-                        dst = s;
+-                        n_used++;
+-                        break;
+-                    }
+-                    idx = (idx + 1) & mask;
+-                }
+-            }
+-        }
+-
+-        void insert(uint64_t key, int32_t pos, std::vector<int32_t> & prev_occ) {
+-            if (slots.empty()) {
+-                reset_with_cap(1024);
+-            } else if ((n_used + 1) * 2 >= slots.size() && slots.size() < MAX_CAP) {
+-                grow();
+-            }
+-            size_t idx = (size_t) key & mask;
+-            for (size_t p = 0; p < 64; ++p) {
+-                auto & s = slots[idx];
+-                if (s.key == 0) {
+-                    s.key  = key;
+-                    s.head = pos;
+-                    s.freq = 1;
+-                    prev_occ[pos] = -1;
+-                    n_used++;
+-                    return;
+-                }
+-                if (s.key == key) {
+-                    prev_occ[pos] = s.head;
+-                    s.head = pos;
+-                    s.freq++;
+-                    return;
+-                }
+-                idx = (idx + 1) & mask;
+-            }
+-            prev_occ[pos] = -1;
+-        }
+-
+-        void unwind(uint64_t key, int32_t pos, const std::vector<int32_t> & prev_occ) {
+-            if (slots.empty()) {
+-                return;
+-            }
+-            size_t idx = (size_t) key & mask;
+-            for (size_t p = 0; p < 64; ++p) {
+-                auto & s = slots[idx];
+-                if (s.key == 0) {
+-                    return;
+-                }
+-                if (s.key == key) {
+-                    if (s.head == pos) {
+-                        s.head = prev_occ[pos];
+-                    }
+-                    if (s.freq > 0) {
+-                        s.freq--;
+-                    }
+-                    return;
+-                }
+-                idx = (idx + 1) & mask;
+-            }
+-        }
+-
+-        const hybrid_flat_slot * find(uint64_t key) const {
+-            if (slots.empty()) {
+-                return nullptr;
+-            }
+-            size_t idx = (size_t) key & mask;
+-            for (size_t p = 0; p < 64; ++p) {
+-                const auto & s = slots[idx];
+-                if (s.key == 0) {
+-                    return nullptr;
+-                }
+-                if (s.key == key) {
+-                    return s.head >= 0 ? &s : nullptr;
+-                }
+-                idx = (idx + 1) & mask;
+-            }
+-            return nullptr;
+-        }
+-    };
++    using hybrid_flat_slot  = common_hybrid_flat_slot;
++    using hybrid_flat_table = common_hybrid_flat_table;
+ 
+     struct hybrid_ngram_seq {
+         std::vector<llama_token> hist;
+@@ -4015,6 +4224,7 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
+     for (const auto type : spec->types) {
+         switch (type) {
+             case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:
++            case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:
+                 n_max = std::max(n_max, std::max(0, spec->draft.n_max));
+                 if (const char * e = std::getenv("LLAMA_MTP_HYBRID_NGRAM"); e && e[0] != '\0' && std::atoi(e) != 0) {
+                     int hmax = 8;
+@@ -4026,7 +4236,6 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
+                 break;
+             case COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3:
+-            case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2:
+             case COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR:
+-- 
+2.53.0
+

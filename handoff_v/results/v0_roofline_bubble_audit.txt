@@ -1,0 +1,144 @@
+=== STRATA-DISIRI TRACK V STEP V0: ROOFLINE & HOST-BUBBLE ATTRIBUTION AUDIT ===
+Date: 2026-12-13
+Host: DISIRI (Ryzen 9 9950X 16c/32t AVX-512, Radeon AI PRO R9700 gfx1201 32,624 MiB / 640 GB/s peak, 64 GiB DDR5 EXPO I)
+Baseline Engine: llama.cpp strata-disiri @ a455dee (strata-disiri-track-u, 62 patches)
+Host Sanity: 75 GiB free on /, 0 llama-* processes, both systemd services inactive, ROCm0 exclusive.
+
+------------------------------------------------------------------------
+1. STEADY-STATE SPEED-64K (dmax=4, gwarm=2640, q4_0 shortlist, 30 cycles)
+------------------------------------------------------------------------
+Wall time/cycle : 32.44 ms (measured decode: 98.61 t/s on prompt_n=550, pred_n=220)
+GPU busy/cycle  : 23.79 ms (73.3% duty: Verify GPU = 20.43 ms/c, MTP GPU = 3.37 ms/c)
+Host/bubble gap :  8.65 ms/c (26.7% of wall)
+Dispatches/cycle: 1,609.6 | rocBLAS (Cijk_): 0.00/c | mul_mat_q: 1.00/c | HIP-Graph fails: 0
+
+Top-3 GPU Kernel Families = 16.997 ms/c (71.4% of all GPU busy time):
+  1. mul_mat_vec_q_moe<   : 122.0/c, 6.955 ms/c (29.23%)
+  2. mul_mat_vec_q<       : 288.5/c, 5.516 ms/c (23.18%)
+  3. mul_mat_vec_q_multi< :  57.8/c, 4.526 ms/c (19.02%)
+
+------------------------------------------------------------------------
+2. PER-SHAPE GDDR6 ROOFLINE AUDIT (vs R9700 640.0 GB/s PEAK)
+------------------------------------------------------------------------
+Tensor / Kernel                            Quant  Shape                   MB      us   ms/c    GB/s  %Peak  Status
+----------------------------------------------------------------------------------------------------------------------
+TGT output.weight (lm_head)                Q6_K   2560x248320 n=5    521.47   861.2  0.861   605.5  94.6%  SATURATED
+TGT GDN qkvz+ba fused (multi)              Q6_K   2560x16384  n=5     34.41    63.1  2.134   545.3  85.2%  SATURATED
+TGT QSA q+k+v fused (multi)                Q6_K   2560x13312  n=5     27.96    52.5  0.609   532.5  83.2%  SATURATED
+TGT GDN qkvz (L0/last Q8_0 multi)          Q8_0   2560x16384  n=5     44.56    77.9  0.075   572.1  89.4%  SATURATED
+TGT QSA qkv  (L0/last Q8_0 multi)          Q8_0   2560x12800  n=5     34.82    62.4  0.060   557.9  87.2%  SATURATED
+TGT GDN ssm_out                            Q8_0   6144x2560   n=5     16.71    38.1  1.325   438.6  68.5%  <70% TARGET
+TGT QSA attn_output                        Q6_K   6144x2560   n=5     12.90    35.0  0.406   368.6  57.6%  <70% TARGET
+TGT hc_attn/ffn_down (94x/c, blk=160)      Q8_0  10240x320    n=5      3.48     9.9  0.931   351.7  54.9%  <70% TARGET
+TGT ffn_gate+up_shexp (fused GLU, blk=320) Q6_K   2560x1280   n=5      2.69    13.5  0.613   199.1  31.1%  <70% TARGET
+TGT ffn_down_shexp (fused MUL, K=640!)     Q8_0    640x2560   n=5      1.74    10.4  0.485   167.4  26.2%  <70% TARGET
+
+MTP draft lm_head shortlist (**BUG!**)     Q6_K   2560x98592  n=1    207.04   328.8  1.282   629.7  98.4%  **Q4_0 BYPASSED!**
+MTP blk.48 QSA q+k+v fused (multi)         Q8_0   2560x13312  n=1     36.21    64.9  0.253   557.9  87.2%  SATURATED
+MTP blk.48 attn_output                     Q8_0   6144x2560   n=1     16.71    31.5  0.123   530.5  82.9%  SATURATED
+MTP blk.48 nextn.eh_proj (n=4)             Q8_0   5120x2560   n=4     13.93    22.3  0.087   624.5  97.6%  SATURATED
+MTP blk.48 hc_attn/ffn_down (3x/step)      Q8_0  10240x320    n=1      3.48     7.3  0.085   476.9  74.5%  SATURATED
+MTP blk.48 ffn_gate+up_shexp (fused)       Q8_0   2560x1280   n=1      3.48     8.3  0.032   419.5  65.5%  <70% TARGET
+MTP blk.48 ffn_gate_up_exps (10 exps)      IQ4_NL 2560x12800  n=1     18.43    36.5  0.142   505.0  78.9%  SATURATED
+MTP blk.48 ffn_down_exps (10 exps, K=640!) IQ4_NL  640x25600  n=1      9.22    56.1  0.219   164.3  25.7%  <70% TARGET
+
+TGT MoE Routed (mul_mat_vec_q_moe<, n=5, top_k=10, blk=(320,10,1), wg=(32,5), ~16 unique active GPU exps/layer):
+  IQ3_XXS gate_up (rpb=4, 31.9/c)          IQ3_XXS 2560x1280  n=5    ~20.1     70.7  2.256  ~284.0  44.4%  <70% TARGET
+  Q5_0    down    (rpb=8, 31.9/c)          Q5_0     640x2560  n=5    ~18.0     63.7  2.031  ~282.6  44.2%  <70% TARGET
+  IQ4_XS  gate_up (rpb=4, 17.4/c)          IQ4_XS  2560x1280  n=5    ~27.8     79.9  1.390  ~347.9  54.4%  <70% TARGET
+  IQ4_NL  down    (rpb=8, 25.1/c)          IQ4_NL   640x2560  n=5    ~14.7     30.5  0.766  ~482.0  75.3%  SATURATED
+  IQ2_S   gate_up (rpb=4,  3.9/c)          IQ2_S   2560x1280  n=5    ~16.8     59.1  0.229  ~284.3  44.4%  <70% TARGET
+  IQ3_S   gate_up (rpb=4,  5.8/c)          IQ3_S   2560x1280  n=5    ~22.5     15.4  0.089    (low active hit layers)
+  Q2_0    down    (rpb=8,  1.9/c)          Q2_0     640x2560  n=5    ~13.0     37.1  0.072  ~350.0  54.7%  <70%
+
+CRITICAL V0 ROOT-CAUSE FINDINGS:
+1. **DEAD 135.4 MiB `LLAMA_MTP_DRAFT_LM_HEAD_Q4=q4_0` BYPASS BUG:**
+   - `llama_model_borrow_shared_tensors(dft, tgt)` borrows `dft->output = tgt->output` WITHOUT borrowing
+     `output_draft_shortlist`! Then `qwen4exp.cpp:814` evaluates `(model.output != nullptr) ? &model : ...`,
+     picking `&model` (`dft`, where `output_draft_shortlist == nullptr`), silently falling back to 2-view
+     `mul_mat_vec_q_multi<Q6_K, 1>` (207.04 MB, 328.8 us/step = 1.282 ms/c @ dmax=4, 1.97 ms/c @ dmax=6)
+     while 135.40 MiB of allocated `Q4_0` shortlist VRAM sits completely unused on every profile!
+   - Fixing borrow + `qwen4exp.cpp`/`dflash.cpp` unlocks `Q4_0` (141.97 MB, -31.4% bytes, ~-0.40..0.60 ms/c)
+     OR lets us A/B `q4_0` vs `iq4_nl` vs reclaiming 135.4 MiB into `gwarm`!
+2. **RDNA4 `small_k` IGNORED IN `mmvq.cu` (`calc_rows_per_block` & `calc_nwarps`):**
+   - For `MTP blk.48 ffn_down_exps` (`IQ4_NL`, K=640 -> 20 blocks, n=1): RDNA4 forces `nwarps=8, rpb=1`
+     (`blocks_per_iter=128`), leaving 6 of 8 warps (75% of threads!) completely idle while paying 8-warp
+     `__syncthreads()` + LDS reduction across 25,600 blocks -> only 164.3 GB/s (25.7% peak, 56.1 us vs
+     36.5 us for 2x larger `gate_up`)!
+   - Same issue for `Q4_0` `output_draft_shortlist` (K=2560 -> 80 blocks vs 128 blocks/iter: 3/8 warps idle!).
+   - Same issue for `TGT ffn_down_shexp` (`Q8_0`, K=640 -> 20 blocks, n=5: 167.4 GB/s, 26.2% peak) and
+     `TGT hc_attn/ffn_down` (`Q8_0`, 10240x320, only 160 blocks across 64 CUs: 351.7 GB/s, 54.9% peak).
+3. **MoE `Q5_0` `down` (`rpb=8`) IS 2.1x SLOWER THAN `IQ4_NL` `down` (`63.7 us` vs `30.5 us`):**
+   - `Q5_0` is only 1.22x larger than `IQ4_NL` (22 vs 18 B/blk), yet `mul_mat_vec_q_moe<Q5_0, 8>` runs at
+     ~283 GB/s (63.7 us, 2.031 ms/c) vs `IQ4_NL` at ~482 GB/s (30.5 us, 0.766 ms/c). Must check VGPR/spill
+     and `rpb=2/4/8` for `Q5_0`, `IQ3_XXS`, and `IQ4_XS` in V1.1!
+
+------------------------------------------------------------------------
+3. EXACT BREAKDOWN OF HOST/BUBBLE GAP (speed-64k: 8.65 ms/c | ctx-256k@220K: 12.68 ms/c)
+------------------------------------------------------------------------
+Category                                                  speed-64k (gwarm=2640)    ctx-256k@220K (gwarm=1350)
+--------------------------------------------------------------------------------------------------------------
+(a) CPU cold_out tail wait behind GPU hot_out:
+    - A1 (-> moe_weighted_reduction_f32, 46.4/c)            1.842 ms/c (21.3%)        4.619 ms/c (36.4%)
+    - A2 (-> k_scatter_h2d_batch, verify split)             0.674 ms/c ( 7.8%)        2.280 ms/c (18.0%)
+    - A3 (topk_moe_cuda -> mul_mat_vec_q_moe)               0.508 ms/c ( 5.9%)        0.495 ms/c ( 3.9%)
+    SUBTOTAL (a) CPU Cold-Tail / Dual-Band Split            3.024 ms/c (35.0%)        7.394 ms/c (58.3%)
+
+(b) Sequential MTP draft host / launch gaps (d=4):
+    - B1 Inter-step host gaps (d0->d1->d2->d3, 2.9/c)       0.031 ms/c ( 0.4%)        ~0.03 ms/c
+    - B2 Intra-step launch gaps (<5us, 223.4/c)             0.700 ms/c ( 8.1%)        ~0.70 ms/c
+    - B3 Intra-step host gaps (>=5us, copyBuf->scatter)     0.786 ms/c ( 9.1%)        ~0.80 ms/c
+    SUBTOTAL (b) Sequential MTP Host / Launch               1.517 ms/c (17.5%)       ~1.53 ms/c (12.1%)
+
+(c) Target verify graph submission / sync / launch floor:
+    - D  Verify intra-graph dispatch floor (<5us, 1265/c)   4.027 ms/c (46.6%)       ~3.68 ms/c (29.0%)
+    - C1+C2+C3 Verify sync / accept / submit (>=5us)        0.082 ms/c ( 0.9%)       ~0.08 ms/c ( 0.6%)
+    SUBTOTAL (c) Verify Graph & Host Overhead               4.109 ms/c (47.5%)       ~3.76 ms/c (29.6%)
+
+KEY BUBBLE CONCLUSION:
+- Inter-step MTP host gap (`B1`) is ONLY `0.031 ms/c` (`~10 us/step`) — already near zero thanks to
+  `LLAMA_MTP_GPU_ARGMAX=1` + `LLAMA_MTP_DEV_DRAFT_H=1`.
+- Target verify sync/accept/submit (`C1+C2+C3`) is ONLY `0.082 ms/c`!
+- The TWO actionable bubble targets are:
+  1. **(a) CPU cold-tail wait (`3.02 ms/c` on `speed-64k`, `7.39 ms/c` on `ctx-256k @ 220K`)** ->
+     attackable via `LLAMA_DUAL_BAND_ADAPTIVE_WARM=1` (promoting session-hot cold experts into existing
+     VRAM warm budget!) AND/OR reclaiming unused VRAM into `gwarm`!
+  2. **(b3) MTP `copyBuffer -> k_scatter_h2d_batch` (`0.786 ms/c`)** -> inspect why `mtp_0/1` hits
+     `copyBuffer -> k_scatter_h2d_batch` with `~190 us` host pauses!
+
+------------------------------------------------------------------------
+4. LONG-CONTEXT KERNEL SPLIT: ctx-256k @ 220,468 TOKENS (dmax=4, gwarm=1350, 15 cycles)
+------------------------------------------------------------------------
+Measured: prompt_n=220,468 | pp=1,227.3 t/s | pred_n=90 | tg=85.36 t/s | 0 HIP-Graph fails
+Wall: 38.66 ms/c | GPU busy: 25.98 ms/c (67.2%) | Host/bubble: 12.68 ms/c | Dispatches: 1,701.0/c
+
+Top-15 Kernel Families @ 220K Depth:
+  1. mul_mat_vec_q_moe<                 97.1/c   6.182 ms/c  (23.79%)
+  2. mul_mat_vec_q<                    292.0/c   5.760 ms/c  (22.17%)
+  3. mul_mat_vec_q_multi<               57.5/c   4.446 ms/c  (17.11%)
+  4. flash_attn_tile<                   12.0/c   1.290 ms/c  ( 4.96%)  <-- Long-ctx sparse FA
+  5. dsv4_hc_pre_w_up_q8_0_f32<        108.2/c   1.278 ms/c  ( 4.92%)
+  6. mul_mat_vec_f_pair_kernel<         87.7/c   0.806 ms/c  ( 3.10%)
+  7. lightning_indexer_kernel_vec_mb<   12.0/c   0.732 ms/c  ( 2.82%)  <-- Long-ctx 220K Q4_0 indexer
+  8. topk_moe_cuda<                     51.7/c   0.695 ms/c  ( 2.68%)
+  9. top_k_radix_fused<                 12.0/c   0.675 ms/c  ( 2.60%)  <-- Long-ctx 220K radix top-k
+ 10. gated_delta_net_cuda<              36.0/c   0.615 ms/c  ( 2.37%)
+ 11. moe_weighted_reduction_f32         51.7/c   0.569 ms/c  ( 2.19%)
+ 12. mul_mat_vec_f_splitk_f32_kernel<   89.6/c   0.371 ms/c  ( 1.43%)
+ 13. dsv4_hc_post_rms_norm_mul_f32<     97.7/c   0.241 ms/c  ( 0.93%)
+ 14. ssm_conv_state_f32<                36.0/c   0.173 ms/c  ( 0.67%)
+ 15. flash_attn_ext_vec< (MTP 4K win)    3.7/c   0.167 ms/c  ( 0.64%)
+     (+ flash_attn_mask_to_sparse_scatter+count: 24.0/c, 0.240 ms/c [0.92%])
+
+LONG-CONTEXT CONCLUSION:
+- All long-context attention/indexer/top-k kernels combined = `3.104 ms/c` (`8.0%` of 38.66 ms/c wall):
+  `flash_attn_tile` (1.290 ms) + `lightning_indexer` (0.732 ms) + `top_k_radix_fused` (0.675 ms) +
+  `mask_to_sparse` (0.240 ms) + MTP `flash_attn_ext_vec` (0.167 ms).
+- Meanwhile, **CPU `cold_out` wait (`A1+A2` = `6.90 ms/c`, `17.8%` of wall)** is MORE THAN 2.2x LARGER than
+  the entire 220K attention + indexer + top-k stack combined!
+- Therefore, the highest-leverage long-context polish in V1 is:
+  (1) Fixing the dead 135.4 MiB `Q4_0` shortlist bug (either using Q4_0 to cut MTP lm_head 329->230 us,
+      or comparing against reclaiming 135.4 MiB into `gwarm`!),
+  (2) Hardening `LLAMA_DUAL_BAND_ADAPTIVE_WARM=1` to slash `cold_out` wait on multi-turn & long-context,
+  (3) Auditing `dual-2x128k` & `ctx-256k` `gwarm` headroom (currently 32,105 / 32,149 MiB vs 32,300 MiB cap),
+  (4) Tuning V1.1 MMVQ/MMVQ_MOE shapes (`Q5_0`, `IQ3_XXS`, `IQ4_XS`, `small_k`, `hc_down`, `shexp`).

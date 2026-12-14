@@ -1,0 +1,20 @@
+{
+  "hngram_0": {
+    "hngram": 0,
+    "tg_tps": 27.35,
+    "ml": 1.293,
+    "draft_acc": 116,
+    "draft_n": 2757,
+    "gfail": 0,
+    "sha": "5102949e59e14f29"
+  },
+  "hngram_1": {
+    "hngram": 1,
+    "tg_tps": 127.51,
+    "ml": 8.258,
+    "draft_acc": 450,
+    "draft_n": 615,
+    "gfail": 0,
+    "sha": "5102949e59e14f29"
+  }
+}
