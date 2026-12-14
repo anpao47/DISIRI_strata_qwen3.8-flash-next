@@ -1,0 +1,625 @@
+From c441768fb95f360d9d6df5d41de25be5f66227f2 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Sun, 13 Dec 2026 21:15:29 -0500
+Subject: [PATCH 66/66] strata-disiri(W1.1): dual-bus DDR5+PCIe 5.0 Split-Cold
+ MoE via zero-copy ROCm_Host & topk_moe partitioner
+
+---
+ ggml/src/ggml-backend.cpp       |  30 ++++-
+ ggml/src/ggml-cuda/fusion.cu    |  44 ++++++++
+ ggml/src/ggml-cuda/ggml-cuda.cu |   3 +-
+ ggml/src/ggml-cuda/topk-moe.cu  | 187 ++++++++++++++++++++++++++------
+ ggml/src/ggml-cuda/topk-moe.cuh |  10 +-
+ src/llama-graph.cpp             |  66 ++++++++++-
+ 6 files changed, 297 insertions(+), 43 deletions(-)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 0678914..5a767c6 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1582,6 +1582,28 @@ static void ggml_backend_sched_set_if_supported(ggml_backend_sched_t sched, stru
+     }
+ }
+ 
++// W1.1: Zero-copy pinned host weights (ROCm_Host / CUDA_Host) directly readable by GPU MUL_MAT_ID during decode (n_tokens <= 16)
++static bool ggml_backend_sched_is_zero_copy_host_weight(
++        ggml_backend_sched_t sched,
++        const struct ggml_tensor * node,
++        const struct ggml_tensor * src,
++        int backend_id) {
++    if (node == NULL || src == NULL || node->op != GGML_OP_MUL_MAT_ID || src != node->src[0]) {
++        return false;
++    }
++    if (node->src[2] == NULL || node->src[2]->ne[1] > 16) {
++        return false;
++    }
++    if (sched->host_bufts[backend_id] == NULL || sched->mapped_host_ptr_fn[backend_id] == NULL) {
++        return false;
++    }
++    ggml_backend_buffer_t src_buf = src->view_src ? src->view_src->buffer : src->buffer;
++    if (src_buf == NULL || src_buf->buft != sched->host_bufts[backend_id] || src->data == NULL) {
++        return false;
++    }
++    return sched->mapped_host_ptr_fn[backend_id](src->data) == src->data;
++}
++
+ // assigns backends to ops and splits the graph into subgraphs that can be computed on the same backend
+ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
+     // reset splits
+@@ -1887,7 +1909,9 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+                     ggml_backend_buffer_t src_buf = src->view_src ? src->view_src->buffer : src->buffer;
+                     if (src_buf != NULL && src_buf->usage == GGML_BACKEND_BUFFER_USAGE_WEIGHTS) {
+                         int src_backend_id = tensor_backend_id(src);
+-                        if (src_backend_id != cur_backend_id && !ggml_backend_sched_buffer_supported(sched, src, cur_backend_id)) {
++                        if (src_backend_id != cur_backend_id &&
++                                !ggml_backend_sched_buffer_supported(sched, src, cur_backend_id) &&
++                                !ggml_backend_sched_is_zero_copy_host_weight(sched, node, src, cur_backend_id)) {
+                             need_new_split = true;
+                             break;
+                         }
+@@ -1941,7 +1965,9 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+                 const int src_backend_id = sched->hv_tensor_backend_ids[src_id];
+                 GGML_ASSERT(src_backend_id != -1); // all inputs should be assigned by now
+ 
+-                if (src_backend_id != cur_backend_id && !ggml_backend_sched_buffer_supported(sched, src, cur_backend_id)) {
++                if (src_backend_id != cur_backend_id &&
++                        !ggml_backend_sched_buffer_supported(sched, src, cur_backend_id) &&
++                        !ggml_backend_sched_is_zero_copy_host_weight(sched, node, src, cur_backend_id)) {
+                     const bool is_split_host_copy = sched->n_copies == 1 && ggml_backend_sched_is_host_weight(src);
+                     bool new_copy = tensor_id_copy(src_id, cur_backend_id, 0) == NULL;
+                     int split_input_id = -1;
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index c3341c0..dc44723 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -3525,6 +3525,50 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+                                         }
+                                     }
+                                 }
++                                // W1.1: Detect Dual-Bus Split-Cold duplicate cold_map pair (cold_cpu_ids + cold_gpu_ids)
++                                if (n_maps >= 2 && logits->ne[1] <= 16 && weights->ne[1] <= 16) {
++                                    static const int split_cold_cfg = []() {
++                                        const char * e = getenv("LLAMA_DUAL_BAND_SPLIT_COLD");
++                                        return (e && e[0]) ? atoi(e) : 0;
++                                    }();
++                                    if (split_cold_cfg != 0) {
++                                        static const int split_pct = []() {
++                                            const char * e = getenv("LLAMA_DUAL_BAND_SPLIT_COLD_PCT");
++                                            return (e && e[0]) ? atoi(e) : 25;
++                                        }();
++                                        static const int split_max_bypass = []() {
++                                            const char * e = getenv("LLAMA_DUAL_BAND_SPLIT_COLD_MAX_BYPASS");
++                                            return (e && e[0]) ? atoi(e) : 0;
++                                        }();
++                                        static const int split_min_experts = []() {
++                                            const char * e = getenv("LLAMA_DUAL_BAND_SPLIT_COLD_MIN_EXPERTS");
++                                            return (e && e[0]) ? atoi(e) : 6;
++                                        }();
++                                        static const int split_max_gpu = []() {
++                                            const char * e = getenv("LLAMA_DUAL_BAND_SPLIT_COLD_MAX_GPU");
++                                            return (e && e[0]) ? atoi(e) : 6;
++                                        }();
++                                        for (int a = 0; a < n_maps && maps.split_cpu_map < 0; ++a) {
++                                            for (int b = a + 1; b < n_maps; ++b) {
++                                                if (maps.map[a] == maps.map[b]) {
++                                                    if (maps.mapped_dst[b] != nullptr && maps.mapped_dst[a] == nullptr) {
++                                                        maps.split_cpu_map = b;
++                                                        maps.split_gpu_map = a;
++                                                    } else {
++                                                        maps.split_cpu_map = a;
++                                                        maps.split_gpu_map = b;
++                                                    }
++                                                    maps.split_pct         = split_pct;
++                                                    maps.split_max_bypass  = split_max_bypass;
++                                                    maps.split_min_experts = split_min_experts;
++                                                    maps.split_max_gpu     = split_max_gpu;
++                                                    maps.sig_inc           = (uint32_t) ((logits->ne[1] + TOPK_MOE_ROWS_PER_BLOCK - 1) / TOPK_MOE_ROWS_PER_BLOCK);
++                                                    break;
++                                                }
++                                            }
++                                        }
++                                    }
++                                }
+                                 skip_extra = (last_gr - i) - ((int) ops.size() - 1);
+                             }
+                         }
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 8bd0957..37e58cb 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -3527,7 +3527,8 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                     if (node->src[j] != nullptr) {
+                         assert(node->src[j]->buffer);
+                         assert(node->src[j]->buffer->buft == ggml_backend_cuda_buffer_type(cuda_ctx->device) ||
+-                               (integrated && ggml_backend_buft_is_cuda_host(node->src[j]->buffer->buft)));
++                               (integrated && ggml_backend_buft_is_cuda_host(node->src[j]->buffer->buft)) ||
++                               (node->op == GGML_OP_MUL_MAT_ID && j == 0 && ggml_backend_buft_is_cuda_host(node->src[j]->buffer->buft)));
+                     }
+                 }
+ #else
+diff --git a/ggml/src/ggml-cuda/topk-moe.cu b/ggml/src/ggml-cuda/topk-moe.cu
+index fd52762..49033b3 100644
+--- a/ggml/src/ggml-cuda/topk-moe.cu
++++ b/ggml/src/ggml-cuda/topk-moe.cu
+@@ -152,7 +152,7 @@ static __device__ constexpr int calc_experts_per_thread(int n_experts, int warp_
+ 
+     It is intended as fusion of softmax->top-k->get_rows pipeline for MoE models
+ */
+-template <int n_experts, bool has_bias>
++template <int n_experts, bool has_bias, bool split_cold = false>
+ __launch_bounds__(TOPK_MOE_ROWS_PER_BLOCK * ggml_cuda_get_physical_warp_size(), 1)
+ __global__ void topk_moe_cuda(const float *         logits,
+                               float *               weights,
+@@ -166,23 +166,30 @@ __global__ void topk_moe_cuda(const float *         logits,
+                               const ggml_cuda_topk_moe_maps maps) {
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+ 
++    [[maybe_unused]] __shared__ int32_t s_cold[split_cold ? 256 : 1];
++    [[maybe_unused]] __shared__ int32_t s_uid[split_cold ? 64 : 1];
++    [[maybe_unused]] __shared__ uint8_t s_ucnt[split_cold ? 64 : 1];
++    [[maybe_unused]] __shared__ uint8_t s_ugpu[split_cold ? 64 : 1];
++    [[maybe_unused]] __shared__ int     s_kuniq;
++
++    const int n_passes = split_cold ? ((n_rows + TOPK_MOE_ROWS_PER_BLOCK - 1) / TOPK_MOE_ROWS_PER_BLOCK) : 1;
++
++    for (int pass = 0; pass < n_passes; ++pass) {
+ #if defined(GGML_USE_MUSA)
+     // MUSA: every warp of a partially filled block must reach the barrier below.
+-    const int row = MIN(blockIdx.x * blockDim.y + threadIdx.y, n_rows - 1);
++    const int row = MIN((split_cold ? pass : (int) blockIdx.x) * (int) blockDim.y + (int) threadIdx.y, n_rows - 1);
+     const bool valid_row = true;
+ #else
+-    const int row = blockIdx.x * blockDim.y + threadIdx.y;
++    const int row = (split_cold ? pass : (int) blockIdx.x) * (int) blockDim.y + (int) threadIdx.y;
+     const bool valid_row = row < n_rows;
+ #endif // defined(GGML_USE_MUSA)
+-    if (!valid_row && maps.signal_ptr == nullptr) {
++    if (!split_cold && !valid_row && maps.signal_ptr == nullptr) {
+         return;
+     }
+ 
+-    if (valid_row) {
+-        logits += n_experts * row;
+-        weights += n_expert_used * row;
+-        ids += n_experts * row;
+-    }
++    const float * logits_row  = valid_row ? (logits  + n_experts * row)     : logits;
++    float *       weights_row = valid_row ? (weights + n_expert_used * row) : weights;
++    int32_t *     ids_row     = valid_row ? (ids     + n_experts * row)     : ids;
+ 
+     constexpr int experts_per_thread = calc_experts_per_thread(n_experts, warp_size);
+ 
+@@ -194,12 +201,14 @@ __global__ void topk_moe_cuda(const float *         logits,
+         wt[i] = -INFINITY;
+     }
+ 
+-    ggml_cuda_pdl_sync();
++    if (pass == 0) {
++        ggml_cuda_pdl_sync();
++    }
+     if (valid_row) {
+ #pragma unroll
+         for (int i = 0; i < n_experts; i += warp_size) {
+             const int expert  = i + threadIdx.x;
+-            wt[i / warp_size] = (n_experts % warp_size == 0 || expert < n_experts) ? logits[expert] : -INFINITY;
++            wt[i / warp_size] = (n_experts % warp_size == 0 || expert < n_experts) ? logits_row[expert] : -INFINITY;
+         }
+     }
+ 
+@@ -335,14 +344,25 @@ __global__ void topk_moe_cuda(const float *         logits,
+         }
+ 
+         if ((max_expert & (warp_size - 1)) == threadIdx.x) {
+-            ids[k] = max_expert;
++            ids_row[k] = max_expert;
+ #pragma unroll
+             for (int m = 0; m < ggml_cuda_topk_moe_maps::MAX_MAPS; ++m) {
+                 if (m < maps.n_maps) {
+                     const int32_t mapped_id = maps.map[m][max_expert];
+-                    maps.dst[m][row * n_expert_used + k] = mapped_id;
+-                    if (maps.mapped_dst[m] != nullptr) {
+-                        maps.mapped_dst[m][row * n_expert_used + k] = mapped_id;
++                    if constexpr (split_cold) {
++                        if (m == maps.split_cpu_map) {
++                            s_cold[row * n_expert_used + k] = mapped_id;
++                        } else if (m != maps.split_gpu_map) {
++                            maps.dst[m][row * n_expert_used + k] = mapped_id;
++                            if (maps.mapped_dst[m] != nullptr) {
++                                maps.mapped_dst[m][row * n_expert_used + k] = mapped_id;
++                            }
++                        }
++                    } else {
++                        maps.dst[m][row * n_expert_used + k] = mapped_id;
++                        if (maps.mapped_dst[m] != nullptr) {
++                            maps.mapped_dst[m][row * n_expert_used + k] = mapped_id;
++                        }
+                     }
+                 }
+             }
+@@ -370,23 +390,110 @@ __global__ void topk_moe_cuda(const float *         logits,
+     for (int i = 0; i < experts_per_thread; i++) {
+         const int idx = i * warp_size + threadIdx.x;
+         if (idx < n_expert_used) {
+-            weights[idx] = output_weights[i] * scale_val;
++            weights_row[idx] = output_weights[i] * scale_val;
+         }
+     }
+     } // end if (valid_row)
++    } // end for (pass)
++
++    if constexpr (split_cold) {
++        __syncthreads();
++        const int total_slots = n_rows * n_expert_used;
++        if (threadIdx.x == 0 && threadIdx.y == 0) {
++            int k_uniq = 0;
++            for (int idx = 0; idx < total_slots; ++idx) {
++                const int32_t cid = s_cold[idx];
++                if (cid < 0) continue;
++                int found = -1;
++                for (int u = 0; u < k_uniq; ++u) {
++                    if (s_uid[u] == cid) {
++                        found = u;
++                        break;
++                    }
++                }
++                if (found >= 0) {
++                    s_ucnt[found]++;
++                } else if (k_uniq < 64) {
++                    s_uid[k_uniq]  = cid;
++                    s_ucnt[k_uniq] = 1;
++                    s_ugpu[k_uniq] = 0;
++                    k_uniq++;
++                }
++            }
++
++            int k_gpu = 0;
++            if (k_uniq > 0) {
++                if (maps.split_max_bypass > 0 && k_uniq <= maps.split_max_bypass) {
++                    k_gpu = k_uniq;
++                } else if (k_uniq >= maps.split_min_experts) {
++                    // Account for GPU hot+warm+shexp head-start (~split_min_experts - 2 CPU experts)
++                    // so GPU cold_gpu_out finishes <= CPU cold_cpu_out without overshooting GPU critical path.
++                    const int offset = maps.split_min_experts > 2 ? (maps.split_min_experts - 2) : 0;
++                    const int eff    = k_uniq - offset;
++                    k_gpu = (eff * maps.split_pct + 50) / 100;
++                    if (k_gpu < 1) k_gpu = 1;
++                    if (k_gpu > maps.split_max_gpu) k_gpu = maps.split_max_gpu;
++                    if (k_gpu >= k_uniq) k_gpu = k_uniq - 1;
++                }
++            }
++
++            // Pick k_gpu unique cold experts with highest multi-token reuse count (zero extra PCIe bytes on GPU L3!)
++            for (int g = 0; g < k_gpu; ++g) {
++                int best_u = -1;
++                for (int u = 0; u < k_uniq; ++u) {
++                    if (s_ugpu[u]) continue;
++                    if (best_u < 0 || s_ucnt[u] > s_ucnt[best_u] ||
++                        (s_ucnt[u] == s_ucnt[best_u] && s_uid[u] < s_uid[best_u])) {
++                        best_u = u;
++                    }
++                }
++                if (best_u >= 0) {
++                    s_ugpu[best_u] = 1;
++                }
++            }
++            s_kuniq = k_uniq;
++        }
++        __syncthreads();
++
++        int32_t * dst_cpu = maps.dst[maps.split_cpu_map];
++        int32_t * map_cpu = maps.mapped_dst[maps.split_cpu_map];
++        int32_t * dst_gpu = maps.dst[maps.split_gpu_map];
++        const int k_uniq  = s_kuniq;
++        const int tid     = threadIdx.y * warp_size + threadIdx.x;
++        const int nthr    = blockDim.y * warp_size;
++        for (int idx = tid; idx < total_slots; idx += nthr) {
++            const int32_t cid = s_cold[idx];
++            bool to_gpu = false;
++            if (cid >= 0) {
++                for (int u = 0; u < k_uniq; ++u) {
++                    if (s_uid[u] == cid) {
++                        to_gpu = (s_ugpu[u] != 0);
++                        break;
++                    }
++                }
++            }
++            const int32_t cpu_v = to_gpu ? -1 : cid;
++            const int32_t gpu_v = to_gpu ? cid : -1;
++            dst_cpu[idx] = cpu_v;
++            if (map_cpu != nullptr) {
++                map_cpu[idx] = cpu_v;
++            }
++            dst_gpu[idx] = gpu_v;
++        }
++    }
+ 
+ #ifdef GGML_USE_HIP
+     if (maps.signal_ptr != nullptr) {
+         __syncthreads();
+         if (threadIdx.x == 0 && threadIdx.y == 0) {
+             __threadfence_system();
+-            __hip_atomic_fetch_add(maps.signal_ptr, 1u, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
++            __hip_atomic_fetch_add(maps.signal_ptr, maps.sig_inc, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
+         }
+     }
+ #endif
+ }
+ 
+-template<bool has_bias>
++template<bool has_bias, bool split_cold = false>
+ static void launch_topk_moe_cuda(ggml_backend_cuda_context &     ctx,
+                                  const float *                   logits,
+                                  float *                         weights,
+@@ -403,62 +510,62 @@ static void launch_topk_moe_cuda(ggml_backend_cuda_context &     ctx,
+                 "delayed softmax is not supported with weight normalization");
+     const int    rows_per_block = TOPK_MOE_ROWS_PER_BLOCK;
+     const int warp_size = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
+-    dim3         grid_dims((n_rows + rows_per_block - 1) / rows_per_block, 1, 1);
++    dim3         grid_dims(split_cold ? 1 : ((n_rows + rows_per_block - 1) / rows_per_block), 1, 1);
+     dim3         block_dims(warp_size, rows_per_block, 1);
+     cudaStream_t stream = ctx.stream();
+     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
+ 
+     switch (n_expert) {
+         case 1:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<1, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<1, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 2:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<2, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<2, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 4:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<4, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<4, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 8:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<8, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<8, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 16:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<16, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<16, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 32:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<32, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<32, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 64:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<64, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<64, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 128:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<128, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<128, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 256:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<256, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<256, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 288: // StepFun 3.7
+-            ggml_cuda_kernel_launch(topk_moe_cuda<288, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<288, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 384: // DeepSeek V4.1
+-            ggml_cuda_kernel_launch(topk_moe_cuda<384, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<384, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 512:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<512, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<512, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         case 576:
+-            ggml_cuda_kernel_launch(topk_moe_cuda<576, has_bias>, launch_params,
++            ggml_cuda_kernel_launch((topk_moe_cuda<576, has_bias, split_cold>), launch_params,
+                 logits, weights, ids, bias, n_rows, n_expert_used, clamp_val, scale_val, config, maps);
+             break;
+         default:
+@@ -513,11 +620,21 @@ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context &     ctx,
+     config.n_group_used      = args.n_group_used;
+     config.norm_bias         = norm_bias;
+ 
+-    if (bias) {
+-        launch_topk_moe_cuda<true>(ctx, logits_d, weights_d, ids_d, bias_d, n_rows, n_experts, n_expert_used, clamp_val,
++    const bool use_split_cold = (maps.split_cpu_map >= 0 && maps.split_gpu_map >= 0 &&
++                                 n_rows <= 16 && n_expert_used <= 16);
++    if (use_split_cold) {
++        if (bias) {
++            launch_topk_moe_cuda<true, true>(ctx, logits_d, weights_d, ids_d, bias_d, n_rows, n_experts, n_expert_used, clamp_val,
++                                 scale_val, config, maps);
++        } else {
++            launch_topk_moe_cuda<false, true>(ctx, logits_d, weights_d, ids_d, bias_d, n_rows, n_experts, n_expert_used, clamp_val,
++                                 scale_val, config, maps);
++        }
++    } else if (bias) {
++        launch_topk_moe_cuda<true, false>(ctx, logits_d, weights_d, ids_d, bias_d, n_rows, n_experts, n_expert_used, clamp_val,
+                              scale_val, config, maps);
+     } else {
+-        launch_topk_moe_cuda<false>(ctx, logits_d, weights_d, ids_d, bias_d, n_rows, n_experts, n_expert_used, clamp_val,
++        launch_topk_moe_cuda<false, false>(ctx, logits_d, weights_d, ids_d, bias_d, n_rows, n_experts, n_expert_used, clamp_val,
+                              scale_val, config, maps);
+     }
+ }
+diff --git a/ggml/src/ggml-cuda/topk-moe.cuh b/ggml/src/ggml-cuda/topk-moe.cuh
+index 685c594..65921b4 100644
+--- a/ggml/src/ggml-cuda/topk-moe.cuh
++++ b/ggml/src/ggml-cuda/topk-moe.cuh
+@@ -20,12 +20,20 @@ struct ggml_cuda_topk_moe_args {
+ };
+ 
+ struct ggml_cuda_topk_moe_maps {
+-    static constexpr int MAX_MAPS = 3;
++    static constexpr int MAX_MAPS = 4;
+     int n_maps = 0;
+     const int32_t * map[MAX_MAPS] = {};
+     int32_t *       dst[MAX_MAPS] = {};
+     int32_t *       mapped_dst[MAX_MAPS] = {};
+     uint32_t *      signal_ptr = nullptr;
++    uint32_t        sig_inc = 1;
++    // W1.1 Dual-Bus Split-Cold dynamic partitioner (disabled when split_cpu_map < 0)
++    int             split_cpu_map     = -1;
++    int             split_gpu_map     = -1;
++    int             split_pct         = 25;
++    int             split_max_bypass  = 0;
++    int             split_min_experts = 6;
++    int             split_max_gpu     = 6;
+ };
+ 
+ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context &     ctx,
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index ddcf326..f5af243 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2679,8 +2679,11 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     ggml_tensor * hot_ids      = nullptr;
+     ggml_tensor * hot_tail_ids = nullptr;
+     ggml_tensor * cold_ids     = nullptr;
++    ggml_tensor * cold_gpu_ids = nullptr;
+     ggml_tensor * warm_ids     = nullptr;
++    ggml_backend_t split_cold_gpu = nullptr;
+     bool use_static_warm       = false;
++    const bool has_bias = up_exps_b || gate_exps_b || gate_up_exps_b;
+     if (is_dual_band) {
+         const auto & layer = model.layers[il];
+         ggml_tensor * ids_flat = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
+@@ -2698,24 +2701,51 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                            moe_cache == nullptr &&
+                            layer.ffn_down_exps_warm != nullptr &&
+                            layer.ffn_exp_map_warm   != nullptr);
++        ggml_tensor * cold_map = nullptr;
+         if (use_static_warm) {
+             warm_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_warm, ids_flat), n_expert_used, n_tokens);
+             ggml_build_forward_expand(gf, warm_ids);
+ 
+             if (layer.ffn_exp_map_cold_tail != nullptr) {
+-                cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold_tail, ids_flat), n_expert_used, n_tokens);
++                cold_map = layer.ffn_exp_map_cold_tail;
++                cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, cold_map, ids_flat), n_expert_used, n_tokens);
+                 ggml_build_forward_expand(gf, cold_ids);
+             }
+         } else {
+-            cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, layer.ffn_exp_map_cold, ids_flat), n_expert_used, n_tokens);
++            cold_map = layer.ffn_exp_map_cold;
++            cold_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, cold_map, ids_flat), n_expert_used, n_tokens);
+             ggml_build_forward_expand(gf, cold_ids);
+         }
++
++        // W1.1: Dual-Bus Split-Cold (ROCm0 direct zero-copy ROCm_Host cold experts overlapping with CPU cold_out)
++        static const bool split_cold_enabled = []() {
++            const char * e = getenv("LLAMA_DUAL_BAND_SPLIT_COLD");
++            return e != nullptr && atoi(e) != 0;
++        }();
++        const bool n_exp_topk_ok = (((n_expert & (n_expert - 1)) == 0 && n_expert <= 512) ||
++                                    n_expert == 288 || n_expert == 384 || n_expert == 576);
++        if (split_cold_enabled && moe_cache == nullptr && cold_map != nullptr &&
++            n_tokens >= 1 && n_tokens <= 16 && n_expert_used <= 16 && n_exp_topk_ok &&
++            !cparams.moe_random_routing && !has_bias && !post_exp_norm &&
++            sched != nullptr && ggml_backend_sched_get_n_backends(sched) >= 2 &&
++            layer.ffn_down_exps_cold != nullptr && layer.ffn_down_exps_cold->buffer != nullptr &&
++            ggml_backend_buffer_is_host(layer.ffn_down_exps_cold->buffer) &&
++            strstr(ggml_backend_buffer_name(layer.ffn_down_exps_cold->buffer), "_Host") != nullptr &&
++            (layer.ffn_gate_up_exps_cold == nullptr ||
++             (layer.ffn_gate_up_exps_cold->buffer != nullptr &&
++              strstr(ggml_backend_buffer_name(layer.ffn_gate_up_exps_cold->buffer), "_Host") != nullptr))) {
++            ggml_backend_t b0 = ggml_backend_sched_get_backend(sched, 0);
++            if (b0 != nullptr && ggml_backend_dev_type(ggml_backend_get_device(b0)) == GGML_BACKEND_DEVICE_TYPE_GPU) {
++                split_cold_gpu = b0;
++                cold_gpu_ids = ggml_reshape_2d(ctx0, ggml_get_rows(ctx0, cold_map, ids_flat), n_expert_used, n_tokens);
++                ggml_build_forward_expand(gf, cold_gpu_ids);
++            }
++        }
+     }
+ 
+     // the experts of host-resident layers may be read from the MoE cache (see llama_moe_cache::build_lookup)
+     // In Hybrid Dual-Band mode (is_dual_band && moe_cache != nullptr), the mini warm cache wraps ONLY *_exps_cold
+     // during small-batch decode (ubatch <= 32, or in-graph for ubatch <= 8), while large-batch prefill bypasses it for contiguous DMA.
+-    const bool has_bias = up_exps_b || gate_exps_b || gate_up_exps_b;
+     const llama_moe_cache_lookup cache = (moe_cache == nullptr) ? llama_moe_cache_lookup{} :
+         is_dual_band ?
+             moe_cache->build_lookup(*this, { il, model.layers[il].ffn_up_exps_cold, model.layers[il].ffn_gate_exps_cold, model.layers[il].ffn_down_exps_cold, model.layers[il].ffn_gate_up_exps_cold, weight_before_ffn, has_bias, cold_ids }, selected_experts) :
+@@ -2733,12 +2763,16 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     // the experts selected by mm_ids, up to the down projection, from the MoE cache if cached
+     // ids are the selected experts, for the biases and scales
+     auto build_experts_with = [&](ggml_tensor * w_up, ggml_tensor * w_gate, ggml_tensor * w_down, ggml_tensor * w_gate_up,
+-                                  ggml_tensor * cur, ggml_tensor * ids, ggml_tensor * mm_ids, bool cached) {
++                                  ggml_tensor * cur, ggml_tensor * ids, ggml_tensor * mm_ids, bool cached,
++                                  ggml_backend_t force_backend = nullptr) {
+         ggml_tensor * up = nullptr;
+ 
+         if (w_gate_up) {
+             // merged gate_up path: one mul_mat_id, then split into gate and up views
+             ggml_tensor * gate_up = build_lora_mm_id(w_gate_up, cur, ids, mm_ids, cached); // [n_ff*2, n_expert_used, n_tokens]
++            if (force_backend != nullptr) {
++                ggml_backend_sched_set_tensor_backend(sched, gate_up, force_backend);
++            }
+             cb(gate_up, "ffn_moe_gate_up", il);
+ 
+             if (gate_up_exps_b) {
+@@ -2754,6 +2788,9 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         } else {
+             // separate gate and up path
+             up = build_lora_mm_id(w_up, cur, ids, mm_ids, cached); // [n_ff, n_expert_used, n_tokens]
++            if (force_backend != nullptr) {
++                ggml_backend_sched_set_tensor_backend(sched, up, force_backend);
++            }
+             cb(up, "ffn_moe_up", il);
+ 
+             if (up_exps_b) {
+@@ -2763,6 +2800,9 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+ 
+             if (w_gate) {
+                 cur = build_lora_mm_id(w_gate, cur, ids, mm_ids, cached); // [n_ff, n_expert_used, n_tokens]
++                if (force_backend != nullptr) {
++                    ggml_backend_sched_set_tensor_backend(sched, cur, force_backend);
++                }
+                 cb(cur, "ffn_moe_gate", il);
+             } else {
+                 cur = up;
+@@ -2872,7 +2912,14 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+             cur = amax_src1.res;
+         }
+ 
++        if (force_backend != nullptr) {
++            ggml_backend_sched_set_tensor_backend(sched, cur, force_backend);
++        }
++
+         ggml_tensor * experts = build_lora_mm_id(w_down, cur, ids, mm_ids, cached); // [n_embd, n_expert_used, n_tokens]
++        if (force_backend != nullptr) {
++            ggml_backend_sched_set_tensor_backend(sched, experts, force_backend);
++        }
+         cb(experts, "ffn_moe_down", il);
+ 
+         if (amax_src1.scale_s) {
+@@ -2927,6 +2974,17 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+                 on_after_hot();
+             }
+ 
++            // W1.1: GPU zero-copy ROCm_Host cold experts run right after hot+warm+shexp in the SAME GPU split,
++            // overlapping with CPU executing the remaining disjoint cold_cpu_ids!
++            if (cold_gpu_ids != nullptr && split_cold_gpu != nullptr) {
++                ggml_tensor * cold_gpu_out = build_experts_with(
++                    layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold,
++                    cur, selected_experts, cold_gpu_ids, false, split_cold_gpu);
++                hot_out = ggml_add(ctx0, hot_out, cold_gpu_out);
++                ggml_backend_sched_set_tensor_backend(sched, hot_out, split_cold_gpu);
++                ggml_build_forward_expand(gf, hot_out);
++            }
++
+             if (cold_ids != nullptr) {
+                 ggml_tensor * cold_out = build_experts_with(layer.ffn_up_exps_cold, layer.ffn_gate_exps_cold, layer.ffn_down_exps_cold, layer.ffn_gate_up_exps_cold, cur, selected_experts, cold_ids, false);
+                 if (hot_tail_ids != nullptr) {
+-- 
+2.53.0
+

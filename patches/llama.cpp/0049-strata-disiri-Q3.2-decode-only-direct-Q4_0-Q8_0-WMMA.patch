@@ -1,7 +1,7 @@
 From 6c447267fbaae8e5cf7c0d4a6d30a7e02cfbb3fb Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 23:56:47 -0500
-Subject: [PATCH 49/64] strata-disiri: Q3.2 decode-only direct Q4_0/Q8_0 WMMA
+Subject: [PATCH 49/66] strata-disiri: Q3.2 decode-only direct Q4_0/Q8_0 WMMA
  FA (K>=1024) and ADD+DSV4_HC_POST+RMS_NORM+MUL fusion
 
 ---

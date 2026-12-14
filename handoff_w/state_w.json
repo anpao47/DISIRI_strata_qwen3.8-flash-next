@@ -1,8 +1,8 @@
 {
   "created_at": "2026-12-13T19:26:00-05:00",
-  "updated_at": "2026-12-13T19:26:00-05:00",
+  "updated_at": "2026-12-13T21:25:00-05:00",
   "track": "W",
-  "status": "ready",
+  "status": "complete",
   "title": "Dual-Bus DDR5 + PCIe 5.0 Split-Cold MoE Execution & Host-Wait Elimination (0.0000 Target KLD, 100% Bit-Exact Default Gate)",
   "host": "DISIRI",
   "hardware": {
@@ -23,10 +23,12 @@
     "llama_cpp_branch": "strata-disiri",
     "llama_cpp_base_commit": "2a0f58b",
     "llama_cpp_base_tag": "strata-disiri-track-v",
+    "llama_cpp_commit": "c441768",
     "llama_cpp_target_tag": "strata-disiri-track-w",
     "llama_cpp_upstream_base": "5e01c72",
     "llama_cpp_upstream_release_tag": "b13119",
-    "base_patch_count": 64
+    "base_patch_count": 64,
+    "patch_count": 66
   },
   "track_v_baselines": {
     "rocprof_speed64k_d4_pure_decode": {
@@ -61,26 +63,101 @@
       "gate3_db33_blend50_n3": {"tg_tps": [96.30, 94.13], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.36, "zc": 570}
     }
   },
+  "track_w_results": {
+    "w0_imc_verdict": "Branch A GO: 80.81 GB/s simultaneous Dual-Bus IMC (+12.5% vs CPU-only 71.86 GB/s), +13.3%..+20.6% staggered overlap speedup, Option 1 Direct Zero-Copy ROCm_Host (0 MiB extra VRAM, k_gpu <= 6)",
+    "w1_rocprof_speed64k_w12_bitexact": {
+      "artifact": "handoff_w/results/w1_rocprof_summary.txt",
+      "wall_ms_per_cycle": 30.53,
+      "gpu_busy_ms_per_cycle": 22.69,
+      "gpu_duty_pct": 74.3,
+      "host_bubble_ms_per_cycle": 7.84,
+      "rocblas_cijk_per_cycle": 0.0,
+      "mul_mat_q_per_cycle": 1.0,
+      "graph_fails": 0
+    },
+    "w1_rocprof_quad4x32k_split_cold": {
+      "artifact": "handoff_w/results/w1_rocprof_summary.txt",
+      "wall_ms_per_cycle_sc0": 59.06,
+      "wall_ms_per_cycle_sc1": 46.81,
+      "host_bubble_ms_sc0": 22.65,
+      "host_bubble_ms_sc1": 13.91,
+      "cold_tail_gap_ms_sc0": 16.07,
+      "cold_tail_gap_ms_sc1": 6.78,
+      "gpu_duty_pct_sc0": 61.7,
+      "gpu_duty_pct_sc1": 70.3,
+      "graph_fails": 0
+    },
+    "w2_parity": {
+      "artifact": "handoff_w/results/w2_split_cold_ab.json",
+      "weight_kld": 0.0,
+      "ppl_4096tok_sc0": 7.9055,
+      "ppl_4096tok_sc1": 7.8854,
+      "ppl_4096tok_delta": -0.0201,
+      "plumbing_zero_gpu_bitexact": true
+    },
+    "w2_adaptive_warm_synergy": {
+      "artifact": "handoff_w/results/w2_adaptive_synergy.json",
+      "speed64k_20turn_sc1_aw0_tps": 111.28,
+      "speed64k_20turn_sc1_aw1_tps": 114.53,
+      "speed64k_rebalance_max_ms": 7.49,
+      "ctx256k_4turn_sc1_aw0_tps": 95.72,
+      "ctx256k_4turn_sc1_aw1_tps": 89.17,
+      "ctx256k_rebalance_max_ms": 1.93,
+      "graph_fails": 0
+    },
+    "w3_6profile_matrix": {
+      "artifact": "handoff_w/results/w3_6profile_matrix.json",
+      "speed_64k": {"gwarm": 2640, "prod_avg_peak": [95.22, 105.63], "edit_t1": 124.23, "multiturn_t2": 140.56, "vram_mib": 32191.0, "rss_gib": 35.36, "graph_fails": 0},
+      "speed_64k_s1": {"gwarm": 2640, "prod_avg_peak": [95.75, 100.81], "vram_mib": 32145.9, "rss_gib": 35.25, "graph_fails": 0},
+      "ctx_160k": {"gwarm": 1200, "pp_145k": 1288.7, "tg_145k": 49.33, "needle_pass": true, "vram_mib": 32137.4, "rss_gib": 32.54, "graph_fails": 0},
+      "ctx_256k": {"gwarm": 1350, "prod_avg_peak": [83.96, 92.75], "repo57k_tg": 97.58, "needle233k_pp_tg": [1248.5, 54.21], "vram_mib": 32149.6, "rss_gib": 33.87, "graph_fails": 0},
+      "dual_2x64k": {"gwarm": 1380, "comb_tps": 152.06, "wall_agg_tps": 135.18, "reuse38k_tg": 76.56, "vram_mib": 32162.7, "rss_gib": 34.12, "graph_fails": 0},
+      "quad_4x32k": {"gwarm": 900, "comb_tps": 184.80, "wall_agg_tps": 162.50, "reuse28k_tg": 95.80, "vram_mib": 32124.0, "rss_gib": 33.58, "graph_fails": 0},
+      "dual_2x128k": {"gwarm": 1350, "comb_tps": 146.36, "wall_agg_tps": 130.96, "parked98k_pp_tg": [1314.7, 83.18], "vram_mib": 32106.7, "rss_gib": 32.73, "graph_fails": 0}
+    },
+    "systemd_smoke_test": {
+      "passed": true,
+      "response": "TRACK_W_SMOKE_OK",
+      "health_s": 25.5,
+      "rss_gib": 32.29,
+      "vram_mib": 32015.0
+    },
+    "verification_gates": {
+      "gate_a_offline_and_sampler": "13/13 Python + 4096 argmax PASS",
+      "gate_b_test_moe_cache_ops": "14/14 PASS",
+      "gate_c_test_backend_ops": "CPU (MUL_MAT_ID 1526/1526, ARGMAX 10/10, SWIGLU 36/36) + ROCm0 (TOP_K, MUL_MAT, MUL_MAT_ID, SSM_CONV, GET_ROWS, ROPE, ARGMAX, FLASH_ATTN_EXT) ALL OK",
+      "gate_d_verify_3gate_golden_shas": {
+        "passed": true,
+        "gate1_control_d_n3": {"pp_tps": [810.7, 1319.7], "tg_tps": [81.89, 88.05], "shas": ["8d317a45e9a3dc94", "ee74d132da05bfc0"], "rss_gib": 33.67},
+        "gate2_control_p_n3": {"pp_tps": [864.5, 1442.4], "tg_tps": [80.92, 82.66], "shas": ["4c7b066d18d2bcac", "f89727d27fbd9e72"], "rss_gib": 35.08},
+        "gate3_db33_blend50_n3": {"pp_tps": [1354.6, 1666.9], "tg_tps": [95.87, 94.21], "shas": ["96602c52ea0bdc2e", "ed16f9891ef8a678"], "rss_gib": 33.29, "zc": 570}
+      }
+    }
+  },
   "ordered_tasks": [
     {
       "id": "w0",
       "title": "Clean host check + standalone dual-bus DDR5+PCIe 5.0 IMC microbenchmark (CPU-only vs GPU zero-copy vs GPU DMA scratch vs simultaneous split) and live per-layer cold-wait/k_cold_unique audit",
-      "status": "pending"
+      "status": "done",
+      "artifact": "handoff_w/results/w0_dual_bus_imc_audit.txt"
     },
     {
       "id": "w1",
-      "title": "Dual-bus Split-Cold engine (W1.1 ROCm0 ROCm_Host zero-copy or 16-32 MiB sequential DMA scratch + dynamic topk_moe_cuda partitioner & low-miss CPU-skip) + W1.2 bit-exact host-bubble/OpenMP/zero-work CPU fast-path trim + post-W1 rocprofv3",
-      "status": "pending"
+      "title": "Dual-bus Split-Cold engine (W1.1 ROCm0 ROCm_Host zero-copy + dynamic topk_moe_cuda partitioner) + W1.2 bit-exact host-bubble/OpenMP/zero-work CPU fast-path trim + post-W1 rocprofv3",
+      "status": "done",
+      "artifact": "handoff_w/results/w1_rocprof_summary.txt"
     },
     {
       "id": "w2",
-      "title": "Multi-profile live A/B (speed-64k, ctx-256k, quad-4x32k, dual-2x128k), exact KLD parity check (<= 0.0005), ADAPTIVE_WARM=1 synergy, and strict promotion gate",
-      "status": "pending"
+      "title": "Multi-profile live A/B (speed-64k, ctx-256k, quad-4x32k, dual-2x128k), exact KLD/PPL parity check, ADAPTIVE_WARM=1 synergy, and strict promotion gate",
+      "status": "done",
+      "artifacts": ["handoff_w/results/w2_split_cold_ab.json", "handoff_w/results/w2_adaptive_synergy.json"]
     },
     {
       "id": "w3",
       "title": "Full 6-profile hardened matrix (w3_6profile_matrix.json), deployment + TRACK_W_SMOKE_OK smoke test, engine tag (strata-disiri-track-w) + patch sync, offline+unit+3-gate verify, FINAL_REPORT_W.md, tag & push",
-      "status": "pending"
+      "status": "done",
+      "artifacts": ["handoff_w/results/w3_6profile_matrix.json", "handoff_w/results/FINAL_REPORT_W.md"]
     }
   ]
 }

@@ -1,0 +1,62 @@
+=== STRATA-DISIRI POST-W1 STEADY-STATE DECODE ROCPROFV3 SUMMARY (speed-64k W1.2 + quad-4x32k W1.1/W1.2) ===
+Date: 2026-12-13
+Host: DISIRI — Ryzen 9 9950X (16c/32t, GOMP_SPINCOUNT=5000000) + Radeon AI PRO R9700 (gfx1201, ROCm0 exclusive)
+
+--------------------------------------------------------------------------------
+1. SPEED-64K PURE STEADY-STATE DECODE (dmax=4, gwarm=2640, q4_0, SPLIT_COLD=0, 100% BIT-EXACT W1.2)
+--------------------------------------------------------------------------------
+Steady-state window (last 30 verify cycles, anchored on lm_head Q6_K):
+  Wall time/cycle : 30.53 ms/c (vs Track V 31.95 ms/c -> -1.42 ms/c, -4.44% wall / +4.65% cycle rate!)
+  GPU busy/cycle  : 22.69 ms/c (vs Track V 23.09 ms/c -> -0.40 ms/c; 74.3% duty vs 72.3% = +2.0 pp!)
+  Host/bubble gap :  7.84 ms/c (vs Track V  8.87 ms/c -> -1.03 ms/c, -11.6% host bubble eliminated!)
+  Cold-tail gap   :  2.44 ms/c (A1+A2 -> moe_weighted_reduction + k_scatter_h2d_batch)
+  Dispatches/cycle: 1,605.9 | rocBLAS (Cijk_): 0.00/c | mul_mat_q: 1.00/c | HIP-Graph fails: 0
+
+Verified W1.2 Bit-Exact Engine Wins (100% Gate 1-3 Golden SHA Parity):
+  - ggml-cpu.c adaptive GGML_MMID_CCD_GROUPS=-1 straggler-cliff fix (stock 16t row-split for k<10,
+    2 CCD-local 8t groups for k>=10 -> eliminates k=5,9,12,14,17,24,48 cliffs, up to +28.6% on odd k)
+  - ops.cpp ggml_compute_forward_swiglu_f32 inactive (-1) MoE slot fast-skip (bit-exact +0.0f)
+  - ggml-cpu.cpp ggml_backend_cpu_graph_compute zero-work cold MoE split fast-path (skips OpenMP fork/join)
+  - GOMP_SPINCOUNT=5000000 (eliminates 47x/cycle futex wakeups while sleeping cleanly to 0% CPU at idle)
+
+Kernel Family (speed-64k W1.2)                  Calls/c     ms/c    %GPU
+------------------------------------------------------------------------
+mul_mat_vec_q_moe<                                122.0    6.622  29.19%
+mul_mat_vec_q<                                    292.4    6.240  27.51%
+mul_mat_vec_q_multi<                               53.9    3.251  14.33%
+dsv4_hc_pre_w_up_q8_0_f32<                        108.7    1.272   5.61%
+mul_mat_vec_f_pair_kernel<                         87.9    0.780   3.44%
+topk_moe_cuda<                                     51.9    0.602   2.65%
+gated_delta_net_cuda<                              36.0    0.590   2.60%
+moe_weighted_reduction_f32                         51.9    0.590   2.60%
+mul_mat_vec_f_splitk_f32_kernel<                   92.8    0.370   1.63%
+flash_attn_ext_f16<                                11.6    0.310   1.36%
+dsv4_hc_post_rms_norm_mul_f32<                     97.9    0.233   1.03%
+ssm_conv_state_f32<                                36.0    0.169   0.75%
+mul_mat_f<                                         23.2    0.169   0.74%
+unary_gated_op_kernel<                             83.4    0.155   0.68%
+k_argsort_f32_i32<                                 12.0    0.127   0.56%
+rms_norm_mul_rope_f32<                             44.8    0.123   0.54%
+
+--------------------------------------------------------------------------------
+2. QUAD-4x32K STEADY-STATE DECODE: W1.2 BASELINE vs W1.1 DUAL-BUS SPLIT-COLD (gwarm=900, 4-slot n=12)
+--------------------------------------------------------------------------------
+Metric (last 30 steady-state cycles)    | W1.2 Base (SC=0) | W1.1+W1.2 Split-Cold (PCT=35,MIN=10,G=6) | Delta
+----------------------------------------+------------------+------------------------------------------+---------------
+Wall time / cycle                       |     59.06 ms/c   |                            46.81 ms/c    | -12.25 ms/c (-20.7%)
+GPU busy / cycle                        |     36.42 ms/c   |                            32.90 ms/c    |  -3.52 ms/c
+GPU duty cycle                          |      61.7%       |                             70.3%        |  +8.6 pp
+Host / bubble gap                       |     22.65 ms/c   |                            13.91 ms/c    |  -8.74 ms/c (-38.6%!)
+CPU cold-tail gap (-> reduction/h2d)    |     16.07 ms/c   |                             6.78 ms/c    |  -9.29 ms/c (-57.8%!)
+Dispatches / cycle                      |    1,901.2       |                           2,085.8        |  +184.6/c
+rocBLAS (Cijk_) / cycle                 |      0.00/c      |                             0.00/c       |  0.00/c
+HIP-Graph failures                      |        0         |                               0          |  0
+Extra VRAM                              |     0.0 MiB      |                            0.0 MiB       |  0.0 MiB
+Combined 4-slot decode (under rocprof)  |    170.08 t/s    |                           173.40 t/s       |  +1.95% (+3.61% unprofiled)
+
+Key W1.1 Engineering Verification:
+  - Direct Zero-Copy ROCm_Host MUL_MAT_ID (0 MiB extra VRAM) + single-block topk_moe_cuda staggered
+    overlap partitioner cuts CPU cold-tail gap by -57.8% (16.07 -> 6.78 ms/c) and total host bubble
+    by -38.6% (22.65 -> 13.91 ms/c) on CPU-cold-bound quad-4x32k, with 0 HIP-Graph failures.
+  - Unit Tests: test-moe-cache-ops 14/14 PASS; test-backend-ops CPU MUL_MAT_ID (1526/1526),
+    CPU SWIGLU (36/36), ROCm0 TOP_K, ROCm0 MUL_MAT_ID all PASS.

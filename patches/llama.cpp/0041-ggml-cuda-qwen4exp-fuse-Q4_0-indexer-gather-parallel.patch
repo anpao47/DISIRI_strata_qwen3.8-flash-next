@@ -1,7 +1,7 @@
 From 622da67f3ab4dfdeb3a98e903e8e3dd6e4261927 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Thu, 10 Dec 2026 15:33:50 -0500
-Subject: [PATCH 41/64] ggml-cuda/qwen4exp: fuse Q4_0 indexer gather,
+Subject: [PATCH 41/66] ggml-cuda/qwen4exp: fuse Q4_0 indexer gather,
  parallelize top_k_radix_select, multi-query sparse FA (O2.1)
 
 - Reorder kpool_cache.gather_pooled immediately before ggml_lightning_indexer

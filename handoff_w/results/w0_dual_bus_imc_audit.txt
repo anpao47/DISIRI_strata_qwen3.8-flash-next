@@ -1,0 +1,118 @@
+=== STRATA-DISIRI TRACK W STEP W0: DUAL-BUS DDR5 + PCIe 5.0 IMC & COLD-WAIT AUDIT ===
+Date: 2026-12-13
+Host: DISIRI — AMD Ryzen 9 9950X (16c/32t Zen 5 AVX-512, dual-CCD 2x32 MiB L3, DDR5-6000 EXPO I 74.66 GB/s CPU / 96.0 GB/s IMC)
+GPU : AMD Radeon AI PRO R9700 (gfx1201, 32,624 MiB GDDR6 640 GB/s, PCIe 5.0 x16 ~55.3 GB/s DMA)
+Engine Baseline: llama.cpp strata-disiri @ 2a0f58b (strata-disiri-track-v, 64 patches)
+Host Sanity: 73 GiB free on /, 0 llama-* processes, both systemd services inactive, ROCm0 exclusive.
+
+--------------------------------------------------------------------------------
+1. W0.1 — STANDALONE DUAL-BUS IMC & PCIe 5.0 COLD-EXPERT MICROBENCHMARK
+--------------------------------------------------------------------------------
+Setup:
+- 2.075 GiB contiguous ROCm_Host (hipHostMalloc, devicePointer==host: YES) slab:
+  1,024 experts of real DB33 cold shape: gate_up IQ3_XXS [2560,1280] (1,254,400 B)
+  + down IQ4_NL [640,2560] (921,600 B) = 2.075 MiB/expert (2.176 MB/expert).
+- Rotated across all 1,024 experts (33x larger than 64 MiB L3 & Infinity Cache) to enforce
+  true DDR5 IMC reads.
+- Real libggml-cpu (16t, OMP_PROC_BIND=close, GGML_MMID_CCD_GROUPS=-1/0/2) and real
+  libggml-hip (mul_mat_vec_q_moe) kernels.
+- Numerical Parity Check (n=5, k=4):
+  max|CPU - GPU_ZeroCopy| = 2.327e-06 | max|CPU - GPU_StagedDMA| = 2.327e-06 | max|GZC - GDMA| = 0.0
+
+1A. Pure Sequential PCIe 5.0 Staging BW (32-block int4 cache_fill_multi vs hipMemcpyAsync):
+   k    fill_us  fill_GB/s     h2d_us   h2d_GB/s
+   1       47.7      45.61       49.2      44.23
+   2       87.1      49.94       97.5      44.63
+   4      164.3      52.99      191.2      45.52
+   8      320.9      54.25      381.4      45.64
+  12      477.5      54.68      572.1      45.65
+  16      634.1      54.91      762.6      45.65
+  24      946.7      55.16     1143.9      45.66
+  -> 32-block cache_fill_multi hits 55.16 GB/s (+20.8% faster than hipMemcpyAsync's 45.66 GB/s).
+
+1B. Single-Bus Comparison (n=5, realistic ~1.5x multi-token reuse vs ~3.0x heavy reuse):
+  k   MB   | CPU_us (GB/s)  | GZC_1.5x (GB/s) | GDMA_1.5x (GB/s) | GZC_3.0x (GB/s) | GDMA_3.0x (GB/s)
+  1   2.18 |   46.8 (46.47) |     89.0 (24.46) |     107.4 (20.25) |     97.3 (22.37) |     113.0 (19.26)
+  2   4.35 |   72.5 (60.05) |    137.0 (31.77) |     157.3 (27.66) |    137.6 (31.62) |     155.9 (27.92)
+  4   8.70 |  129.1 (67.40) |    217.7 (39.99) |     235.8 (36.91) |    219.6 (39.64) |     247.1 (35.22)
+  8  17.41 |  237.6 (73.25) |    409.6 (42.50) |     407.3 (42.74) |    551.8 (31.55) |     430.9 (40.40)
+ 12  26.11 |  359.7 (72.60) |    721.1 (36.21) |     569.5 (45.85) |   1300.9 (20.07) |     610.2 (42.79)
+ 16  34.82 |  482.0 (72.24) |    992.8 (35.07) |     734.9 (47.37) |   1924.9 (18.09) |     786.9 (44.24)
+ 24  52.22 |  716.2 (72.92) |   1465.9 (35.63) |    1074.0 (48.63) |   1934.1 (27.00) |    1096.4 (47.63)
+  KEY FINDING (Transport Physics):
+  - For k_gpu <= 6 (<= 12.5 MiB), Direct Zero-Copy (GZC) BEATS Staged DMA (GDMA) EVEN UNDER
+    3.0x HEAVY MULTI-TOKEN REUSE because <= 6 experts fit cleanly in R9700's 64 MiB Infinity Cache
+    with ZERO PCIe read amplification, ZERO extra VRAM (0 MiB gwarm loss), and ZERO extra kernel launch!
+  - Above k_gpu >= 8, GZC hits L2/Infinity-Cache thrashing & PCIe read amplification (18-27 GB/s at 3x reuse),
+    so Direct Zero-Copy MUST cap k_gpu <= 6 (or <= 5..6)!
+  - On single-bus standalone, CPU beats GPU at every k (K_gpu_only = 0 standalone because CPU DDR5 is 73 GB/s
+    vs PCIe 5.0 40-48 GB/s; GPU-only bypass is only beneficial if CPU split/wakeup overhead exceeds the gap,
+    which it does NOT when CPU already overlaps with GPU hot+warm+shexp!).
+
+1C. Simultaneous Dual-Bus IMC Scaling (CPU (1-alpha)k + GPU alpha*k, simultaneous start):
+  n   k  alpha  kCPU kGPU | CPU_only (GB/s) | DualZC_us (c/g)    GB/s   Speedup | DualDMA_us (GB/s)  Speedup
+  5   8  0.25      6    2 |    246.9 (70.5) |   225.8 (220/179)  77.09   +9.4%  |   234.6 (74.21)     +5.3%
+  5  12  0.33      8    4 |    364.9 (71.6) |   330.7 (321/300)  78.95  +10.3%  |   344.0 (75.90)     +6.1%
+  5  16  0.38     10    6 |    484.5 (71.9) |   430.8 (426/395)  80.81  +12.5%  |   436.4 (79.78)    +11.0%
+  8  12  0.33      8    4 |    370.2 (70.5) |   332.3 (326/295)  78.57  +11.4%  |   351.1 (74.38)     +5.5%
+ 12  12  0.33      8    4 |    379.1 (68.9) |   338.0 (332/296)  77.26  +12.2%  |   355.9 (73.37)     +6.5%
+ 12  16  0.38     10    6 |    496.8 (70.1) |   449.5 (444/407)  77.45  +10.5%  |   451.5 (77.11)    +10.0%
+  -> Simultaneous Dual-Bus breaks past the 74.66 GB/s GMI3 CPU ceiling to 80.81 GB/s (+12.5%)!
+  -> Direct Zero-Copy BEATS Staged DMA at every sweet spot (k_gpu <= 6) with 0 MiB extra VRAM!
+
+1D. W0.1b Real Staggered Production Layer Overlap (GPU hot_vram 82-105 us -> cold_gpu vs CPU cold_cpu @ t=0):
+  k  kCPU kGPU | Layer_us (c_us / g_us) | Speedup vs kGPU=0
+  4     4    0 |    183.9 (177.9/105.0) |  +0.0%  (kGPU=1 regresses -6.0% -> DO NOT split k < 6!)
+  6     5    1 |    196.6 (191.7/181.3) | +13.3%  (vs 222.8 us)
+  8     6    2 |    241.6 (234.3/233.0) | +19.5%  (vs 288.7 us)
+ 10     7    3 |    304.5 (284.1/295.9) | +17.2%  (vs 356.8 us)
+ 12     9    3 |    353.5 (348.4/311.4) | +19.3%  (vs 421.8 us)
+ 16    11    5 |    467.2 (451.0/438.6) | +19.2%  (vs 557.0 us)
+ 20    14    6 |    575.6 (565.9/488.4) | +20.6%  (vs 694.2 us)
+  -> In real staggered overlap, CPU enjoys uncontended 74 GB/s DDR5 during GPU's VRAM hot+warm+shexp phase,
+     then GPU takes 25-30% of cold experts (k_gpu <= 6) instead of sitting idle, cutting heavy layer
+     critical-path wall time by +13.3% to +20.6%!
+
+1E. W0.1b CPU GGML_MMID_CCD_GROUPS Load-Imbalance Discovery (Bit-Exact W1.2 Target!):
+  Comparing current adaptive GGML_MMID_CCD_GROUPS=-1 vs CCD=0 (16t row-split) vs CCD=2 (2x8t CCD):
+  - k=5 : CCD=-1 (n_groups=2, 3/2 split) = 187.1 us (58.1 GB/s) vs CCD=0 = 156.1 us (69.7 GB/s) -> +19.9% faster!
+  - k=9 : CCD=-1 (n_groups=4, 3/2/2/2)   = 336.1 us (58.3 GB/s) vs CCD=0 = 276.0 us (71.0 GB/s) -> +21.8% faster!
+  - k=14: CCD=-1 (n_groups=4, 4/4/3/3)   = 469.4 us (64.9 GB/s) vs CCD=2 = 420.7 us (72.4 GB/s) -> +11.6% faster!
+  - k=17: CCD=-1 (n_groups=8, 3/2*7!)    = 647.3 us (57.2 GB/s) vs CCD=2 = 503.4 us (73.5 GB/s) -> +28.6% faster!
+  - CCD=2 holds a flat 72.1-73.6 GB/s across ALL k=12..20 with zero odd-k cliffs!
+
+--------------------------------------------------------------------------------
+2. W0.2 — LIVE COLD-WAIT & k_cold_unique DISTRIBUTION AUDIT
+--------------------------------------------------------------------------------
+Measured via GGML_SCHED_PROFILE=1 + temporary GGML_MMID_COLD_AUDIT=1 across steady-state 50 verify cycles:
+
+Profile            | Decode     | Steady Wall/c | gpu_submit/c | d2h_spin/c | cpu_compute/c | B2 MMID/c | B3 non-MMID/c
+-------------------+------------+---------------+--------------+------------+---------------+-----------+--------------
+speed-64k (dmax=4) | 121.78 t/s |  29.46 ms/c   |   0.50 ms/c  | 15.05 ms/c |    9.35 ms/c  | 7.74 ms/c |   1.61 ms/c
+ctx-256k @ 64K     |  63.72 t/s |  34.65 ms/c   |   0.60 ms/c  | 15.70 ms/c |   12.89 ms/c  | 9.90 ms/c |   2.99 ms/c
+quad-4x32k (4-sl)  | 177.04 t/s |  63.95 ms/c   |   1.41 ms/c  | 22.47 ms/c |   35.25 ms/c  | 22.63+ ms |   ~4-6 ms/c
+
+Per-Layer k_cold_unique Histogram (across 47 split MoE layers):
+Profile            | avg_k | k=0   | k<=4          | k=5..7        | k>=8 (share of MMID time)   | k>=12 (share)        | k>=16 (share)
+-------------------+-------+-------+---------------+---------------+-----------------------------+----------------------+----------------------
+speed-64k (dmax=4) |  6.54 | 0.0%  | 43.5%         | 23.4%         | 33.1% (58.3% of CPU time!)  | 15.6% (34.4% time!)  |  6.3% (16.2% time!)
+ctx-256k @ 64K     |  8.20 | 0.0%  | 25.6%         | 24.9%         | 49.5% (71.1% of CPU time!)  | 23.0% (41.4% time!)  |  7.9% (17.2% time!)
+quad-4x32k (4-sl)  | 20.13 | 0.0%  |  5.5%         |  6.8%         | 87.7% (96.5% of CPU time!)  | 76.4% (90.6% time!)  | 60.8% (79.1% time!)
+
+Live Production Cliff Confirmation (W0_COLD_K):
+- speed-64k: k=11 (124.9 us) -> k=12 (152.2 us, +27.3 us cliff!)
+- ctx-256k : k=11 (132.3 us) -> k=12 (159.2 us, +26.9 us cliff!)
+- quad-4x32k: k=11->12 (+28.0 us), k=23->24 (+53.9 us), k=47->48 (+125.3 us!)
+
+--------------------------------------------------------------------------------
+3. W0 DECISION MATRIX VERDICT: BRANCH A (FULL GO)
+--------------------------------------------------------------------------------
+1. Simultaneous Dual-Bus IMC bandwidth reaches 80.81 GB/s (+12.5% vs CPU-only, exceeding >= +8% gate),
+   and staggered production layer overlap delivers +13.3% to +20.6% layer speedup for k >= 6.
+2. Winning GPU Transport: Option 1 (Direct Zero-Copy ROCm_Host MUL_MAT_ID, 0 MiB extra VRAM) with
+   k_gpu capped at <= 6 (staying inside R9700's 64 MiB Infinity Cache) and minimum split floor
+   MIN_EXPERTS >= 6..8 (so light layers where CPU is already hidden behind GPU hot+warm+shexp pay ~0 us).
+3. High-Leverage Bit-Exact W1.2 Targets:
+   - Fix GGML_MMID_CCD_GROUPS=-1 straggler cliffs (k=5,9,14,17,24,48) -> up to +28.6% on odd/cliff k!
+   - Zero-work CPU split fast-path (when all cold_cpu_ids == -1) + inactive-slot SWIGLU/OpenMP trim!
+   - Benchmark OMP_WAIT_POLICY=ACTIVE / threadpool wakeup overhead on 1-slot & multi-slot profiles.

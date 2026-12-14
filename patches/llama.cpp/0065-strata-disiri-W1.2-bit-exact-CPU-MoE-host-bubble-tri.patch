@@ -1,0 +1,133 @@
+From 53475db618e16596a802ad188d5097a5d1fcd1b1 Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Sun, 13 Dec 2026 21:15:29 -0500
+Subject: [PATCH 65/66] strata-disiri(W1.2): bit-exact CPU MoE host-bubble trim
+ (CCD groups, inactive SwiGLU skip, zero-work split fast-path)
+
+---
+ ggml/src/ggml-cpu/ggml-cpu.c   | 16 ++++++----------
+ ggml/src/ggml-cpu/ggml-cpu.cpp | 35 ++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cpu/ops.cpp      | 27 ++++++++++++++++++++++++++
+ 3 files changed, 68 insertions(+), 10 deletions(-)
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 246e6d2..924f8ca 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -2024,16 +2024,12 @@ static void ggml_compute_forward_mul_mat_id(
+             if (!overflow && n_active >= 2 && !(tiled_possible && max_cne1 >= 8)) {
+                 int n_groups = ccd_groups_cfg;
+                 if (n_groups < 0) {
+-                    // Adaptive CCD-local group count: never cross the nth/2 CCD boundary
+-                    if (n_active >= nth * 2) {
+-                        n_groups = nth;
+-                    } else if (n_active >= nth && (nth % 8) == 0) {
+-                        n_groups = nth / 2;
+-                    } else if (n_active >= 8 && (nth % 4) == 0) {
+-                        n_groups = 4;
+-                    } else {
+-                        n_groups = 2;
+-                    }
++                    // W1.2 adaptive CCD-local group count:
++                    // - For small active counts (n_active < 10), stock 16-thread row-split avoids
++                    //   odd-k static-partition straggler cliffs (e.g. k=5, 9: +20-22% faster).
++                    // - For n_active >= 10, 2 CCD-local groups (nth/2 threads each) stay within
++                    //   each CCD's L3 with <5% LPT imbalance and zero cliffs at k=12, 14, 17, 24, 48.
++                    n_groups = (n_active >= 10) ? 2 : 0;
+                 }
+                 if (n_groups > n_active) {
+                     n_groups = 2;
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
+index c251c6b..924c12d 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.cpp
++++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
+@@ -168,6 +168,41 @@ static enum ggml_status ggml_backend_cpu_graph_plan_compute(ggml_backend_t backe
+ }
+ 
+ static enum ggml_status ggml_backend_cpu_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
++    // W1.2: Zero-work fast-path for Dual-Band cold MoE FFN splits when every expert ID is -1.
++    // Avoids ggml_graph_plan, OpenMP 16-thread fork/join, src1 quantization, and intermediate zeroing.
++    if (cgraph->n_nodes == 5) {
++        struct ggml_tensor * n0 = cgraph->nodes[0];
++        struct ggml_tensor * n1 = cgraph->nodes[1];
++        struct ggml_tensor * n2 = cgraph->nodes[2];
++        struct ggml_tensor * n3 = cgraph->nodes[3];
++        struct ggml_tensor * n4 = cgraph->nodes[4];
++        if (n0->op == GGML_OP_MUL_MAT_ID &&
++            n1->op == GGML_OP_VIEW && n1->view_src == n0 &&
++            n2->op == GGML_OP_VIEW && n2->view_src == n0 &&
++            n3->op == GGML_OP_GLU && n3->src[0] == n1 && n3->src[1] == n2 &&
++            n4->op == GGML_OP_MUL_MAT_ID && n4->src[1] == n3 &&
++            n0->src[2] != NULL && n4->src[2] == n0->src[2] &&
++            n0->src[2]->type == GGML_TYPE_I32 && n0->src[2]->ne[1] <= 32 &&
++            n4->type == GGML_TYPE_F32 && ggml_is_contiguous(n4) &&
++            ((n0->flags | n1->flags | n2->flags | n3->flags) & GGML_TENSOR_FLAG_OUTPUT) == 0) {
++            const struct ggml_tensor * ids = n0->src[2];
++            bool any_active = false;
++            for (int64_t i1 = 0; i1 < ids->ne[1] && !any_active; ++i1) {
++                const char * row = (const char *) ids->data + i1 * ids->nb[1];
++                for (int64_t i0 = 0; i0 < ids->ne[0]; ++i0) {
++                    if (*(const int32_t *) (row + i0 * ids->nb[0]) >= 0) {
++                        any_active = true;
++                        break;
++                    }
++                }
++            }
++            if (!any_active) {
++                memset(n4->data, 0, ggml_nbytes(n4));
++                return GGML_STATUS_SUCCESS;
++            }
++        }
++    }
++
+     struct ggml_backend_cpu_context * cpu_ctx = (struct ggml_backend_cpu_context *)backend->context;
+ 
+     struct ggml_cplan cplan = ggml_graph_plan(cgraph, cpu_ctx->n_threads, cpu_ctx->threadpool);
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index a305634..a935092 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -3431,6 +3431,24 @@ static void ggml_compute_forward_swiglu_f32(
+ 
+     const int32_t swapped = ggml_get_op_params_i32(dst, 1);
+ 
++    // W1.2: Bit-exact fast skip for inactive (-1) MoE slots when fed directly by MUL_MAT_ID views
++    // (MUL_MAT_ID already zeroed inactive rows and silu(0.0f) * 0.0f == +0.0f bit-exact).
++    const ggml_tensor * mmid_ids = nullptr;
++    if (src0->view_src != nullptr &&
++        src0->view_src->op == GGML_OP_MUL_MAT_ID &&
++        src0->view_src->src[2] != nullptr &&
++        (src1 == nullptr || src1->view_src == src0->view_src)) {
++        const ggml_tensor * cand_ids = src0->view_src->src[2];
++        if (cand_ids->type == GGML_TYPE_I32 &&
++            cand_ids->nb[0] == sizeof(int32_t) &&
++            cand_ids->ne[2] == 1 && cand_ids->ne[3] == 1 &&
++            src0->ne[1] == cand_ids->ne[0] &&
++            src0->ne[2] == cand_ids->ne[1] &&
++            src0->ne[3] == 1) {
++            mmid_ids = cand_ids;
++        }
++    }
++
+     // rows per thread
+     const int dr = (nr + nth - 1)/nth;
+ 
+@@ -3439,6 +3457,15 @@ static void ggml_compute_forward_swiglu_f32(
+     const int ir1 = MIN(ir0 + dr, nr);
+ 
+     for (int i1 = ir0; i1 < ir1; i1++) {
++        if (mmid_ids != nullptr) {
++            const int64_t id_idx  = i1 % mmid_ids->ne[0];
++            const int64_t tok_idx = i1 / mmid_ids->ne[0];
++            const int32_t eid = *(const int32_t *)((const char *) mmid_ids->data + tok_idx * mmid_ids->nb[1] + id_idx * mmid_ids->nb[0]);
++            if (eid < 0) {
++                memset((char *) dst->data + i1 * dst->nb[1], 0, (size_t) nc * sizeof(float));
++                continue;
++            }
++        }
+         float * src0_p = (float *) (src0_d + i1*src0_o);
+         float * src1_p = (float *) (src1_d + i1*src1_o);
+ 
+-- 
+2.53.0
+

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Launch our model-independent Strata-like HIP engine on DISIRI (Radeon AI PRO R9700 + Ryzen 9 9950X)
 #
-# Track V Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s4 DistillS4 / s3 / s2 / s1 / r1 / dflash [SPEC_TYPE=draft-dflash], V1.1 borrowed output_draft_shortlist + bit-exact RDNA4 MMVQ nwarps=2/5 + LDS skip, V2.2 DFlash hybrid n-gram, opt-in ADAPTIVE_WARM=1):
-#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (92.69 avg / 103.47 peak; 94.59 / 103.12 w/ MTP_DISTILL=s1), 125.80/134.87 t/s edit/multi-turn cache-ram, 32,194 MiB VRAM, 35.34 GiB RSS
-#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, gwarm=1830+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
-#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, gwarm=1310+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
-#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,258.9 t/s pp & needle PASS @ 145K (46.80 tg), 32,140 MiB VRAM, 32.54 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (81.17 avg / 85.96 peak), 92.78 t/s 57K repo-edit (93.50 w/ MTP_DISTILL=s4), 233K needle PASS (1,221.3 t/s pp, 50.81 tg) @ 32,152 MiB VRAM, 33.85 GiB RSS (-ub 1024, ubd=64)
-#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, gwarm=1380+epf1, dmax=3, spread, dwin=4096, gargmax=1, 145.48 t/s combined 2-slot decode, 78.15 t/s parked 37.8K reuse, 32,164 MiB VRAM, 34.09 GiB RSS
-#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 177.66 t/s combined 4-slot decode (156.33 wall agg), 94.45 t/s 28.4K reuse, 32,125 MiB VRAM, 33.56 GiB RSS
-#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 147.33 t/s combined 2-slot decode (112.95 wall agg), 1,284.5 t/s pp & key PASS @ 97.8K parked reuse (75.78 tg), 32,110 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
+# Track W Production Defaults (DB33-Blend50 125B Mixed-Precision Dual-Band, IQ4_NL-Fused MTP + opt-in MTP_DISTILL=s4/s3/s2/s1/r1/dflash, W1.1 0-VRAM Dual-Bus Split-Cold ROCm_Host + staggered-overlap topk_moe_cuda, W1.2 bit-exact CCD straggler-cliff fix + inactive SWIGLU skip + zero-work CPU split fast-path + GOMP_SPINCOUNT=5M, opt-in ADAPTIVE_WARM=1):
+#   PROFILE=speed-64k  (default) -> 1x64K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (95.22 avg / 105.63 peak; 95.75 w/ MTP_DISTILL=s1), 124.23/140.56 t/s edit/multi-turn cache-ram, 32,191 MiB VRAM, 35.36 GiB RSS
+#   PROFILE=ctx-96k              -> 1x96K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1830+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
+#   PROFILE=ctx-128k             -> 1x128K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1310+epf1, dmax=4+q4_0, dwin=4096, gargmax=1
+#   PROFILE=ctx-160k             -> 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 1,288.7 t/s pp & needle PASS @ 145K (49.33 tg), 32,137 MiB VRAM, 32.54 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=ctx-256k             -> 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, dwin=4096, gargmax=1, 6/6 prod (83.96 avg / 92.75 peak), 97.58 t/s 57K repo-edit, 233K needle PASS (1,248.5 t/s pp, 54.21 tg) @ 32,150 MiB VRAM, 33.87 GiB RSS (-ub 1024, ubd=64)
+#   PROFILE=dual-2x64k           -> 2x64K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1380+epf1, dmax=3, spread, dwin=4096, gargmax=1, 152.06 t/s combined 2-slot decode (135.18 wall agg), 76.56 t/s parked 37.8K reuse, 32,163 MiB VRAM, 34.12 GiB RSS
+#   PROFILE=quad-4x32k           -> 4x32K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g6], q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, dwin=4096, gargmax=1, 184.80 t/s combined 4-slot decode (162.50 wall agg), 95.80 t/s 28.4K reuse, 32,124 MiB VRAM, 33.58 GiB RSS
+#   PROFILE=dual-2x128k          -> 2x128K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, dwin=4096, gargmax=1, 146.36 t/s combined 2-slot decode (130.96 wall agg), 1,314.7 t/s pp & key PASS @ 97.8K parked reuse (83.18 tg), 32,107 MiB VRAM, 32.73 GiB RSS (-ub 1024, ubd=64)
 #
 # Alternate verified profiles (via environment overrides):
 #   2-Slot Concurrent (32K/slot x 2, 3-slot ZC):   CTX=65536 PARALLEL=2 NO_KV_UNIFIED=1
@@ -153,6 +153,10 @@ PROF_HYBRID_NGRAM=0
 PROF_HYBRID_NGRAM_MIN=4
 PROF_HYBRID_NGRAM_MAX=12
 PROF_HYBRID_CHAIN=0
+PROF_SPLIT_COLD=1
+PROF_SPLIT_COLD_PCT=35
+PROF_SPLIT_COLD_MIN=10
+PROF_SPLIT_COLD_MAX_GPU=5
 case "$PROFILE" in
   speed-64k)
     PROF_CTX=65536;  PROF_PARALLEL=1; PROF_NO_KV_UNIFIED=0; PROF_CACHE_RAM=3072; PROF_GLOBAL_WARM_MIB=2640; PROF_DRAFT_MAX=6; PROF_ADAPTIVE_DMAX=1; PROF_DMAX_MIN=2; PROF_DMAX_MAX=6; PROF_HYBRID_NGRAM=1; PROF_HYBRID_NGRAM_MIN=4; PROF_HYBRID_NGRAM_MAX=12; PROF_HYBRID_CHAIN=1; PROF_DRAFT_LM_HEAD_Q4="q4_0" ;;
@@ -167,7 +171,7 @@ case "$PROFILE" in
   dual-2x64k)
     PROF_CTX=131072; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=2048; PROF_GLOBAL_WARM_MIB=1380; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4=""; PROF_OMP_PROC_BIND="spread" ;;
   quad-4x32k)
-    PROF_CTX=131072; PROF_PARALLEL=4; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=900; PROF_DRAFT_MAX=2; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
+    PROF_CTX=131072; PROF_PARALLEL=4; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q8_0"; PROF_DRAFT_KV_TYPE="q8_0"; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=900; PROF_DRAFT_MAX=2; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread"; PROF_SPLIT_COLD_MAX_GPU=6 ;;
   dual-2x128k)
     PROF_CTX=262144; PROF_PARALLEL=2; PROF_NO_KV_UNIFIED=1; PROF_KV_TYPE="q4_0"; PROF_DRAFT_KV_TYPE="q4_0"; PROF_UBATCH=1024; PROF_DRAFT_UBATCH=64; PROF_CACHE_RAM=0; PROF_GLOBAL_WARM_MIB=1350; PROF_DRAFT_MAX=3; PROF_DRAFT_LM_HEAD_Q4="q4_0"; PROF_OMP_PROC_BIND="spread" ;;
   *)
@@ -227,6 +231,7 @@ LOG_VERBOSITY="${LOG_VERBOSITY:-4}"
 
 export OMP_PROC_BIND="${OMP_PROC_BIND:-$PROF_OMP_PROC_BIND}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
+export GOMP_SPINCOUNT="${GOMP_SPINCOUNT:-5000000}"
 export GGML_SCHED_MAPPED_SPLIT="${GGML_SCHED_MAPPED_SPLIT:-1}"
 export GGML_CUDA_FUSE_HC_PRE_WUP="${GGML_CUDA_FUSE_HC_PRE_WUP:-1}"
 export LLAMA_MTP_VOCAB_SHORTLIST="${LLAMA_MTP_VOCAB_SHORTLIST:-98304}"
@@ -306,8 +311,20 @@ if [[ "$DUAL_BAND" == "1" && "$HYBRID_CACHE_MIB" == "0" ]]; then
   else
     unset LLAMA_DUAL_BAND_ADAPTIVE_WARM
   fi
+  SPLIT_COLD_EFF="${SPLIT_COLD-${LLAMA_DUAL_BAND_SPLIT_COLD-$PROF_SPLIT_COLD}}"
+  if [[ "$LOAD_MODE" == "none" && -n "$SPLIT_COLD_EFF" && "$SPLIT_COLD_EFF" != "0" ]]; then
+    export LLAMA_DUAL_BAND_SPLIT_COLD="$SPLIT_COLD_EFF"
+    export LLAMA_DUAL_BAND_SPLIT_COLD_PCT="${SPLIT_COLD_PCT:-${LLAMA_DUAL_BAND_SPLIT_COLD_PCT:-$PROF_SPLIT_COLD_PCT}}"
+    export LLAMA_DUAL_BAND_SPLIT_COLD_MIN_EXPERTS="${SPLIT_COLD_MIN:-${LLAMA_DUAL_BAND_SPLIT_COLD_MIN_EXPERTS:-$PROF_SPLIT_COLD_MIN}}"
+    export LLAMA_DUAL_BAND_SPLIT_COLD_MAX_GPU="${SPLIT_COLD_MAX_GPU:-${LLAMA_DUAL_BAND_SPLIT_COLD_MAX_GPU:-$PROF_SPLIT_COLD_MAX_GPU}}"
+    if [[ -n "${SPLIT_COLD_MAX_BYPASS:-${LLAMA_DUAL_BAND_SPLIT_COLD_MAX_BYPASS:-}}" ]]; then
+      export LLAMA_DUAL_BAND_SPLIT_COLD_MAX_BYPASS="${SPLIT_COLD_MAX_BYPASS:-${LLAMA_DUAL_BAND_SPLIT_COLD_MAX_BYPASS}}"
+    fi
+  else
+    unset LLAMA_DUAL_BAND_SPLIT_COLD LLAMA_DUAL_BAND_SPLIT_COLD_PCT LLAMA_DUAL_BAND_SPLIT_COLD_MIN_EXPERTS LLAMA_DUAL_BAND_SPLIT_COLD_MAX_GPU LLAMA_DUAL_BAND_SPLIT_COLD_MAX_BYPASS
+  fi
 else
-  unset LLAMA_DUAL_BAND_ADAPTIVE_WARM
+  unset LLAMA_DUAL_BAND_ADAPTIVE_WARM LLAMA_DUAL_BAND_SPLIT_COLD LLAMA_DUAL_BAND_SPLIT_COLD_PCT LLAMA_DUAL_BAND_SPLIT_COLD_MIN_EXPERTS LLAMA_DUAL_BAND_SPLIT_COLD_MAX_GPU LLAMA_DUAL_BAND_SPLIT_COLD_MAX_BYPASS
 fi
 
 MOE_ARGS=()
@@ -413,6 +430,8 @@ if [[ "$DRY_RUN" == "1" ]]; then
   printf "ADAPTIVE_DMAX=%s\n" "${LLAMA_MTP_ADAPTIVE_DMAX:-0}"
   printf "HYBRID_NGRAM=%s\n" "${LLAMA_MTP_HYBRID_NGRAM:-0}"
   printf "HYBRID_CHAIN=%s\n" "${LLAMA_MTP_HYBRID_CHAIN:-0}"
+  printf "SPLIT_COLD=%s (pct=%s, min=%s, max_gpu=%s)\n" "${LLAMA_DUAL_BAND_SPLIT_COLD:-0}" "${LLAMA_DUAL_BAND_SPLIT_COLD_PCT:-}" "${LLAMA_DUAL_BAND_SPLIT_COLD_MIN_EXPERTS:-}" "${LLAMA_DUAL_BAND_SPLIT_COLD_MAX_GPU:-}"
+  printf "GOMP_SPINCOUNT=%s\n" "${GOMP_SPINCOUNT:-}"
   printf "CMD=%q" "${CMD[0]}"
   for c in "${CMD[@]:1}"; do
     printf " %q" "$c"

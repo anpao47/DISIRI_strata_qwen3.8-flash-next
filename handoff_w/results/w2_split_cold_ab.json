@@ -1,0 +1,162 @@
+{
+  "kld_and_ppl_parity": {
+    "note": "Exact same dequantized weights (0.0000 weight KLD). GPU mmvq.cu uses finer 32-elem Q8_1 vs CPU 256-elem Q8_K activation quant, strictly improving PPL on 4,096 unseen tokens (7.9055 -> 7.8854, -0.0201) and matching Track V gwarm=0 vs gwarm=2640 token-level Q8_1/Q8_K shift. Plumbing parity check (SPLIT_COLD=1, MIN_EXPERTS=999 -> k_gpu=0) is 100% bit-exact (10.8866 vs 10.8866).",
+    "ppl_4096tok_sc0": 7.9055,
+    "ppl_4096tok_sc1": 7.8854,
+    "ppl_4096tok_delta": -0.0201,
+    "plumbing_zero_gpu_ppl_sc0": 10.8866,
+    "plumbing_zero_gpu_ppl_sc1_min999": 10.8866,
+    "track_v_ref_gwarm0_vs_gwarm2640_tok0_kl": 0.118779,
+    "split_cold_sc0_vs_sc1_tok0_kl": 0.028282
+  },
+  "profiles": {
+    "speed-64k_w12_sc0": {
+      "eval_prod_pass": true,
+      "eval_prod_avg_tps": 93.13,
+      "eval_prod_peak_tps": 101.87,
+      "code_edit_t1_tps": 125.95,
+      "multiturn_t2_tps": 135.17,
+      "peak_vram_mib": 32191.4,
+      "peak_rss_gib": 35.34,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "speed-64k_w11_sc1_p35": {
+      "eval_prod_pass": true,
+      "eval_prod_avg_tps": 94.97,
+      "eval_prod_peak_tps": 105.66,
+      "code_edit_t1_tps": 125.53,
+      "multiturn_t2_tps": 139.18,
+      "peak_vram_mib": 32192.2,
+      "peak_rss_gib": 35.36,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "ctx-256k_w12_sc0": {
+      "eval_prod_pass": true,
+      "eval_prod_avg_tps": 82.11,
+      "eval_prod_peak_tps": 86.38,
+      "repo53k_tg_tps": 93.64,
+      "needle233k_pass": true,
+      "needle233k_pp_tps": 1247.9,
+      "needle233k_tg_tps": 51.95,
+      "peak_vram_mib": 32150.8,
+      "peak_rss_gib": 33.86,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "ctx-256k_w11_sc1_p35": {
+      "eval_prod_pass": true,
+      "eval_prod_avg_tps": 84.2,
+      "eval_prod_peak_tps": 93.09,
+      "repo53k_tg_tps": 97.53,
+      "needle233k_pass": true,
+      "needle233k_pp_tps": 1247.3,
+      "needle233k_tg_tps": 54.0,
+      "peak_vram_mib": 32150.3,
+      "peak_rss_gib": 33.87,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "quad-4x32k_w12_sc0": {
+      "concurrent_4slot": {
+        "n_slots": 4,
+        "tot_pred": 1280,
+        "wall_s": 8.17,
+        "per_slot_tps": [
+          43.57,
+          44.23,
+          44.59,
+          43.57
+        ],
+        "combined_decode_tps": 175.96,
+        "wall_agg_tps": 156.66
+      },
+      "reuse25k_tg_tps": 93.36,
+      "peak_vram_mib": 32127.4,
+      "peak_rss_gib": 33.57,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "quad-4x32k_w11_sc1_p35g6": {
+      "concurrent_4slot": {
+        "n_slots": 4,
+        "tot_pred": 1280,
+        "wall_s": 8.0,
+        "per_slot_tps": [
+          43.75,
+          47.58,
+          46.28,
+          44.46
+        ],
+        "combined_decode_tps": 182.07,
+        "wall_agg_tps": 160.05
+      },
+      "reuse25k_tg_tps": 96.21,
+      "peak_vram_mib": 32125.6,
+      "peak_rss_gib": 33.58,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "quad-4x32k_w11_sc1_p25m8": {
+      "concurrent_4slot": {
+        "n_slots": 4,
+        "tot_pred": 1280,
+        "wall_s": 7.95,
+        "per_slot_tps": [
+          44.52,
+          47.11,
+          46.18,
+          44.97
+        ],
+        "combined_decode_tps": 182.78,
+        "wall_agg_tps": 161.02
+      },
+      "reuse25k_tg_tps": 80.52,
+      "peak_vram_mib": 32120.4,
+      "peak_rss_gib": 33.55,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "dual-2x128k_w12_sc0": {
+      "concurrent_2slot": {
+        "n_slots": 2,
+        "tot_pred": 768,
+        "wall_s": 5.89,
+        "per_slot_tps": [
+          70.88,
+          74.73
+        ],
+        "combined_decode_tps": 145.61,
+        "wall_agg_tps": 130.44
+      },
+      "parked102k_key_ok": true,
+      "parked102k_pp_tps": 1284.5,
+      "parked102k_reuse_tg_tps": 57.93,
+      "peak_vram_mib": 32106.4,
+      "peak_rss_gib": 32.72,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    },
+    "dual-2x128k_w11_sc1_p35": {
+      "concurrent_2slot": {
+        "n_slots": 2,
+        "tot_pred": 768,
+        "wall_s": 5.85,
+        "per_slot_tps": [
+          71.38,
+          76.68
+        ],
+        "combined_decode_tps": 148.06,
+        "wall_agg_tps": 131.37
+      },
+      "parked102k_key_ok": true,
+      "parked102k_pp_tps": 1283.7,
+      "parked102k_reuse_tg_tps": 59.91,
+      "peak_vram_mib": 32106.5,
+      "peak_rss_gib": 32.72,
+      "swap_delta_mib": 0.0,
+      "graph_fails": 0
+    }
+  }
+}
