@@ -1,7 +1,7 @@
 From fc091039888bdadd1071e4e1073c3f78372dc6bc Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Fri, 11 Dec 2026 17:50:56 -0500
-Subject: [PATCH 57/67] strata-disiri: S2.1 hybrid N-Gram+MTP seamless bucket
+Subject: [PATCH 57/70] strata-disiri: S2.1 hybrid N-Gram+MTP seamless bucket
  chaining (LLAMA_MTP_HYBRID_CHAIN) & live corpus mtime hot-reload
 
 ---

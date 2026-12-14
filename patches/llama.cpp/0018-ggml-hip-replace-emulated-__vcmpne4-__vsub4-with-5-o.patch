@@ -1,7 +1,7 @@
 From 7a675d9c1a3f8ce39c105fa23818681c2748f519 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 20:53:32 -0500
-Subject: [PATCH 18/67] ggml-hip: replace emulated __vcmpne4/__vsub4 with 5-op
+Subject: [PATCH 18/70] ggml-hip: replace emulated __vcmpne4/__vsub4 with 5-op
  two's-complement negation for IQ2/IQ3 vec_dot
 
 ---

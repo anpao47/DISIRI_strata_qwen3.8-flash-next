@@ -1,0 +1,46 @@
+=== STRATA-DISIRI TRACK Y STEP Y2: POST-Y2 ROCPROFV3 ATTRIBUTION ===
+Date: 2026-12-14
+Host: DISIRI — AMD Ryzen 9 9950X + AMD Radeon AI PRO R9700 (gfx1201, 32,624 MiB GDDR6)
+Baseline: llama.cpp strata-disiri @ 15d1474 (strata-disiri-track-x, 67 patches over 5e01c72)
+Y2 Fusions Added (on top of Y1 80e78f7):
+  - Y2.1b: set_rows_concat_zero_q8_0_kernel (FILL(0.0f) + CONCAT + SET_ROWS(Q8_0), -24.0 dispatches/c)
+  - Y2.2a: fwht_cuda_sigmoid_mul_q8_1 (FWHT(N=64) + SIGMOID(gate) + MUL + q8_1_cache seed on QSA attn_out, -12.0 dispatches/c)
+  - Y2.2b: rms_norm_mul_rope_fwht_f32<BS,256,64,false> (RMS_NORM + MUL + ROPE + FWHT on QSA Q, -12.0 dispatches/c)
+  - Y2.2c: rms_norm_mul_rope_fwht_f32<BS,256,64,true>  (RMS_NORM + MUL + ROPE + FWHT + SET_ROWS(Q8_0) on QSA K, -12.0 dispatches/c)
+  (Note: Y2.1a index_k/index_q mmvf_pair was skipped after confirming both weights are BF16 running WMMA mul_mat_f, preserving 0 ULP drift.)
+
+--------------------------------------------------------------------------------
+1. speed-64k SC=1 (n=5, 30 steady-state cycles, rocprofv3 --hip-runtime-trace --kernel-trace)
+--------------------------------------------------------------------------------
+  Metric                        | Track X (15d1474) | Track Y1 | Track Y2 | Total Delta (Y2 vs X)
+  ------------------------------+-------------------+----------+----------+----------------------
+  Decode t/s (under rocprof)    |        77.02 t/s  |  80.20   |  81.40   | +4.38 t/s (+5.69%)
+  Wall time / cycle             |       40.289 ms/c | 38.685   | 38.240   | -2.049 ms/c (-5.09%)
+  GPU busy / cycle              |       27.001 ms/c | 26.803   | 26.617   | -0.384 ms/c (-1.42%)
+  GPU duty                      |       67.02%      | 69.29%   | 69.60%   | +2.58 pp
+  B_kernel_launch_intergap      |        5.043 ms/c |  4.275   |  4.044   | -1.000 ms/c (-19.8%)
+  Non-cold-tail host bubble     |        6.985 ms/c |  6.233   |  5.953   | -1.032 ms/c (-14.8%)
+  Dispatches / cycle            |       1,731.7 / c | 1,487.7  | 1,427.7  | -304.0 / c (-17.6%)
+  HIP-Graph reallocs (changed)  |            0      |      0   |      0   | 0 (149 graphs reused)
+
+  Exact Y2 Kernel Verification (speed-64k SC=1):
+    - Y2.1b set_rows_concat_zero_q8_0_kernel : 12.0 / c (replaces 12 fill + 12 concat + 12 set_rows = -24.0/c)
+    - Y2.2a fwht_cuda_sigmoid_mul_q8_1       : 12.0 / c (replaces 12 fwht + 12 unary_mul = -12.0/c)
+    - Y2.2b/c rms_norm_mul_rope_fwht_f32     : 24.0 / c (0.089 ms/c — replaces 12 Q fwht + 12 K fwht_set_rows = -24.0/c)
+
+--------------------------------------------------------------------------------
+2. quad-4x32k SC=1 (n=12, 30 steady-state cycles, rocprofv3)
+--------------------------------------------------------------------------------
+  Metric                        | Track X (15d1474) | Track Y1 | Track Y2 | Total Delta (Y2 vs X)
+  ------------------------------+-------------------+----------+----------+----------------------
+  Decode t/s (under rocprof)    |       160.01 t/s  | 163.49   | 163.40   | +3.39 t/s (+2.12%)
+  B_kernel_launch_intergap      |        4.983 ms/c |  4.786   |  4.602   | -0.381 ms/c (-7.6%)
+  Non-cold-tail host bubble     |        7.319 ms/c |  7.471   |  6.327   | -0.992 ms/c (-13.6%)
+  Dispatches / cycle            |       1,689.9 / c | 1,635.2  | 1,524.2  | -165.7 / c (-9.8%)
+  HIP-Graph reallocs (changed)  |            0      |      0   |      0   | 0 (119 graphs reused)
+
+--------------------------------------------------------------------------------
+3. Gate 3 Quick Bit-Exact Check (reg_db33_blend50_rocm_host_n3)
+--------------------------------------------------------------------------------
+  Track X (15d1474): tg=95.09 / 92.80 t/s | sha=96602c52ea0bdc2e / ed16f9891ef8a678 | zc=570
+  Track Y2         : tg=96.32 / 94.22 t/s (+1.23 / +1.42 t/s) | sha=96602c52ea0bdc2e / ed16f9891ef8a678 (EXACT!) | zc=570

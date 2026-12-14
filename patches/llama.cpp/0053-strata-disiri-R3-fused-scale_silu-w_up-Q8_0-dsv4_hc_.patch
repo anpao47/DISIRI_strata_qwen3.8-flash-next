@@ -1,7 +1,7 @@
 From a7e6c71f7c0b3e2ff1b65ba963d6b82dba150925 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Fri, 11 Dec 2026 11:37:33 -0500
-Subject: [PATCH 53/67] strata-disiri(R3): fused scale_silu + w_up(Q8_0) +
+Subject: [PATCH 53/70] strata-disiri(R3): fused scale_silu + w_up(Q8_0) +
  dsv4_hc_pre_gated kernel (-218 dispatches/c) & q8_1_cache T<=16
 
 ---

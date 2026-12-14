@@ -1,7 +1,7 @@
 From 73042996bd1ece30a2e77fe9527b78e72a52a5e7 Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Wed, 9 Dec 2026 23:02:37 -0500
-Subject: [PATCH 24/67] hip/qwen4exp: fuse scale+silu, 4-op dsv4_hc_post, and
+Subject: [PATCH 24/70] hip/qwen4exp: fuse scale+silu, 4-op dsv4_hc_post, and
  dim-0 broadcast sigmoid*mul
 
 ---

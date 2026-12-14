@@ -1,0 +1,38 @@
+=== STRATA-DISIRI TRACK Y STEP Y1: POST-Y1 ROCPROFV3 ATTRIBUTION ===
+Date: 2026-12-14
+Host: DISIRI — AMD Ryzen 9 9950X + AMD Radeon AI PRO R9700 (gfx1201, 32,624 MiB GDDR6)
+Baseline: llama.cpp strata-disiri @ 15d1474 (strata-disiri-track-x, 67 patches over 5e01c72)
+Fusions Active:
+  - Y1.1: mul_mat_vec_q_moe_glu_q8_1 (16-warp single-K-pass 3D grid, fused merged gate_up MUL_MAT_ID -> SWIGLU_SPLIT + q8_1_cache seed, n >= 2)
+  - Y1.2: mul_mat_vec_q_glu_q8_1 (16-warp single-K-pass dense gate+up+SWIGLU + q8_1_cache seed for ffn_shexp, n >= 2)
+  - Y1.3: dsv4_hc_post_rms_norm_mul_inject_f32<1024, do_hc_post> (hoisted hc_inject in qwen4exp.cpp + exact K_SPLITS=16x64 reduction tree reading xn from LDS, 0 ULP drift)
+
+--------------------------------------------------------------------------------
+1. speed-64k SC=1 (n=5, 30 steady-state cycles, rocprofv3 --hip-runtime-trace --kernel-trace)
+--------------------------------------------------------------------------------
+  Metric                        | Track X (15d1474) | Track Y1 | Delta
+  ------------------------------+-------------------+----------+-----------
+  Wall time / cycle             |       40.289 ms/c | 38.685   | -1.604 ms/c (-4.0%)
+  GPU busy / cycle              |       27.001 ms/c | 26.803   | -0.198 ms/c
+  GPU duty                      |       67.02%      | 69.29%   | +2.27 pp
+  B_kernel_launch_intergap      |        5.043 ms/c |  4.275   | -0.769 ms/c (-15.2%)
+  Non-cold-tail host bubble     |        6.985 ms/c |  6.233   | -0.752 ms/c (-10.8%)
+  Dispatches / cycle            |       1,731.7 / c | 1,487.7  | -244.0 / c (-14.1%)
+  HIP-Graph reallocs (changed)  |            0      |      0   | 0 (149 graphs reused)
+
+  Key Y1 Kernel Counts (speed-64k SC=1):
+    - mul_mat_vec_q_moe_glu_q8_1         : 108.0 / c (6.375 ms/c) — replaces 108/c moe gate_up + 108/c unary_gated_op_kernel
+    - mul_mat_vec_q_glu_q8_1             :  48.0 / c (0.555 ms/c) — replaces 48/c shexp + 48/c quantize_q8_1
+    - dsv4_hc_post_rms_norm_mul_inject   :  96.0 / c (0.523 ms/c) — replaces 96/c mul_mat_vec_f_splitk_f32_kernel (100% eliminated!)
+
+  Unprofiled speed-64k SC=1 coding check (256 tok, T=0): 113.89 / 114.53 t/s, deterministic SHA f4ce681c39528ca1.
+
+--------------------------------------------------------------------------------
+2. quad-4x32k SC=1 (n=12, 30 steady-state cycles, rocprofv3)
+--------------------------------------------------------------------------------
+  Metric                        | Track X (15d1474) | Track Y1 | Delta
+  ------------------------------+-------------------+----------+-----------
+  Decode t/s (under rocprof)    |       160.01 t/s  | 163.49   | +3.48 t/s (+2.17%)
+  B_kernel_launch_intergap      |        4.983 ms/c |  4.786   | -0.197 ms/c
+  Dispatches / cycle            |       1,689.9 / c | 1,635.2  | -54.7 / c
+  HIP-Graph reallocs (changed)  |            0      |      0   | 0 (125 graphs reused)

@@ -28,15 +28,15 @@ Environment=SLOT_SIMILARITY=0.50
 Environment=CTX_CHECKPOINTS=2
 Environment=NO_CONTEXT_SHIFT=1
 Environment=LOG_VERBOSITY=4
-# Selectable Track X profiles on DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (X1 bit-exact non-cold-tail host-bubble trim + Dual-Bus Split-Cold=1 default in launcher; override PROFILE= or SPLIT_COLD=0; opt-in MTP_DISTILL=s4/s3/s2/s1/r1/dflash; opt-in ADAPTIVE_WARM=1):
-#   speed-64k  (default): 1x64K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, cache-ram=3072, 6/6 prod (95.64 avg / 106.70 peak; 95.87 w/ s1), 126.2/142.3 t/s edit/multi-turn, 32,211 MiB VRAM
+# Selectable Track Y profiles on DB33-Blend50 GGUF + IQ4_NL-exps-Fused MTP (Track Y bit-exact GDN/QSA/MoE megafusion [-304 dispatches/c] + X1 host-bubble trim + Dual-Bus Split-Cold=1 default in launcher; override PROFILE= or SPLIT_COLD=0; opt-in MTP_DISTILL=s4/s3/s2/s1/r1/dflash; opt-in ADAPTIVE_WARM=1):
+#   speed-64k  (default): 1x64K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=2640+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, cache-ram=3072, 6/6 prod (96.65 avg / 107.85 peak; 96.88 w/ s1), 127.3/143.1 t/s edit/multi-turn, 32,072 MiB VRAM
 #   ctx-96k             : 1x96K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1830+epf1, dmax=4+q4_0, cache-ram=2048
 #   ctx-128k            : 1x128K, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1310+epf1, dmax=4+q4_0, cache-ram=2048
-#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 1,259.4 t/s pp @ 145K (46.52 tg), 32,138 MiB VRAM
-#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 6/6 prod (84.65 avg / 92.97 peak), 96.13 t/s 57K edit, 233K needle PASS (1,221.4 t/s pp, 49.89 tg), 32,159 MiB VRAM
-#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1380+epf1, dmax=3, spread, 152.69 t/s combined 2-slot decode (116.5 wall agg), 69.9 t/s 37.8K reuse, 32,167 MiB VRAM
-#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g6], q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, 179.06 t/s combined 4-slot decode (157.7 wall agg), 94.5 t/s 28.4K reuse, 32,122 MiB VRAM
-#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, 150.09 t/s combined 2-slot decode (133.7 wall agg), 1,284.2 t/s pp @ 97.8K reuse (78.23 tg), 32,108 MiB VRAM
+#   ctx-160k            : 1x160K, q8_0/q8_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1200+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 1,266.7 t/s pp @ 145K (47.07 tg), 32,103 MiB VRAM
+#   ctx-256k            : 1x256K native, q4_0/q4_0, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1350+epf1, admax=1[2..6]+q4_0, hngram=1[4..12]+chain=1, 6/6 prod (85.22 avg / 93.29 peak), 91.52 t/s 57K edit, 233K needle PASS (1,257.2 t/s pp, 50.61 tg), 32,125 MiB VRAM
+#   dual-2x64k          : 2x64K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], gwarm=1380+epf1, dmax=3, spread, 153.96 t/s combined 2-slot decode (137.5 wall agg), 74.9 t/s 37.8K reuse, 32,095 MiB VRAM
+#   quad-4x32k          : 4x32K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g6], q8_0/q8_0, gwarm=900+epf1 (L47:341), dmax=2+q4_0, spread, 179.17 t/s combined 4-slot decode (157.6 wall agg), 85.4 t/s 28.4K reuse, 32,059 MiB VRAM
+#   dual-2x128k         : 2x128K dedicated slots, 3-slot ZC, mapped-split=1, split-cold=1[35%,min10,g5], q4_0/q4_0, gwarm=1350+epf1, dmax=3+q4_0, spread, 150.59 t/s combined 2-slot decode (134.8 wall agg), 1,335.4 t/s pp @ 97.8K reuse (78.27 tg), 32,075 MiB VRAM
 ExecStart=/home/asens/Projects/STRATA/scripts/launch_strata_disiri.sh
 Restart=on-failure
 RestartSec=5

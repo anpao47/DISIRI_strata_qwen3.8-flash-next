@@ -1,7 +1,7 @@
 From 1a674564505771ea2dc6c43ae4d143234ca2841f Mon Sep 17 00:00:00 2001
 From: DISIRI Local <disiri@local>
 Date: Sat, 12 Dec 2026 19:26:49 -0500
-Subject: [PATCH 59/67] strata-disiri T1.1: bit-exact sibling dense MMVQ
+Subject: [PATCH 59/70] strata-disiri T1.1: bit-exact sibling dense MMVQ
  pair/triple fusion (Q6_K/Q8_0, -82 dispatches/c)
 
 ---

@@ -1,0 +1,178 @@
+From 0ff9f9e71c2e80f8d0049834638154579623631a Mon Sep 17 00:00:00 2001
+From: DISIRI Local <disiri@local>
+Date: Mon, 14 Dec 2026 08:32:24 -0500
+Subject: [PATCH 70/70] hip(rdna4): Y1.2 exact nwarps_k=2 K-reduction parity at
+ n=5..8 and n<=8 cap on 3D-grid GLU kernels
+
+---
+ ggml/src/ggml-cuda/fusion.cu |   2 +-
+ ggml/src/ggml-cuda/mmvq.cu   | 114 ++++++++++++++++++++++++++---------
+ 2 files changed, 86 insertions(+), 30 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 1926a14..99d1b16 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -4093,7 +4093,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+             src0 != nullptr && src0->ne[1] == 2 * n_ff && src0->ne[3] == 1 &&
+             ggml_is_contiguous(src0) && ggml_is_contiguous(glu) &&
+             ggml_get_src_scale(gate_up, 0) == nullptr &&
+-            gate_up->ne[2] >= 2 && gate_up->ne[2] <= get_mmvq_mmid_max_batch(src0->type, cc) &&
++            gate_up->ne[2] >= 2 && gate_up->ne[2] <= MMVQ_MAX_BATCH_SIZE &&
+             (src0->type == GGML_TYPE_Q4_0 || src0->type == GGML_TYPE_Q5_0 || src0->type == GGML_TYPE_Q8_0 ||
+              src0->type == GGML_TYPE_Q2_K || src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K ||
+              src0->type == GGML_TYPE_Q6_K || src0->type == GGML_TYPE_IQ2_S || src0->type == GGML_TYPE_IQ3_XXS ||
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 53eea4d..74309ad 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1475,8 +1475,9 @@ static __global__ void mul_mat_vec_q_moe_glu_q8_1(
+ }
+ 
+ // Y1.2: Dedicated RDNA4 (warp_size==32==QK8_1) dense fused gate+up+SWIGLU + q8_1_cache seed (ffn_shexp).
+-// Grid: (nrows_x / 32, ncols_dst), Block: (32, 16) — 16 warps/block x 2 rows/warp (single K-pass) -> 32-row block_q8_1.
+-template <ggml_type type>
++// nwarps_k == 1 (ncols_dst 2..4): 16 warps/block x 2 rows/warp (single K-pass), exact K-reduction match with mul_mat_vec_q nwarps=1.
++// nwarps_k == 2 (ncols_dst 5..8): 8 warp-pairs/block x 4 rows/pair (2 K-warps/row), exact K-reduction match with mul_mat_vec_q nwarps=2 (0 ULP drift).
++template <ggml_type type, int nwarps_k>
+ __launch_bounds__(512, 1)
+ static __global__ void mul_mat_vec_q_glu_q8_1(
+         const void * __restrict__ vup,
+@@ -1503,31 +1504,78 @@ static __global__ void mul_mat_vec_q_glu_q8_1(
+ 
+     const block_q8_1 * y = ((const block_q8_1 *) vy) + (uint32_t) token_idx * stride_col_y;
+     const int blocks_per_row_x = (int) (ncols_x / qk);
+-    constexpr int blocks_per_iter = vdr * warp_size / qi;
++    constexpr int blocks_per_iter = vdr * nwarps_k * warp_size / qi;
+ 
+     __shared__ float s_blk[QK8_1];
+ 
+-    const int r0 = row_base + wy * 2;
+-    const int kbx_off = r0 * (int) stride_row_x;
+-    float g0 = 0.0f, g1 = 0.0f, u0 = 0.0f, u1 = 0.0f;
+-    for (int kbx = lane / (qi / vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
+-        const int kby = kbx * (qk / QK8_1);
+-        const int kqs = vdr * (lane % (qi / vdr));
+-        const block_q8_1 * yk = &y[kby];
+-        g0 += vec_dot_q_cuda(vgate, yk, kbx_off + kbx, kqs);
+-        g1 += vec_dot_q_cuda(vgate, yk, kbx_off + (int) stride_row_x + kbx, kqs);
+-        u0 += vec_dot_q_cuda(vup,   yk, kbx_off + kbx, kqs);
+-        u1 += vec_dot_q_cuda(vup,   yk, kbx_off + (int) stride_row_x + kbx, kqs);
+-    }
+-    g0 = warp_reduce_sum<warp_size, true>(g0);
+-    u0 = warp_reduce_sum<warp_size, true>(u0);
+-    g1 = warp_reduce_sum<warp_size, true>(g1);
+-    u1 = warp_reduce_sum<warp_size, true>(u1);
+-    if (lane == 0) {
+-        s_blk[wy * 2 + 0] = u0 * ggml_cuda_op_silu_single(g0);
+-        s_blk[wy * 2 + 1] = u1 * ggml_cuda_op_silu_single(g1);
++    if constexpr (nwarps_k == 1) {
++        const int r0 = row_base + wy * 2;
++        const int kbx_off = r0 * (int) stride_row_x;
++        float g0 = 0.0f, g1 = 0.0f, u0 = 0.0f, u1 = 0.0f;
++        for (int kbx = lane / (qi / vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
++            const int kby = kbx * (qk / QK8_1);
++            const int kqs = vdr * (lane % (qi / vdr));
++            const block_q8_1 * yk = &y[kby];
++            g0 += vec_dot_q_cuda(vgate, yk, kbx_off + kbx, kqs);
++            g1 += vec_dot_q_cuda(vgate, yk, kbx_off + (int) stride_row_x + kbx, kqs);
++            u0 += vec_dot_q_cuda(vup,   yk, kbx_off + kbx, kqs);
++            u1 += vec_dot_q_cuda(vup,   yk, kbx_off + (int) stride_row_x + kbx, kqs);
++        }
++        g0 = warp_reduce_sum<warp_size, true>(g0);
++        u0 = warp_reduce_sum<warp_size, true>(u0);
++        g1 = warp_reduce_sum<warp_size, true>(g1);
++        u1 = warp_reduce_sum<warp_size, true>(u1);
++        if (lane == 0) {
++            s_blk[wy * 2 + 0] = u0 * ggml_cuda_op_silu_single(g0);
++            s_blk[wy * 2 + 1] = u1 * ggml_cuda_op_silu_single(g1);
++        }
++        __syncthreads();
++    } else {
++        // nwarps_k == 2: exact match to mul_mat_vec_q<type, ncols_dst=5..8> (nwarps=2)
++        __shared__ float s_part_g[8][2][warp_size];
++        __shared__ float s_part_u[8][2][warp_size];
++        const int grp = wy >> 1; // 0..7
++        const int kw  = wy & 1;  // 0..1
++        const int tid = kw * warp_size + lane;
++
++#pragma unroll
++        for (int pass = 0; pass < 2; ++pass) {
++            const int r0 = row_base + grp * 4 + pass * 2;
++            const int kbx_off = r0 * (int) stride_row_x;
++            float g0 = 0.0f, g1 = 0.0f, u0 = 0.0f, u1 = 0.0f;
++            for (int kbx = tid / (qi / vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
++                const int kby = kbx * (qk / QK8_1);
++                const int kqs = vdr * (tid % (qi / vdr));
++                const block_q8_1 * yk = &y[kby];
++                g0 += vec_dot_q_cuda(vgate, yk, kbx_off + kbx, kqs);
++                g1 += vec_dot_q_cuda(vgate, yk, kbx_off + (int) stride_row_x + kbx, kqs);
++                u0 += vec_dot_q_cuda(vup,   yk, kbx_off + kbx, kqs);
++                u1 += vec_dot_q_cuda(vup,   yk, kbx_off + (int) stride_row_x + kbx, kqs);
++            }
++            if (kw == 1) {
++                s_part_g[grp][0][lane] = g0;
++                s_part_g[grp][1][lane] = g1;
++                s_part_u[grp][0][lane] = u0;
++                s_part_u[grp][1][lane] = u1;
++            }
++            __syncthreads();
++            if (kw == 0) {
++                g0 += s_part_g[grp][0][lane];
++                g1 += s_part_g[grp][1][lane];
++                u0 += s_part_u[grp][0][lane];
++                u1 += s_part_u[grp][1][lane];
++                g0 = warp_reduce_sum<warp_size, true>(g0);
++                u0 = warp_reduce_sum<warp_size, true>(u0);
++                g1 = warp_reduce_sum<warp_size, true>(g1);
++                u1 = warp_reduce_sum<warp_size, true>(u1);
++                if (lane == 0) {
++                    s_blk[grp * 4 + pass * 2 + 0] = u0 * ggml_cuda_op_silu_single(g0);
++                    s_blk[grp * 4 + pass * 2 + 1] = u1 * ggml_cuda_op_silu_single(g1);
++                }
++            }
++            __syncthreads();
++        }
+     }
+-    __syncthreads();
+ 
+     if (wy == 0) {
+         const float v = s_blk[lane];
+@@ -2293,7 +2341,7 @@ void ggml_cuda_mul_mat_vec_q(
+         fusion->x_bias == nullptr && fusion->gate_bias == nullptr &&
+         fusion->x_scale == nullptr && fusion->gate_scale == nullptr && fusion->sigmoid_bcast0 == nullptr &&
+         fusion->glu_op == GGML_GLU_OP_SWIGLU &&
+-        nchannels_dst == 1 && ne3 == 1 && ne01 % QK8_1 == 0 && ncols_dst >= 2 && ncols_dst <= 12 &&
++        nchannels_dst == 1 && ne3 == 1 && ne01 % QK8_1 == 0 && ncols_dst >= 2 && ncols_dst <= MMVQ_MAX_BATCH_SIZE &&
+         (src0->type == GGML_TYPE_Q6_K || src0->type == GGML_TYPE_Q8_0 || src0->type == GGML_TYPE_Q4_K ||
+          src0->type == GGML_TYPE_Q5_K || src0->type == GGML_TYPE_IQ4_NL)) {
+         int64_t q8_1_blocks_padded = 0;
+@@ -2302,12 +2350,20 @@ void ggml_cuda_mul_mat_vec_q(
+             const dim3 grid((unsigned int) (ne01 / QK8_1), (unsigned int) ncols_dst, 1);
+             const dim3 block(32, 16, 1);
+             const ggml_cuda_kernel_launch_params lp(grid, block, 0, stream);
++            auto launch_glu = [&](auto type_tag) {
++                constexpr ggml_type T = decltype(type_tag)::value;
++                if (ncols_dst >= 5) {
++                    ggml_cuda_kernel_launch(mul_mat_vec_q_glu_q8_1<T, 2>, lp, src0->data, fusion->gate->data, src1_q8_1_ptr, dst_d, q8_1_out, q8_1_blocks_padded, (uint32_t) ne00, (uint32_t) ne01, (uint32_t) s01, (uint32_t) stride_col_y, (uint32_t) stride_col_dst);
++                } else {
++                    ggml_cuda_kernel_launch(mul_mat_vec_q_glu_q8_1<T, 1>, lp, src0->data, fusion->gate->data, src1_q8_1_ptr, dst_d, q8_1_out, q8_1_blocks_padded, (uint32_t) ne00, (uint32_t) ne01, (uint32_t) s01, (uint32_t) stride_col_y, (uint32_t) stride_col_dst);
++                }
++            };
+             switch (src0->type) {
+-                case GGML_TYPE_Q6_K:   ggml_cuda_kernel_launch(mul_mat_vec_q_glu_q8_1<GGML_TYPE_Q6_K>,   lp, src0->data, fusion->gate->data, src1_q8_1_ptr, dst_d, q8_1_out, q8_1_blocks_padded, (uint32_t) ne00, (uint32_t) ne01, (uint32_t) s01, (uint32_t) stride_col_y, (uint32_t) stride_col_dst); return;
+-                case GGML_TYPE_Q8_0:   ggml_cuda_kernel_launch(mul_mat_vec_q_glu_q8_1<GGML_TYPE_Q8_0>,   lp, src0->data, fusion->gate->data, src1_q8_1_ptr, dst_d, q8_1_out, q8_1_blocks_padded, (uint32_t) ne00, (uint32_t) ne01, (uint32_t) s01, (uint32_t) stride_col_y, (uint32_t) stride_col_dst); return;
+-                case GGML_TYPE_Q4_K:   ggml_cuda_kernel_launch(mul_mat_vec_q_glu_q8_1<GGML_TYPE_Q4_K>,   lp, src0->data, fusion->gate->data, src1_q8_1_ptr, dst_d, q8_1_out, q8_1_blocks_padded, (uint32_t) ne00, (uint32_t) ne01, (uint32_t) s01, (uint32_t) stride_col_y, (uint32_t) stride_col_dst); return;
+-                case GGML_TYPE_Q5_K:   ggml_cuda_kernel_launch(mul_mat_vec_q_glu_q8_1<GGML_TYPE_Q5_K>,   lp, src0->data, fusion->gate->data, src1_q8_1_ptr, dst_d, q8_1_out, q8_1_blocks_padded, (uint32_t) ne00, (uint32_t) ne01, (uint32_t) s01, (uint32_t) stride_col_y, (uint32_t) stride_col_dst); return;
+-                case GGML_TYPE_IQ4_NL: ggml_cuda_kernel_launch(mul_mat_vec_q_glu_q8_1<GGML_TYPE_IQ4_NL>, lp, src0->data, fusion->gate->data, src1_q8_1_ptr, dst_d, q8_1_out, q8_1_blocks_padded, (uint32_t) ne00, (uint32_t) ne01, (uint32_t) s01, (uint32_t) stride_col_y, (uint32_t) stride_col_dst); return;
++                case GGML_TYPE_Q6_K:   launch_glu(std::integral_constant<ggml_type, GGML_TYPE_Q6_K>{});   return;
++                case GGML_TYPE_Q8_0:   launch_glu(std::integral_constant<ggml_type, GGML_TYPE_Q8_0>{});   return;
++                case GGML_TYPE_Q4_K:   launch_glu(std::integral_constant<ggml_type, GGML_TYPE_Q4_K>{});   return;
++                case GGML_TYPE_Q5_K:   launch_glu(std::integral_constant<ggml_type, GGML_TYPE_Q5_K>{});   return;
++                case GGML_TYPE_IQ4_NL: launch_glu(std::integral_constant<ggml_type, GGML_TYPE_IQ4_NL>{}); return;
+                 default: break;
+             }
+         }
+-- 
+2.53.0
+
